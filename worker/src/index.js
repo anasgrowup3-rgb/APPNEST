@@ -800,19 +800,6 @@ async function handle(request, env) {
       if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
       await audit(env,userId,"ad.delete",String(id)); return json({success:true});
     }
-    if(path==="/admin/sponsors/webhook"&&method==="POST"){
-      if(!env.BOT_TOKEN||!env.SPONSOR_WEBHOOK_SECRET)return fail("Сначала добавьте SPONSOR_WEBHOOK_SECRET в Cloudflare Worker Secrets.",503);
-      const info=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getWebhookInfo").then(r=>r.json()).catch(()=>null);
-      if(!info?.ok)return fail("Не удалось проверить текущий Telegram webhook.",502);
-      const endpoint=new URL("/api/telegram/sponsors-webhook",url.origin).href;
-      const current=info.result?.url||"";
-      if(current&&current!==endpoint)return fail("У бота уже настроен другой webhook. Чтобы не сломать его, автоматическая замена запрещена. Сначала нужно объединить обработчики.",409);
-      const allowed=[...new Set([...(info.result?.allowed_updates||["message","edited_message","channel_post","edited_channel_post","callback_query","my_chat_member"]),"chat_member"])];
-      const set=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/setWebhook",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:endpoint,secret_token:env.SPONSOR_WEBHOOK_SECRET,allowed_updates:allowed,drop_pending_updates:false})}).then(r=>r.json()).catch(()=>null);
-      if(!set?.ok)return fail("Telegram не принял webhook: "+clean(set?.description||"unknown error",200),502);
-      await audit(env,userId,"sponsor.webhook",endpoint);
-      return json({success:true,url:endpoint,allowed_updates:allowed});
-    }
     if(path==="/admin/sponsors"&&method==="GET"){
       const {results=[]}=await env.DB.prepare(`SELECT c.*,
         (SELECT COUNT(DISTINCT e.user_id) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='view') views,
@@ -820,8 +807,7 @@ async function handle(request, env) {
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined') active_subscribers,
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id) total_attributed
         FROM appnest_sponsor_campaigns c ORDER BY c.id DESC LIMIT 100`).all();
-      const webhook=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getWebhookInfo").then(r=>r.json()).catch(()=>null);
-      return json({success:true,campaigns:results,webhook:{configured:!!webhook?.ok,url:webhook?.result?.url||"",sponsor_endpoint_active:!!webhook?.result?.url?.endsWith("/telegram/sponsors-webhook")}});
+      return json({success:true,campaigns:results,forwarder:{secret_configured:!!env.SPONSOR_WEBHOOK_SECRET,mode:"existing-telegram-polling"}});
     }
     if(path==="/admin/sponsors"&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);

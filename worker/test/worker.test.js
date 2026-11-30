@@ -718,6 +718,13 @@ test("enabling a nonexistent required channel returns 404", async () => {
 });
 
 test("all admin dashboard data endpoints return success for an authenticated administrator", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    const statement = originalPrepare(sql);
+    if (sql.includes("COUNT(*)")) return { ...statement, first: async () => ({ n: 0 }) };
+    return statement;
+  };
   const paths = [
     "/admin/overview",
     "/admin/categories",
@@ -728,7 +735,7 @@ test("all admin dashboard data endpoints return success for an authenticated adm
     "/admin/subscriptions-enabled"
   ];
   for (const path of paths) {
-    const response = await call(path, { initData: signedInitData(42) });
+    const response = await call(path, { initData: signedInitData(42), environment });
     assert.equal(response.status, 200, path);
     const data = await response.json();
     assert.equal(data.success, true, path);

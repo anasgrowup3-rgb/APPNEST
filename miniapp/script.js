@@ -321,7 +321,7 @@
         <button class="app-card-main" data-open-app="${id}">
           <div class="app-icon">${icon}</div>
           <div class="app-card-info">
-            <h3>${title}</h3>
+            <h3>${title} ${app.is_promoted ? `<span class="app-promo-badge">Продвигается</span>` : ""}</h3>
             <p>${description}</p>
             <span class="app-meta">
               ${escapeHTML(app.category || "Приложение")}

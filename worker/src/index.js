@@ -367,24 +367,22 @@ async function handle(request, env) {
     if(!env.SPONSOR_WEBHOOK_SECRET||!constantTimeEqual(supplied,env.SPONSOR_WEBHOOK_SECRET))return fail("Unauthorized webhook",403);
     const update=await request.json().catch(()=>null);
     if(!update||!Number.isSafeInteger(update.update_id))return fail("Invalid Telegram update",400);
-    const claimed=await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_webhook_updates(update_id) VALUES(?)").bind(update.update_id).run();
-    if(!claimed.meta?.changes)return json({success:true,duplicate:true});
     const change=update.chat_member;
-    if(change?.invite_link?.invite_link&&change?.new_chat_member?.user?.id){
-      const invite=change.invite_link.invite_link;
-      const mapped=await env.DB.prepare("SELECT i.campaign_id,i.user_id,c.channel_id FROM appnest_sponsor_invites i JOIN appnest_sponsor_campaigns c ON c.id=i.campaign_id WHERE i.invite_url=?").bind(invite).first();
-      if(mapped&&String(change.chat?.id)===String(mapped.channel_id)){
-        const member=change.new_chat_member;
-        const joined=["creator","administrator","member"].includes(member.status)||(member.status==="restricted"&&member.is_member===true);
-        const left=["left","kicked"].includes(member.status);
-        const telegramUser=String(member.user?.id);
-        if(joined&&telegramUser===String(mapped.user_id)){
+    if(change?.new_chat_member?.user?.id){
+      const member=change.new_chat_member,telegramUser=String(member.user.id),chatId=String(change.chat?.id);
+      const joined=["creator","administrator","member"].includes(member.status)||(member.status==="restricted"&&member.is_member===true);
+      const left=["left","kicked"].includes(member.status);
+      if(joined&&change.invite_link?.invite_link){
+        const invite=change.invite_link.invite_link;
+        const mapped=await env.DB.prepare("SELECT i.campaign_id,i.user_id,c.channel_id FROM appnest_sponsor_invites i JOIN appnest_sponsor_campaigns c ON c.id=i.campaign_id WHERE i.invite_url=?").bind(invite).first();
+        if(mapped&&chatId===String(mapped.channel_id)&&telegramUser===String(mapped.user_id)){
           await env.DB.prepare("INSERT INTO appnest_sponsor_members(campaign_id,user_id,invite_url,status) VALUES(?,?,?,'joined') ON CONFLICT(campaign_id,user_id) DO UPDATE SET invite_url=excluded.invite_url,status='joined',left_at=NULL").bind(mapped.campaign_id,telegramUser,invite).run();
-        }else if(left&&telegramUser===String(mapped.user_id)){
-          await env.DB.prepare("UPDATE appnest_sponsor_members SET status='left',left_at=datetime('now') WHERE campaign_id=? AND user_id=?").bind(mapped.campaign_id,telegramUser).run();
         }
+      }else if(left){
+        await env.DB.prepare("UPDATE appnest_sponsor_members SET status='left',left_at=datetime('now') WHERE user_id=? AND campaign_id IN (SELECT id FROM appnest_sponsor_campaigns WHERE channel_id=?)").bind(telegramUser,chatId).run();
       }
     }
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_webhook_updates(update_id) VALUES(?)").bind(update.update_id).run();
     return json({success:true});
   }
 
@@ -450,7 +448,7 @@ async function handle(request, env) {
     if(old&&old.status!=="left")return json({success:true,invite_url:old.invite_url,reused:true});
     await env.DB.prepare("INSERT INTO appnest_sponsor_events(campaign_id,user_id,event_type) VALUES(?,?,'click')").bind(id,userId).run();
     const expires=Math.min(Math.floor(Date.now()/1000)+30*86400,Math.floor(new Date(campaign.ends_at.replace(" ","T")+"Z").getTime()/1000));
-    const tg=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:campaign.channel_id,name:"APPNEST sponsor "+id+" user "+userId,member_limit:1,expire_date:expires})});
+    const tg=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:campaign.channel_id,name:"AN-"+id+"-"+String(userId).slice(-12),member_limit:1,expire_date:expires})});
     const payload=await tg.json().catch(()=>({}));
     if(!tg.ok||!payload.ok||!payload.result?.invite_link)return fail("Не удалось создать ссылку. Проверьте права бота в канале.",502);
     await env.DB.prepare("INSERT INTO appnest_sponsor_invites(campaign_id,user_id,invite_url) VALUES(?,?,?) ON CONFLICT(campaign_id,user_id) DO UPDATE SET invite_url=excluded.invite_url,created_at=datetime('now')").bind(id,userId,payload.result.invite_link).run();
@@ -916,8 +914,8 @@ async function handle(request, env) {
     }
     if(path==="/admin/sponsors"&&method==="GET"){
       const {results=[]}=await env.DB.prepare(`SELECT c.*,
-        (SELECT COUNT(*) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='view') views,
-        (SELECT COUNT(*) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='click') clicks,
+        (SELECT COUNT(DISTINCT e.user_id) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='view') views,
+        (SELECT COUNT(DISTINCT e.user_id) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='click') clicks,
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined') active_subscribers,
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id) total_attributed
         FROM appnest_sponsor_campaigns c ORDER BY c.id DESC LIMIT 100`).all();

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS appnest_rewarded_sessions (
   user_id TEXT NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
   app_id INTEGER NOT NULL REFERENCES appnest_apps(id) ON DELETE CASCADE,
   zone_id TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','expired')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','expired','consumed')),
   expires_at INTEGER NOT NULL,
   verified_at TEXT,
   created_at TEXT NOT NULL DEFAULT(datetime('now'))

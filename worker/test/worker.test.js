@@ -248,7 +248,7 @@ test("Telegram membership API outage fails closed even in any-channel mode", asy
           first:async()=>{
             if(sql.includes("SELECT is_blocked"))return{is_blocked:0};
             if(sql.includes("SELECT count FROM appnest_rate_limits"))return{count:1};
-            if(sql.includes("FROM appnest_apps WHERE id=? AND status='published'"))return{id:1,apk_key:"apk/test.apk"};
+            if(sql.includes("FROM appnest_apps WHERE id=? AND status='published'"))return{id:1,apk_key:"apk/test.apk",access_mode:"subscription"};
             if(sql.includes("settings WHERE key='subscription_mode'"))return{value:"any"};
             return null;
           },
@@ -266,7 +266,7 @@ test("Telegram membership API outage fails closed even in any-channel mode", asy
     assert.equal(response.status,403);
     const data=await response.json();
     assert.equal(data.subscription_required,true);
-    assert.equal(data.mode,"unavailable");
+    assert.equal(data.mode,"subscription");
   }finally{globalThis.fetch=originalFetch;}
 });
 
@@ -763,4 +763,18 @@ test("missing admin categories and channels return 404 instead of success", asyn
   assert.equal(channel.status, 404);
   const versions = await call("/admin/apps/999/versions", { initData: signedInitData(42), environment });
   assert.equal(versions.status, 404);
+});
+
+
+test("Monetag postback rejects requests without the configured secret", async () => {
+  const environment={...env(),MONETAG_POSTBACK_SECRET:"a".repeat(64)};
+  const response=await call("/rewarded/postback?secret=wrong&ymid=123e4567-e89b-12d3-a456-426614174000&event_type=impression&reward_event_type=valued&zone_id=123456", {environment});
+  assert.equal(response.status,403);
+});
+
+test("Monetag click callbacks are acknowledged but never grant rewards", async () => {
+  const environment={...env(),MONETAG_POSTBACK_SECRET:"a".repeat(64)};
+  const response=await call("/rewarded/postback?secret="+("a".repeat(64))+"&ymid=123e4567-e89b-12d3-a456-426614174000&event_type=click&reward_event_type=valued&zone_id=123456", {environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ignored,true);
 });

@@ -261,6 +261,26 @@ async function subscriptionCheck(env, userId) {
   const allowed = !unavailable && (any ? checks.some(x => x.subscribed) : checks.every(x => x.subscribed));
   return { allowed, unavailable, channels: checks };
 }
+async function appAccessStatus(env,userId,appId,app) {
+  const mode=["none","subscription","ad","both"].includes(app.access_mode)?app.access_mode:"none";
+  const needsSubscription=mode==="subscription"||mode==="both";
+  const needsAd=mode==="ad"||mode==="both";
+  let subscription={allowed:true,channels:[]};
+  if(needsSubscription){
+    subscription=await subscriptionCheck(env,userId);
+    if(!subscription.channels?.length) return {allowed:false,mode,needsSubscription,needsAd,configuration_missing:"channels",subscription};
+    if(!subscription.allowed) return {allowed:false,mode,needsSubscription,needsAd,subscription};
+  }
+  let rewarded=false;
+  if(needsAd){
+    const row=await env.DB.prepare("SELECT ymid FROM appnest_rewarded_sessions WHERE user_id=? AND app_id=? AND status='verified' AND expires_at>? ORDER BY verified_at DESC LIMIT 1")
+      .bind(userId,appId,Math.floor(Date.now()/1000)).first();
+    rewarded=!!row;
+    if(!rewarded) return {allowed:false,mode,needsSubscription,needsAd,subscription,reward_required:true};
+    return {allowed:true,mode,needsSubscription,needsAd,subscription,rewarded,reward_ymid:row.ymid};
+  }
+  return {allowed:true,mode,needsSubscription,needsAd,subscription,rewarded};
+}
 async function logDownload(env, userId, appId) {
   await env.DB.prepare("INSERT INTO appnest_downloads (user_id, app_id) VALUES (?, ?)").bind(userId, appId).run();
   await env.DB.prepare("UPDATE appnest_apps SET downloads=downloads+1 WHERE id=?").bind(appId).run();
@@ -320,6 +340,26 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true } });
+  if(path==="/rewarded/postback"&&method==="GET"){
+    const q=url.searchParams,secret=q.get("secret")||"",expected=env.MONETAG_POSTBACK_SECRET||"";
+    if(!expected||!secret||!constantTimeEqual(secret,expected))return fail("Invalid postback secret",403);
+    const ymid=clean(q.get("ymid"),80),eventType=clean(q.get("event_type"),30),rewardType=clean(q.get("reward_event_type"),30),zoneId=clean(q.get("zone_id"),40);
+    if(!/^[a-f0-9-]{36}$/.test(ymid)||!["impression","click"].includes(eventType))return fail("Invalid rewarded event",400);
+    if(eventType==="click")return json({success:true,ignored:true});
+    if(rewardType!=="valued")return json({success:true,ignored:true});
+    const session=await env.DB.prepare("SELECT user_id,app_id,zone_id,status,expires_at FROM appnest_rewarded_sessions WHERE ymid=?").bind(ymid).first();
+    if(!session||session.zone_id!==zoneId)return fail("Unknown rewarded session",404);
+    const telegramId=clean(q.get("telegram_id"),32);
+    if(/^\d+$/.test(String(session.user_id))&&telegramId&&telegramId!==String(session.user_id))return fail("User mismatch",403);
+    if(session.expires_at<=Math.floor(Date.now()/1000))return fail("Reward session expired",410);
+    if(session.status==="verified")return json({success:true,duplicate:true});
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO appnest_rewarded_events(ymid,event_type,reward_event_type,zone_id,estimated_price) VALUES(?,?,?,?,?)").bind(ymid,eventType,rewardType,zoneId,clean(q.get("estimated_price"),32)),
+      env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='verified',verified_at=datetime('now') WHERE ymid=? AND status='pending' AND expires_at>?").bind(ymid,Math.floor(Date.now()/1000))
+    ]);
+    return json({success:true});
+  }
+
   const authResponse=await authEndpoint(request,env,path,method);
   if(authResponse)return authResponse;
   if (path === "/categories" && method === "GET") { const {results=[]}=await env.DB.prepare("SELECT slug,title,icon FROM appnest_categories ORDER BY sort_order,title").all(); return json({success:true,categories:results}); }
@@ -390,23 +430,33 @@ async function handle(request, env) {
   }
   if (path.startsWith("/apps/") && path.endsWith("/download-ticket") && method === "POST") {
     const appId=Number(path.split("/")[2]);
-    const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL").bind(appId).first();
+    const app=await env.DB.prepare("SELECT id,apk_key,access_mode FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL").bind(appId).first();
     if(!app) return fail("Приложение не найдено",404);
-    const subs=await subscriptionCheck(env,userId);
-    if(!subs.allowed) return json({success:false,error:subs.telegram_required?"Для проверки подписки войдите в APPNEST через Telegram.":(subs.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":"Для скачивания необходимо подписаться на каналы"),subscription_required:true,telegram_required:subs.telegram_required===true,mode:subs.telegram_required?"telegram_required":(subs.unavailable?"unavailable":"required"),channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed}))},403);
+    const access=await appAccessStatus(env,userId,appId,app);
+    if(!access.allowed) return json({success:false,error:access.configuration_missing?"Для этого приложения администратор ещё не настроил обязательные каналы.":(access.subscription?.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":(access.reward_required?"Сначала полностью посмотрите рекламное видео и дождитесь подтверждения.":"Для скачивания необходимо выполнить условия доступа.")),access_required:true,mode:access.mode,configuration_missing:access.configuration_missing||null,reward_required:!!access.reward_required,subscription_required:!!access.needsSubscription,telegram_required:!!access.subscription?.telegram_required,channels:(access.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))},403);
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
     await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});
   }
   if (path.startsWith("/apps/") && path.endsWith("/download") && method === "POST") {
     const appId = Number(path.split("/")[2]);
-    const app = await env.DB.prepare("SELECT id,apk_key,apk_sha256,title FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    const app = await env.DB.prepare("SELECT id,apk_key,apk_sha256,title,access_mode FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
     if (!app || !app.apk_key) return fail("Приложение не найдено",404);
-    const subs = await subscriptionCheck(env,userId);
-    if (!subs.allowed) return json({ success:false, error:subs.telegram_required ? "Для проверки подписки войдите в APPNEST через Telegram." : (subs.unavailable ? "Не удалось проверить подписки. Повторите попытку позже." : "Для скачивания необходимо подписаться на каналы"), subscription_required:true, telegram_required:subs.telegram_required===true, mode:subs.telegram_required ? "telegram_required" : (subs.unavailable ? "unavailable" : "required"), channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed})) },403);
+    const access=await appAccessStatus(env,userId,appId,app);
+    if(!access.allowed)return json({success:false,error:access.configuration_missing?"Для этого приложения администратор ещё не настроил обязательные каналы.":(access.subscription?.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":(access.reward_required?"Сначала полностью посмотрите рекламное видео и дождитесь подтверждения.":"Для скачивания необходимо выполнить условия доступа.")),access_required:true,mode:access.mode,configuration_missing:access.configuration_missing||null,reward_required:!!access.reward_required,subscription_required:!!access.needsSubscription,telegram_required:!!access.subscription?.telegram_required,channels:(access.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))},403);
+    if(access.needsAd){
+      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
+        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
+      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
+    }
     if (!env.FILES) return fail("R2 binding FILES не настроен",503);
     const object = await env.FILES.get(app.apk_key);
     if (!object) return fail("APK-файл временно недоступен",404);
+    if(access.needsAd){
+      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
+        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
+      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
+    }
     await logDownload(env,userId,appId);
     return new Response(object.body,{headers:{"content-type":"application/vnd.android.package-archive","content-disposition":`attachment; filename="${app.id}.apk"`,"content-length":String(object.size),"x-content-type-options":"nosniff","cache-control":"private, no-store","etag":object.httpEtag || ""}});
   }
@@ -437,11 +487,59 @@ async function handle(request, env) {
     }
     return json({success:true});
   }
+  if(path==="/ads/rewarded-config"&&method==="GET"){
+    const [zone,script]=await Promise.all([
+      env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first(),
+      env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_sdk_url'").first()
+    ]);
+    return json({success:true,zone_id:zone?.value||"",sdk_url:script?.value||""});
+  }
   if (path === "/subscription/status" && method === "GET") return json({success:true,...await subscriptionCheck(env,userId)});
+  if(path.startsWith("/apps/")&&path.endsWith("/access")&&method==="GET"){
+    const appId=Number(path.split("/")[2]);
+    const app=await env.DB.prepare("SELECT id,access_mode FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    if(!app)return fail("Приложение не найдено",404);
+    const status=await appAccessStatus(env,userId,appId,app);
+    return json({success:true,...status,channels:(status.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))});
+  }
+  if(path.startsWith("/apps/")&&path.endsWith("/reward-session")&&method==="POST"){
+    const appId=Number(path.split("/")[2]);
+    const app=await env.DB.prepare("SELECT id,access_mode FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    if(!app)return fail("Приложение не найдено",404);
+    if(!["ad","both"].includes(app.access_mode))return fail("Для этого приложения реклама не требуется",409);
+    const zone=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first();
+    if(!zone?.value||!/^[0-9]{3,20}$/.test(zone.value))return fail("Rewarded-реклама ещё не настроена администратором",503);
+    const ymid=crypto.randomUUID(),expiry=Math.floor(Date.now()/1000)+900;
+    await env.DB.prepare("INSERT INTO appnest_rewarded_sessions(ymid,user_id,app_id,zone_id,expires_at) VALUES(?,?,?,?,?)").bind(ymid,userId,appId,zone.value,expiry).run();
+    return json({success:true,ymid,zone_id:zone.value,expires_at:expiry});
+  }
+  if(path.startsWith("/apps/")&&path.endsWith("/reward-status")&&method==="GET"){
+    const appId=Number(path.split("/")[2]),ymid=clean(url.searchParams.get("ymid"),80);
+    if(!Number.isSafeInteger(appId)||appId<1||!/^[a-f0-9-]{36}$/.test(ymid))return fail("Некорректная рекламная сессия");
+    const row=await env.DB.prepare("SELECT status,expires_at FROM appnest_rewarded_sessions WHERE ymid=? AND user_id=? AND app_id=?").bind(ymid,userId,appId).first();
+    if(!row)return fail("Рекламная сессия не найдена",404);
+    return json({success:true,verified:row.status==="verified"&&row.expires_at>Math.floor(Date.now()/1000),status:row.status,expires_at:row.expires_at});
+  }
+
   if (path.startsWith("/admin/")) {
     if(!session.isAdmin) return fail("Недостаточно прав",403);
     const admin = session;
 
+    if(path==="/admin/monetag"&&method==="GET"){
+      const [row,script]=await Promise.all([env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first(),env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_sdk_url'").first()]);
+      return json({success:true,zone_id:row?.value||"",sdk_url:script?.value||"",postback_configured:!!env.MONETAG_POSTBACK_SECRET,postback_url:"/api/rewarded/postback"});
+    }
+    if(path==="/admin/monetag"&&method==="PUT"){
+      const b=await readJson(request),zone=clean(b.zone_id,20),sdkUrl=clean(b.sdk_url,500);
+      if(zone&&!/^[0-9]{3,20}$/.test(zone))return fail("Укажите числовой основной Zone ID Monetag");
+      if(sdkUrl&&!validHttpUrl(sdkUrl))return fail("SDK URL должен быть HTTPS-ссылкой");
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO appnest_settings(key,value) VALUES('monetag_zone_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(zone),
+        env.DB.prepare("INSERT INTO appnest_settings(key,value) VALUES('monetag_sdk_url',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(sdkUrl)
+      ]);
+      await audit(env,userId,"monetag.config.update",zone?"configured":"cleared");
+      return json({success:true,zone_id:zone,sdk_url:sdkUrl,postback_configured:!!env.MONETAG_POSTBACK_SECRET});
+    }
     if(path==="/admin/subscriptions-enabled"&&method==="GET"){
       const row=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='subscriptions_enabled'").first();
       return json({success:true,enabled:row?row.value==="true":env.TELEGRAM_SUBSCRIPTIONS_ENABLED==="true"});
@@ -647,10 +745,11 @@ async function handle(request, env) {
         } else {
           const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80);
           if(!title||!description||!category){ await env.FILES.delete(session.object_key); return fail("Для нового приложения нужны title, description и category"); }
+          const accessMode=["none","subscription","ad","both"].includes(data.access_mode)?data.access_mode:"none";
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();
           if(existingApp) session.app_id=existingApp.id;
           else {
-            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId).run();
+            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,access_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,accessMode).run();
             session.app_id=ins.meta.last_row_id;
           }
           await env.DB.prepare("UPDATE appnest_upload_sessions SET app_id=? WHERE id=?").bind(session.app_id,id).run();
@@ -772,7 +871,7 @@ async function handle(request, env) {
         env.DB.prepare("SELECT COUNT(*) n FROM users").first(),
         env.DB.prepare("SELECT COUNT(*) n FROM appnest_downloads").first(),
         env.DB.prepare("SELECT id,user_id,message,created_at FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT id,title,description,category,version,downloads,status FROM appnest_apps ORDER BY created_at DESC LIMIT 100").all(),
+        env.DB.prepare("SELECT id,title,description,category,version,downloads,status,access_mode FROM appnest_apps ORDER BY created_at DESC LIMIT 100").all(),
         env.DB.prepare("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id").all(),
         env.DB.prepare("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14").all(),
@@ -815,9 +914,9 @@ async function handle(request, env) {
       const id=Number(path.split("/")[3]);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const body=await readJson(request);
-      const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status"};
+      const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",access_mode:"access_mode"};
       const sets=[],values=[];
-      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); sets.push(col+"=?"); values.push(value); }
+      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); if(key==="access_mode"&&!["none","subscription","ad","both"].includes(value)) return fail("Недопустимое условие доступа"); sets.push(col+"=?"); values.push(value); }
       if(!sets.length) return fail("Нет изменений");
       values.push(id);
       const changed=await env.DB.prepare("UPDATE appnest_apps SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();

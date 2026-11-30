@@ -544,6 +544,53 @@
     request("/apps/"+encodeURIComponent(id)+"/versions").then(data=>{const host=$("#appDetailsContent");if(!host||!data.versions?.length)return;const section=document.createElement("section");section.className="release-notes";section.innerHTML="<h3>История версий</h3>"+data.versions.map(v=>`<p><strong>v${escapeHTML(v.version)}</strong> · ${escapeHTML(v.created_at||"")}<br>${escapeHTML(v.release_notes||"")}</p>`).join("");host.append(section);}).catch(()=>{});
   }
 
+  async function startRewardedAd(id) {
+    try {
+      const [session,config]=await Promise.all([
+        request("/apps/"+encodeURIComponent(id)+"/reward-session",{method:"POST",body:JSON.stringify({})}),
+        request("/ads/rewarded-config")
+      ]);
+      if(!config.zone_id||!config.sdk_url)throw new Error("Rewarded-реклама ещё не настроена администратором");
+      const globalName="show_"+config.zone_id;
+      if(typeof window[globalName]!=="function"){
+        let script=document.querySelector('script[data-appnest-monetag="1"]');
+        if(!script){
+          script=document.createElement("script");
+          script.src=config.sdk_url;
+          script.dataset.zone=config.zone_id;
+          script.dataset.sdk=globalName;
+          script.dataset.appnestMonetag="1";
+          script.async=true;
+          document.head.append(script);
+        }
+        await new Promise((resolve,reject)=>{
+          if(typeof window[globalName]==="function"){resolve();return;}
+          const timer=setTimeout(()=>reject(new Error("SDK Monetag не загрузился. Проверьте SDK URL и повторите.")),12000);
+          script.addEventListener("load",()=>{clearTimeout(timer);resolve();},{once:true});
+          script.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось загрузить SDK Monetag"));},{once:true});
+        });
+      }
+      const show=window[globalName];
+      if(typeof show!=="function")throw new Error("Monetag SDK не предоставил функцию показа рекламы");
+      openModal("<h2>Посмотрите рекламу</h2><p>Дождитесь завершения rewarded-рекламы. APPNEST проверит подтверждение напрямую от Monetag, после чего откроет скачивание.</p><p id=\"rewardedStatus\">Подготавливаем рекламный показ…</p>");
+      const event=await show({ymid:session.ymid,requestVar:"app_download"});
+      if(event?.reward_event_type!=="valued")throw new Error("Monetag не подтвердил оплаченный просмотр. Вознаграждение не начислено.");
+      const status=$("#rewardedStatus");if(status)status.textContent="Просмотр завершён. Ожидаем серверное подтверждение Monetag…";
+      let verified=false;
+      for(let attempt=0;attempt<16;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        const check=await request("/apps/"+encodeURIComponent(id)+"/reward-status?ymid="+encodeURIComponent(session.ymid));
+        if(check.verified){verified=true;break;}
+      }
+      if(!verified)throw new Error("Monetag подтвердил показ в приложении, но серверный postback ещё не пришёл. Подождите немного и повторите проверку.");
+      closeModal();
+      toast("Реклама подтверждена. Доступ открыт.");
+      await downloadApp(id);
+    } catch(error) {
+      openModal("<h2>Не удалось подтвердить рекламу</h2><p>"+escapeHTML(error.message||"Рекламный показ не завершён")+"</p><button class=\"primary-button full-button\" data-retry-reward=\""+escapeHTML(id)+"\">Повторить</button><button class=\"secondary-button full-button\" data-close-reward>Закрыть</button>");
+    }
+  }
+
   async function downloadApp(id) {
     try {
       const data = await request(`/apps/${encodeURIComponent(id)}/download-ticket`, {
@@ -561,6 +608,7 @@
       setTimeout(() => loadProfileData(), 2500);
     } catch (error) {
       const data = error.data || {};
+      if(data.reward_required){closeModal();await startRewardedAd(id);return;}
       if (data.subscription_required) {
         const channels = (data.channels || []).map(channel => `<p>${escapeHTML(channel.title)} — ${channel.subscribed ? "✓ подписка есть" : "подпишитесь"}</p>
           <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener noreferrer">Открыть канал</a>`).join("");
@@ -749,7 +797,8 @@
       ["notifications", "/admin/notifications"],
       ["feedback", "/admin/feedback"],
       ["audit", "/admin/audit"],
-      ["subscription", "/admin/subscriptions-enabled"]
+      ["subscription", "/admin/subscriptions-enabled"],
+      ["monetag", "/admin/monetag"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -786,7 +835,7 @@
         <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
         <div class="admin-actions">
           <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
-          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button>
+          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}" data-access-mode="${escapeHTML(app.access_mode||"none")}">Изменить</button>
           <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
       </article>`).join("") || '<div class="admin-empty">Приложений пока нет. Добавьте первое приложение.</div>';
@@ -821,7 +870,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="monetag">Rewarded Ads</button><button data-extra-tab="telegram">Telegram</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -829,6 +878,7 @@
       <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
       <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
+      <section data-extra-panel="monetag" hidden><h3>Rewarded-реклама Monetag</h3><p>Добавь Mini App в Monetag, создай формат Rewarded Interstitial и вставь SDK tag из кабинета. Вознаграждение APPNEST выдаёт только после серверного postback со значением valued.</p><form id="monetagForm"><label>Основной Zone ID<input name="zone_id" inputmode="numeric" placeholder="123456" value="${escapeHTML(result.monetag?.zone_id||"")}" required></label><label>SDK script URL из Monetag<input name="sdk_url" type="url" placeholder="https://…/sdk.js" value="${escapeHTML(result.monetag?.sdk_url||"")}" required></label><button class="primary-button">Сохранить настройки Monetag</button></form><p>Postback endpoint: <code>/api/rewarded/postback</code></p><p>Секрет postback: ${result.monetag?.postback_configured?"настроен":"НЕ настроен в Cloudflare Worker"}</p></section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
     const modeSelect = $("#subscriptionMode");
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";
@@ -851,6 +901,7 @@
         <label>Описание<textarea name="description" required maxlength="5000"></textarea></label>
         <label>Разработчик<input name="developer" maxlength="120"></label>
         <label>Категория<select name="category">${(state.categories?.length?state.categories:[{slug:"productivity",title:"Продуктивность"},{slug:"games",title:"Игры"},{slug:"tools",title:"Инструменты"},{slug:"other",title:"Другое"}]).map(c=>`<option value="${escapeHTML(c.slug)}">${escapeHTML(c.title)}</option>`).join("")}</select></label>
+        <label>Условия получения APK<select name="access_mode"><option value="none">Без условий</option><option value="subscription">Подписка на каналы</option><option value="ad">Просмотр rewarded-рекламы</option><option value="both">Подписка + rewarded-реклама</option></select></label>
         <label>Версия<input name="version" placeholder="1.0.0" required></label>
         <label>Version code<input name="version_code" type="number" min="1" required></label>
         <label>Минимальный Android<input name="min_android" placeholder="8.0"></label>
@@ -872,7 +923,7 @@
     try{
       if(!form.dataset.appId){
         if(!(apk instanceof File)||!apk.size)throw new Error("Выберите APK-файл");
-        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category")}},setUploadProgress);
+        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),access_mode:data.get("access_mode")||"none"}},setUploadProgress);
         form.dataset.appId=String(result.app_id);
       }
       const appId=Number(form.dataset.appId);
@@ -1104,6 +1155,9 @@
       return;
     }
 
+    const retryReward=event.target.closest("[data-retry-reward]");
+    if(retryReward){const retryId=retryReward.dataset.retryReward;closeModal();startRewardedAd(retryId);return;}
+    if(event.target.closest("[data-close-reward]")){closeModal();return;}
     const retryButton = event.target.closest("[data-retry-download]");
     if (retryButton) { const retryId = retryButton.dataset.retryDownload; closeModal(); downloadApp(retryId); return; }
 
@@ -1163,12 +1217,15 @@
       <label>Описание<textarea name="description" maxlength="5000">${escapeHTML(editApp.dataset.description)}</textarea></label>
       <label>Категория<select name="category">${(state.categories||[]).map(c=>`<option value="${escapeHTML(c.slug)}" ${c.slug===editApp.dataset.category?"selected":""}>${escapeHTML(c.title)}</option>`).join("")}</select></label>
       <label>Разработчик<input name="developer" value="${escapeHTML(editApp.dataset.developer)}" maxlength="120"></label>
-      <p>Версия APK изменяется через «Обновить APK».</p>
+      <label>Условия получения APK<select name="access_mode"><option value="none">Без условий</option><option value="subscription">Подписка на каналы</option><option value="ad">Просмотр rewarded-рекламы</option><option value="both">Подписка + rewarded-реклама</option></select></label>
+      <p>Rewarded-реклама засчитывается только после серверного подтверждения Monetag. Версия APK изменяется через «Обновить APK».</p>
       <label>Новая иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Новый баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Добавить скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
       <progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden></p>
-      <button class="primary-button full-button">Сохранить изменения</button></form>`);return;}
+      <button class="primary-button full-button">Сохранить изменения</button></form>`);
+      const accessSelect=$("#editAppForm select[name=access_mode]");if(accessSelect)accessSelect.value=editApp.dataset.accessMode||"none";
+      return;}
     const categoryEdit=event.target.closest("[data-category-edit]");
     if(categoryEdit){const title=prompt("Название категории",categoryEdit.dataset.title);if(title)request("/admin/categories/"+categoryEdit.dataset.categoryEdit,{method:"PATCH",body:JSON.stringify({title,icon:categoryEdit.dataset.icon})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const categoryDelete=event.target.closest("[data-category-delete]");
@@ -1288,7 +1345,7 @@
     }
 
     const form=event.target;
-    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
+    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),access_mode:data.get("access_mode")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
     if(form.id==="updateApkForm"){event.preventDefault();const d=new FormData(form),file=d.get("apk"),button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");status.hidden=false;uploadFileMultipart(file,"apk",{app_id:Number(form.dataset.appId),version:d.get("version"),version_code:Number(d.get("version_code")),min_android:d.get("min_android"),release_notes:d.get("release_notes")},setUploadProgress).then(()=>{closeModal();toast("Обновление загружено");loadAdmin();loadApps();}).catch(e=>{status.textContent="Ошибка: "+e.message+" · Нажмите повторить";button.disabled=false;button.textContent="Повторить загрузку";toast(e.message);});}
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}
@@ -1296,6 +1353,7 @@
     if(form.id==="editAdForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);d.priority=Number(d.priority)||0;request("/admin/ads/"+form.dataset.adId,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="adForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/ads",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="notificationForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/notifications",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
+    if(form.id==="monetagForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/monetag",{method:"PUT",body:JSON.stringify(d)}).then(()=>{toast("Настройки Monetag сохранены");loadAdmin();}).catch(e=>toast(e.message));}
     if (event.target.id === "feedbackForm") {
       event.preventDefault();
       submitFeedback(event.target);

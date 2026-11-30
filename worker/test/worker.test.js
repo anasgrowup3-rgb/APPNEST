@@ -248,7 +248,7 @@ test("Telegram membership API outage fails closed even in any-channel mode", asy
           first:async()=>{
             if(sql.includes("SELECT is_blocked"))return{is_blocked:0};
             if(sql.includes("SELECT count FROM appnest_rate_limits"))return{count:1};
-            if(sql.includes("FROM appnest_apps WHERE id=? AND status='published'"))return{id:1,apk_key:"apk/test.apk"};
+            if(sql.includes("FROM appnest_apps WHERE id=? AND status='published'"))return{id:1,apk_key:"apk/test.apk",access_mode:"subscription"};
             if(sql.includes("settings WHERE key='subscription_mode'"))return{value:"any"};
             return null;
           },

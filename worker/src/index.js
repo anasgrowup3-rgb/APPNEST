@@ -328,7 +328,7 @@ async function handle(request, env) {
     const signature=request.headers.get("X-Appnest-Signature")||"";
     const timestampNumber=Number(timestamp);
     const now=Math.floor(Date.now()/1000);
-    if(!/^\\d{10}$/.test(timestamp)||!Number.isInteger(timestampNumber)||Math.abs(now-timestampNumber)>300)return fail("Expired event signature",401);
+    if(!/^\d{10}$/.test(timestamp)||!Number.isInteger(timestampNumber)||Math.abs(now-timestampNumber)>300)return fail("Expired event signature",401);
     const body=await request.text();
     if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
     const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));

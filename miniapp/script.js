@@ -887,8 +887,8 @@
           <button class="primary-button full-button">Создать кампанию</button>
         </form>
         <hr><h3>Учёт подписок Telegram</h3>
-        <p>Бот продолжает работать через polling. Одинаковый секрет <code>SPONSOR_WEBHOOK_SECRET</code> нужно задать в Cloudflare Worker и в окружении Python-бота. Бот должен быть администратором рекламируемого канала.</p>
-        <p>Секрет Worker: <strong>${sponsors.forwarder?.secret_configured?"настроен":"не настроен"}</strong>. После добавления секрета перезапусти Python-бота.</p>
+        <p>Бот продолжает работать через long polling. Подпись событий проверяется через HMAC на основе уже настроенного BOT_TOKEN — отдельный секрет не нужен. После обновления кода нужно перезапустить Python-бота.</p>
+        <p>Состояние: <strong>${sponsors.forwarder?.bot_token_configured?"бот настроен":"BOT_TOKEN не настроен"}</strong>. Убедись, что бот получает обновления chat_member.</p>
         <h3>Кампании</h3>${sponsorRows}
       </section>
       <section data-extra-panel="monetization" hidden><h3>Платное продвижение приложений</h3><p>Заявки на платные места в каталоге.</p>${notice("promotions")}${promotionRows}<hr><h3>Developer Pro</h3><p>Расширенная аналитика скачиваний.</p>${notice("developerPlans")}${planRows}</section>

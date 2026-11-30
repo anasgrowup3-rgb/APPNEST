@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS appnest_sponsor_campaigns (
   starts_at TEXT NOT NULL,
   ends_at TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 0,
+  payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','paid')),
+  paid_amount REAL NOT NULL DEFAULT 0 CHECK(paid_amount >= 0),
+  paid_at TEXT,
   created_at TEXT NOT NULL DEFAULT(datetime('now')),
   updated_at TEXT NOT NULL DEFAULT(datetime('now'))
 );

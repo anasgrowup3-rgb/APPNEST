@@ -544,6 +544,53 @@
     request("/apps/"+encodeURIComponent(id)+"/versions").then(data=>{const host=$("#appDetailsContent");if(!host||!data.versions?.length)return;const section=document.createElement("section");section.className="release-notes";section.innerHTML="<h3>История версий</h3>"+data.versions.map(v=>`<p><strong>v${escapeHTML(v.version)}</strong> · ${escapeHTML(v.created_at||"")}<br>${escapeHTML(v.release_notes||"")}</p>`).join("");host.append(section);}).catch(()=>{});
   }
 
+  async function startRewardedAd(id) {
+    try {
+      const [session,config]=await Promise.all([
+        request("/apps/"+encodeURIComponent(id)+"/reward-session",{method:"POST",body:JSON.stringify({})}),
+        request("/ads/rewarded-config")
+      ]);
+      if(!config.zone_id||!config.sdk_url)throw new Error("Rewarded-реклама ещё не настроена администратором");
+      const globalName="show_"+config.zone_id;
+      if(typeof window[globalName]!=="function"){
+        let script=document.querySelector('script[data-appnest-monetag="1"]');
+        if(!script){
+          script=document.createElement("script");
+          script.src=config.sdk_url;
+          script.dataset.zone=config.zone_id;
+          script.dataset.sdk=globalName;
+          script.dataset.appnestMonetag="1";
+          script.async=true;
+          document.head.append(script);
+        }
+        await new Promise((resolve,reject)=>{
+          if(typeof window[globalName]==="function"){resolve();return;}
+          const timer=setTimeout(()=>reject(new Error("SDK Monetag не загрузился. Проверьте SDK URL и повторите.")),12000);
+          script.addEventListener("load",()=>{clearTimeout(timer);resolve();},{once:true});
+          script.addEventListener("error",()=>{clearTimeout(timer);reject(new Error("Не удалось загрузить SDK Monetag"));},{once:true});
+        });
+      }
+      const show=window[globalName];
+      if(typeof show!=="function")throw new Error("Monetag SDK не предоставил функцию показа рекламы");
+      openModal("<h2>Посмотрите рекламу</h2><p>Дождитесь завершения rewarded-рекламы. APPNEST проверит подтверждение напрямую от Monetag, после чего откроет скачивание.</p><p id=\"rewardedStatus\">Подготавливаем рекламный показ…</p>");
+      const event=await show({ymid:session.ymid,requestVar:"app_download"});
+      if(event?.reward_event_type!=="valued")throw new Error("Monetag не подтвердил оплаченный просмотр. Вознаграждение не начислено.");
+      const status=$("#rewardedStatus");if(status)status.textContent="Просмотр завершён. Ожидаем серверное подтверждение Monetag…";
+      let verified=false;
+      for(let attempt=0;attempt<16;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        const check=await request("/apps/"+encodeURIComponent(id)+"/reward-status?ymid="+encodeURIComponent(session.ymid));
+        if(check.verified){verified=true;break;}
+      }
+      if(!verified)throw new Error("Monetag подтвердил показ в приложении, но серверный postback ещё не пришёл. Подождите немного и повторите проверку.");
+      closeModal();
+      toast("Реклама подтверждена. Доступ открыт.");
+      await downloadApp(id);
+    } catch(error) {
+      openModal("<h2>Не удалось подтвердить рекламу</h2><p>"+escapeHTML(error.message||"Рекламный показ не завершён")+"</p><button class=\"primary-button full-button\" data-retry-reward=\""+escapeHTML(id)+"\">Повторить</button><button class=\"secondary-button full-button\" data-close-reward>Закрыть</button>");
+    }
+  }
+
   async function downloadApp(id) {
     try {
       const data = await request(`/apps/${encodeURIComponent(id)}/download-ticket`, {
@@ -561,6 +608,7 @@
       setTimeout(() => loadProfileData(), 2500);
     } catch (error) {
       const data = error.data || {};
+      if(data.reward_required){closeModal();await startRewardedAd(id);return;}
       if (data.subscription_required) {
         const channels = (data.channels || []).map(channel => `<p>${escapeHTML(channel.title)} — ${channel.subscribed ? "✓ подписка есть" : "подпишитесь"}</p>
           <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener noreferrer">Открыть канал</a>`).join("");
@@ -1107,6 +1155,9 @@
       return;
     }
 
+    const retryReward=event.target.closest("[data-retry-reward]");
+    if(retryReward){const retryId=retryReward.dataset.retryReward;closeModal();startRewardedAd(retryId);return;}
+    if(event.target.closest("[data-close-reward]")){closeModal();return;}
     const retryButton = event.target.closest("[data-retry-download]");
     if (retryButton) { const retryId = retryButton.dataset.retryDownload; closeModal(); downloadApp(retryId); return; }
 

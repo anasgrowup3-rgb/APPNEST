@@ -277,6 +277,7 @@ async function appAccessStatus(env,userId,appId,app) {
       .bind(userId,appId,Math.floor(Date.now()/1000)).first();
     rewarded=!!row;
     if(!rewarded) return {allowed:false,mode,needsSubscription,needsAd,subscription,reward_required:true};
+    return {allowed:true,mode,needsSubscription,needsAd,subscription,rewarded,reward_ymid:row.ymid};
   }
   return {allowed:true,mode,needsSubscription,needsAd,subscription,rewarded};
 }
@@ -343,11 +344,13 @@ async function handle(request, env) {
     const q=url.searchParams,secret=q.get("secret")||"",expected=env.MONETAG_POSTBACK_SECRET||"";
     if(!expected||!secret||!constantTimeEqual(secret,expected))return fail("Invalid postback secret",403);
     const ymid=clean(q.get("ymid"),80),eventType=clean(q.get("event_type"),30),rewardType=clean(q.get("reward_event_type"),30),zoneId=clean(q.get("zone_id"),40);
-    if(!/^[a-f0-9-]{36}$/.test(ymid)||eventType!=="impression"||rewardType!=="valued")return fail("Invalid rewarded event",400);
+    if(!/^[a-f0-9-]{36}$/.test(ymid)||!["impression","click"].includes(eventType))return fail("Invalid rewarded event",400);
+    if(eventType==="click")return json({success:true,ignored:true});
+    if(rewardType!=="valued")return json({success:true,ignored:true});
     const session=await env.DB.prepare("SELECT user_id,app_id,zone_id,status,expires_at FROM appnest_rewarded_sessions WHERE ymid=?").bind(ymid).first();
     if(!session||session.zone_id!==zoneId)return fail("Unknown rewarded session",404);
     const telegramId=clean(q.get("telegram_id"),32);
-    if(telegramId&&telegramId!==String(session.user_id))return fail("User mismatch",403);
+    if(/^\d+$/.test(String(session.user_id))&&telegramId&&telegramId!==String(session.user_id))return fail("User mismatch",403);
     if(session.expires_at<=Math.floor(Date.now()/1000))return fail("Reward session expired",410);
     if(session.status==="verified")return json({success:true,duplicate:true});
     await env.DB.batch([
@@ -431,6 +434,11 @@ async function handle(request, env) {
     if(!app) return fail("Приложение не найдено",404);
     const access=await appAccessStatus(env,userId,appId,app);
     if(!access.allowed) return json({success:false,error:access.configuration_missing?"Для этого приложения администратор ещё не настроил обязательные каналы.":(access.subscription?.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":(access.reward_required?"Сначала полностью посмотрите рекламное видео и дождитесь подтверждения.":"Для скачивания необходимо выполнить условия доступа.")),access_required:true,mode:access.mode,configuration_missing:access.configuration_missing||null,reward_required:!!access.reward_required,subscription_required:!!access.needsSubscription,telegram_required:!!access.subscription?.telegram_required,channels:(access.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))},403);
+    if(access.needsAd){
+      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
+        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
+      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
+    }
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
     await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});

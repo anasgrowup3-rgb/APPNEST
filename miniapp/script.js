@@ -696,12 +696,8 @@
   async function loadDeveloperWorkspace() {
     const host=$("#developerWorkspace");
     if(!host)return;
-    try{
-      const [apps,promotions,plans]=await Promise.all([
-        request("/developer/apps"),
-        request("/developer/promotions"),
-        request("/developer/plans")
-      ]);
+    try {
+      const [apps,promotions,plans]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/developer/plans")]);
       host.hidden=false;
       const select=$("#developerAppSelect");
       if(select){
@@ -710,7 +706,17 @@
         if(!eligible.length)select.innerHTML='<option value="">Пока нет опубликованных приложений</option>';
       }
       const history=$("#developerPromotionHistory");
-      if(history)history.innerHTML=(promotions.promotions||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.title)+' · '+(p.placement==="featured"?"Главная подборка":"Топ категории")+'</strong><small>'+p.duration_days+' дней · 
+      if(history)history.innerHTML=(promotions.promotions||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.title)+' · '+(p.placement==="featured"?"Главная подборка":"Топ категории")+'</strong><small>'+p.duration_days+' дней · $'+Number(p.price_usd||0).toFixed(2)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.payment_status)+'</small></article>').join("")||'<p class="admin-empty">Заявок на продвижение пока нет.</p>';
+      const planStatus=$("#developerPlanStatus");
+      if(planStatus)planStatus.textContent=plans.active?"Developer Pro активен":((plans.plans||[]).length?"Последняя заявка: "+plans.plans[0].status+" / "+plans.plans[0].payment_status:"Тариф пока не подключён");
+    } catch(error) {
+      host.hidden=false;
+      const status=$("#developerPlanStatus");
+      if(status)status.textContent=error.message||"Не удалось загрузить инструменты разработчика";
+    }
+  }
+
+  function renderHistory() {
     const element = $("#downloadHistory");
     if (!element) return;
 

@@ -2,6 +2,7 @@ import os
 import sqlite3
 import json
 import hashlib
+import hmac
 import urllib.request
 import urllib.error
 import time
@@ -19,7 +20,6 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 APPNEST_API_URL = os.getenv("APPNEST_API_URL", "https://appnest-api.anas-grow-up-3.workers.dev/api").rstrip("/")
-SPONSOR_WEBHOOK_SECRET = os.getenv("SPONSOR_WEBHOOK_SECRET", "").strip()
 
 if not TOKEN:
     raise ValueError("BOT_TOKEN не найден в .env")
@@ -168,9 +168,7 @@ def open_mini_app(message):
 
 
 def forward_sponsor_membership(update):
-    """Forward Telegram chat_member updates to the APPNEST API without changing polling to webhooks."""
-    if not SPONSOR_WEBHOOK_SECRET:
-        return
+    """Forward Telegram membership updates using an HMAC derived from the existing bot token."""
     member = update.new_chat_member
     user = member.user
     invite = getattr(update, "invite_link", None)
@@ -190,13 +188,20 @@ def forward_sponsor_membership(update):
         separators=(",", ":"),
     )
     update_id = int.from_bytes(hashlib.sha256(event_fingerprint.encode()).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
-    body = json.dumps({"update_id": update_id, "chat_member": payload}).encode("utf-8")
+    body = json.dumps({"update_id": update_id, "chat_member": payload}, separators=(",", ":"))
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        TOKEN.encode("utf-8"),
+        f"{timestamp}.{body}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
     request = urllib.request.Request(
         APPNEST_API_URL + "/telegram/sponsors-webhook",
-        data=body,
+        data=body.encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "X-Telegram-Bot-Api-Secret-Token": SPONSOR_WEBHOOK_SECRET,
+            "X-Appnest-Timestamp": timestamp,
+            "X-Appnest-Signature": signature,
         },
         method="POST",
     )
@@ -206,7 +211,6 @@ def forward_sponsor_membership(update):
                 print("APPNEST sponsor update rejected:", response.status)
     except (urllib.error.URLError, TimeoutError) as error:
         print("APPNEST sponsor update forwarding failed:", type(error).__name__)
-
 
 @bot.chat_member_handler()
 def sponsor_chat_member(update):
@@ -300,4 +304,4 @@ def register_commands():
 if __name__ == "__main__":
     register_commands()
     print("APPNEST bot started.")
-    bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30, allowed_updates=telebot.util.update_types)
+    bot.infinity_polling(skip_pending=False, timeout=30, long_polling_timeout=30, allowed_updates=telebot.util.update_types)

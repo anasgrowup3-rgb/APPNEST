@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
+ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
 
 INTEGRATION = (ROOT / "worker" / "test" / "real-integration.mjs").read_text(encoding="utf-8")
 
@@ -88,8 +89,22 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('async function loadCategories()', JS)
         self.assertIn('state.categories = Array.isArray(data.categories)', JS)
         self.assertIn('data-extra-tab="audit"', JS)
-        self.assertIn('audit.events||[]', JS)
-        self.assertIn('data.downloads_by_day||[]', JS)
+        self.assertIn('audit.events || []', JS)
+        self.assertIn('data.downloads_by_day', JS)
+
+
+    def test_admin_dashboard_isolated_loads_and_retries_each_section(self):
+        self.assertIn("Promise.allSettled(sectionRequests.map", JS)
+        self.assertIn("data-admin-retry", JS)
+        self.assertIn("Раздел временно недоступен", JS)
+        self.assertIn('data-extra-tab="telegram"', JS)
+        self.assertIn("adminRetry", JS)
+
+    def test_admin_styles_are_versioned_and_mobile_responsive(self):
+        self.assertIn("./admin.css?v=appnest-admin-v2-20261130", HTML)
+        self.assertIn("script.js?v=appnest-v2-20261130", HTML)
+        self.assertIn("#page-admin", ADMIN_CSS)
+        self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 
     def test_upload_completion_retry_keeps_http_status(self):
         self.assertIn('error.status = response.status', JS)

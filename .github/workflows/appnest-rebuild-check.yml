@@ -1,0 +1,18 @@
+name: APPNEST rebuild checks
+on:
+  push:
+    branches: [appnest-rebuild-v2]
+  pull_request:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check Mini App JavaScript
+        run: node --check miniapp/script.js
+      - name: Check Worker JavaScript
+        run: node --check worker/src/index.js

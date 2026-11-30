@@ -639,3 +639,19 @@ test("verified admin initData takes precedence over an existing non-admin cookie
   const impostor = await call("/me", { headers: cookie, initData: signedInitData(7), environment });
   assert.equal((await impostor.json()).is_admin, false);
 });
+
+test("admin can block Telegram users and guest/web sessions with valid IDs", async () => {
+  for (const target of ["7", "guest_123e4567-e89b-12d3-a456-426614174000", "web_123e4567-e89b-12d3-a456-426614174000"]) {
+    const response = await call("/admin/users/" + target, { method: "PATCH", initData: signedInitData(42), body: { blocked: true } });
+    assert.equal(response.status, 200, target);
+    assert.equal((await response.json()).success, true);
+  }
+});
+test("admin user blocking rejects malformed IDs and protects all admins", async () => {
+  const malformed = await call("/admin/users/not-a-user", { method: "PATCH", initData: signedInitData(42), body: { blocked: true } });
+  assert.equal(malformed.status, 400);
+  const self = await call("/admin/users/42", { method: "PATCH", initData: signedInitData(42), body: { blocked: true } });
+  assert.equal(self.status, 403);
+  const missingField = await call("/admin/users/7", { method: "PATCH", initData: signedInitData(42), body: {} });
+  assert.equal(missingField.status, 400);
+});

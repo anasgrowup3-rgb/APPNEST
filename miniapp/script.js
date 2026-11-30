@@ -425,13 +425,13 @@
   async function loadAds() {
     const slot=$("#adSlot");if(!slot||!initData)return;
     try{
-      const data=await request("/ads"),ads=data.ads||[];
-      if(!ads.length){slot.hidden=true;slot.innerHTML="";return;}
+      const [data,sponsorData]=await Promise.all([request("/ads"),request("/sponsors").catch(()=>({sponsors:[]}))]);
+      const ads=data.ads||[],sponsors=sponsorData.sponsors||[];
+      if(!ads.length&&!sponsors.length){slot.hidden=true;slot.innerHTML="";return;}
       slot.hidden=false;
-      slot.innerHTML=ads.map(ad=>`<a class="ad-card" href="${escapeHTML(ad.target_url)}" target="_blank" rel="noopener noreferrer" data-ad-click="${ad.id}">
-        <span class="ad-label">Реклама</span>${ad.creative_url?'<img src="'+escapeHTML(ad.creative_url)+'" alt="" loading="lazy">':""}
-        <strong>${escapeHTML(ad.title)}</strong><span>Подробнее ↗</span></a>`).join("");
+      slot.innerHTML=ads.map(ad=>`<a class="ad-card" href="${escapeHTML(ad.target_url)}" target="_blank" rel="noopener noreferrer" data-ad-click="${ad.id}"><span class="ad-label">Реклама</span>${ad.creative_url?'<img src="'+escapeHTML(ad.creative_url)+'" alt="" loading="lazy">':""}<strong>${escapeHTML(ad.title)}</strong><span>Подробнее ↗</span></a>`).join("")+sponsors.map(x=>`<button type="button" class="ad-card" data-sponsor-join="${x.id}"><span class="ad-label">Спонсор</span>${x.creative_url?'<img src="${escapeHTML(x.creative_url)}" alt="" loading="lazy">':""}<strong>${escapeHTML(x.title)}</strong><span>${escapeHTML(x.description||x.sponsor_name)} · Подписаться ↗</span></button>`).join("");
       for(const ad of ads) request("/ads/"+ad.id+"/impression",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
+      for(const sponsor of sponsors) request("/sponsors/"+sponsor.id+"/view",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
     }catch(error){console.warn("APPNEST ads:",error.message);slot.hidden=true;}
   }
 
@@ -798,7 +798,8 @@
       ["feedback", "/admin/feedback"],
       ["audit", "/admin/audit"],
       ["subscription", "/admin/subscriptions-enabled"],
-      ["monetag", "/admin/monetag"]
+      ["monetag", "/admin/monetag"],
+      ["sponsors", "/admin/sponsors"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -819,6 +820,7 @@
     const notifications = result.notifications || { notifications: [] };
     const feedback = result.feedback || { feedback: [] };
     const audit = result.audit || { events: [] };
+    const sponsors = result.sponsors || { campaigns: [], webhook: {} };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -870,7 +872,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="monetag">Rewarded Ads</button><button data-extra-tab="telegram">Telegram</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="monetag">Rewarded Ads</button><button data-extra-tab="telegram">Telegram</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -1140,6 +1142,8 @@
       return;
     }
 
+    const sponsorJoin=event.target.closest("[data-sponsor-join]");
+    if(sponsorJoin){const popup=window.open("about:blank","_blank");sponsorJoin.disabled=true;request("/sponsors/"+sponsorJoin.dataset.sponsorJoin+"/join",{method:"POST",body:JSON.stringify({})}).then(data=>{if(data.invite_url){if(popup)popup.location.href=data.invite_url;else window.location.href=data.invite_url;}else throw new Error("Не удалось создать ссылку");}).catch(error=>{if(popup)popup.close();toast(error.message||"Не удалось открыть канал");}).finally(()=>{sponsorJoin.disabled=false;});return;}
     const adLink=event.target.closest("[data-ad-click]");
     if(adLink){event.preventDefault();const id=adLink.dataset.adClick;const destination=adLink.href;window.open(destination,"_blank","noopener,noreferrer");request("/ads/"+id+"/click",{method:"POST",body:JSON.stringify({})}).catch(()=>{});return;}
 
@@ -1209,6 +1213,10 @@
       root.querySelectorAll("[data-extra-tab]").forEach(button=>button.classList.toggle("active",button===extraTab));
       return;
     }
+    const sponsorToggle=event.target.closest("[data-sponsor-toggle]");
+    if(sponsorToggle){request("/admin/sponsors/"+sponsorToggle.dataset.sponsorToggle,{method:"PATCH",body:JSON.stringify({active:sponsorToggle.dataset.active==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const setupSponsorWebhook=event.target.closest("#setupSponsorWebhook");
+    if(setupSponsorWebhook){setupSponsorWebhook.disabled=true;$("#sponsorWebhookStatus").textContent="Проверяем Telegram webhook…";request("/admin/sponsors/webhook",{method:"POST",body:JSON.stringify({})}).then(d=>{$("#sponsorWebhookStatus").textContent="Подключено: "+d.url;loadAdmin();}).catch(e=>{$("#sponsorWebhookStatus").textContent=e.message;}).finally(()=>{setupSponsorWebhook.disabled=false;});return;}
     const statusButton=event.target.closest("[data-app-status]");
     if(statusButton){request("/admin/apps/"+statusButton.dataset.appStatus,{method:"PATCH",body:JSON.stringify({status:statusButton.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const editApp=event.target.closest("[data-app-edit]");
@@ -1350,6 +1358,7 @@
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="channelVerifyForm"){event.preventDefault();const button=form.querySelector("button"),result=$("#channelVerifyResult");button.disabled=true;result.textContent="Проверяем права бота…";request("/admin/diagnostics/channel",{method:"POST",body:JSON.stringify({chat_id:new FormData(form).get("chat_id")})}).then(data=>{result.textContent="Канал подключён: "+data.channel.title+" · ID "+data.channel.id+". Обязательная подписка выключена.";toast("Бот подтверждён как администратор");loadAdmin();}).catch(e=>{result.textContent=e.message;toast(e.message);}).finally(()=>{button.disabled=false;});}
+    if(form.id==="sponsorForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.active=!!form.querySelector('[name="active"]').checked;d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/sponsors",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Спонсорская кампания создана");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="editAdForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);d.priority=Number(d.priority)||0;request("/admin/ads/"+form.dataset.adId,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="adForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/ads",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="notificationForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/notifications",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}

@@ -752,7 +752,7 @@ test("missing admin categories and channels return 404 instead of success", asyn
         sql.startsWith("SELECT id FROM appnest_apps WHERE id=?")) {
       return { bind: () => ({ first: async () => null }) };
     }
-    if (sql.startsWith("DELETE FROM appnest_categories") || sql.startsWith("DELETE FROM appnest_required_channels")) {
+    if (sql.includes("DELETE FROM appnest_categories") || sql.includes("DELETE FROM appnest_required_channels")) {
       return { bind: () => ({ run: async () => ({ meta: { changes: 0 } }) }) };
     }
     return originalPrepare(sql);

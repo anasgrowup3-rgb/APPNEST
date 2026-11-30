@@ -434,11 +434,6 @@ async function handle(request, env) {
     if(!app) return fail("Приложение не найдено",404);
     const access=await appAccessStatus(env,userId,appId,app);
     if(!access.allowed) return json({success:false,error:access.configuration_missing?"Для этого приложения администратор ещё не настроил обязательные каналы.":(access.subscription?.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":(access.reward_required?"Сначала полностью посмотрите рекламное видео и дождитесь подтверждения.":"Для скачивания необходимо выполнить условия доступа.")),access_required:true,mode:access.mode,configuration_missing:access.configuration_missing||null,reward_required:!!access.reward_required,subscription_required:!!access.needsSubscription,telegram_required:!!access.subscription?.telegram_required,channels:(access.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))},403);
-    if(access.needsAd){
-      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
-        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
-      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
-    }
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
     await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});
@@ -457,6 +452,11 @@ async function handle(request, env) {
     if (!env.FILES) return fail("R2 binding FILES не настроен",503);
     const object = await env.FILES.get(app.apk_key);
     if (!object) return fail("APK-файл временно недоступен",404);
+    if(access.needsAd){
+      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
+        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
+      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
+    }
     await logDownload(env,userId,appId);
     return new Response(object.body,{headers:{"content-type":"application/vnd.android.package-archive","content-disposition":`attachment; filename="${app.id}.apk"`,"content-length":String(object.size),"x-content-type-options":"nosniff","cache-control":"private, no-store","etag":object.httpEtag || ""}});
   }

@@ -1169,9 +1169,10 @@
       <label>Новая иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Новый баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Добавить скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-            const accessSelect=$("#editAppForm select[name=access_mode]");if(accessSelect)accessSelect.value=editApp.dataset.accessMode||"none";
       <progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden></p>
-      <button class="primary-button full-button">Сохранить изменения</button></form>`);return;}
+      <button class="primary-button full-button">Сохранить изменения</button></form>`);
+      const accessSelect=$("#editAppForm select[name=access_mode]");if(accessSelect)accessSelect.value=editApp.dataset.accessMode||"none";
+      return;}
     const categoryEdit=event.target.closest("[data-category-edit]");
     if(categoryEdit){const title=prompt("Название категории",categoryEdit.dataset.title);if(title)request("/admin/categories/"+categoryEdit.dataset.categoryEdit,{method:"PATCH",body:JSON.stringify({title,icon:categoryEdit.dataset.icon})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const categoryDelete=event.target.closest("[data-category-delete]");

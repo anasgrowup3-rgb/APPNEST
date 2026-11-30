@@ -385,6 +385,10 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path==="/developer/apps"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,title,category,status FROM appnest_apps WHERE created_by=? ORDER BY created_at DESC LIMIT 100").bind(userId).all();
+    return json({success:true,apps:results});
+  }
   if(path==="/developer/promotions"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT p.id,p.app_id,a.title,p.placement,p.duration_days,p.price_usd,p.status,p.payment_status,p.starts_at,p.ends_at,p.created_at FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id WHERE p.owner_id=? ORDER BY p.id DESC LIMIT 50").bind(userId).all();
     return json({success:true,promotions:results,prices:{featured:{7:10,30:30},category_top:{7:5,30:15}}});

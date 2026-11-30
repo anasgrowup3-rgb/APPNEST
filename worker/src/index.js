@@ -335,6 +335,8 @@ async function handle(request, env) {
     if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized bot event",403);
     const update=await (async()=>{try{return JSON.parse(body);}catch{return null;}})();
     if(!update||!Number.isSafeInteger(update.update_id))return fail("Invalid Telegram update",400);
+    const dedupe=await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_webhook_updates(update_id) VALUES(?)").bind(update.update_id).run();
+    if(!dedupe.meta?.changes)return json({success:true,duplicate:true});
     const change=update.chat_member;
     if(change?.new_chat_member?.user?.id){
       const member=change.new_chat_member,telegramUser=String(member.user.id),chatId=String(change.chat?.id);
@@ -350,7 +352,6 @@ async function handle(request, env) {
         await env.DB.prepare("UPDATE appnest_sponsor_members SET status='left',left_at=datetime('now') WHERE user_id=? AND campaign_id IN (SELECT id FROM appnest_sponsor_campaigns WHERE channel_id=?)").bind(telegramUser,chatId).run();
       }
     }
-    await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_webhook_updates(update_id) VALUES(?)").bind(update.update_id).run();
     return json({success:true});
   }
 
@@ -451,7 +452,8 @@ async function handle(request, env) {
     const campaign=await env.DB.prepare("SELECT id,channel_id,ends_at FROM appnest_sponsor_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();
     if(!campaign)return fail("Sponsor campaign unavailable",404);
     const existingMember=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:campaign.channel_id,user_id:Number(userId)})}).then(r=>r.json()).catch(()=>null);
-    if(existingMember?.ok&&["creator","administrator","member"].includes(existingMember.result?.status))return fail("Вы уже подписаны на этот канал. Эта кампания засчитывает только новых подписчиков.",409);
+    if(!existingMember?.ok)return fail("Не удалось проверить вашу подписку в Telegram. Попробуйте позже.",502);
+    if(["creator","administrator","member"].includes(existingMember.result?.status)||(existingMember.result?.status==="restricted"&&existingMember.result?.is_member===true))return fail("Вы уже подписаны на этот канал. Эта кампания засчитывает только новых подписчиков.",409);
     const old=await env.DB.prepare("SELECT i.invite_url,m.status FROM appnest_sponsor_invites i LEFT JOIN appnest_sponsor_members m ON m.campaign_id=i.campaign_id AND m.user_id=i.user_id WHERE i.campaign_id=? AND i.user_id=?").bind(id,userId).first();
     if(old&&old.status!=="left")return json({success:true,invite_url:old.invite_url,reused:true});
     await env.DB.prepare("INSERT INTO appnest_sponsor_events(campaign_id,user_id,event_type) VALUES(?,?,'click')").bind(id,userId).run();
@@ -855,12 +857,14 @@ async function handle(request, env) {
     if(path.startsWith("/admin/promotions/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
-      const item=await env.DB.prepare("SELECT duration_days FROM appnest_app_promotions WHERE id=?").bind(id).first();
+      const item=await env.DB.prepare("SELECT duration_days,status,payment_status FROM appnest_app_promotions WHERE id=?").bind(id).first();
       if(!item)return fail("Заявка не найдена",404);
       if(["approved","rejected"].includes(b.status)){
-        await env.DB.prepare("UPDATE appnest_app_promotions SET status=?,starts_at=CASE WHEN ?='approved' THEN datetime('now') ELSE starts_at END,ends_at=CASE WHEN ?='approved' THEN datetime('now','+' || duration_days || ' days') ELSE ends_at END,reviewed_by=?,updated_at=datetime('now') WHERE id=?").bind(b.status,b.status,b.status,String(userId),id).run();
+        const startNow=b.status==="approved"&&item.payment_status==="paid";
+        await env.DB.prepare("UPDATE appnest_app_promotions SET status=?,starts_at=CASE WHEN ? THEN datetime('now') WHEN ?='rejected' THEN NULL ELSE starts_at END,ends_at=CASE WHEN ? THEN datetime('now','+' || duration_days || ' days') WHEN ?='rejected' THEN NULL ELSE ends_at END,reviewed_by=?,updated_at=datetime('now') WHERE id=?").bind(b.status,startNow?1:0,b.status,startNow?1:0,b.status,String(userId),id).run();
       }else if(["paid","unpaid"].includes(b.payment_status)){
-        await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status=?,updated_at=datetime('now') WHERE id=?").bind(b.payment_status,id).run();
+        const startNow=b.payment_status==="paid"&&item.status==="approved";
+        await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status=?,starts_at=CASE WHEN ? THEN datetime('now') WHEN ?='unpaid' THEN NULL ELSE starts_at END,ends_at=CASE WHEN ? THEN datetime('now','+' || duration_days || ' days') WHEN ?='unpaid' THEN NULL ELSE ends_at END,updated_at=datetime('now') WHERE id=?").bind(b.payment_status,startNow?1:0,b.payment_status,startNow?1:0,b.payment_status,id).run();
       }else return fail("Неизвестное действие");
       await audit(env,userId,"promotion.review",String(id),JSON.stringify(b));
       return json({success:true});

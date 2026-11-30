@@ -1652,3 +1652,6 @@ button,.app-card,.category-card{transition:transform .2s ease,border-color .2s e
 @media(prefers-reduced-motion:reduce){
   .hero-orb{animation:none}
 }
+
+/* Sponsor CTA cards */
+button.ad-card{width:100%;font:inherit;text-align:left;cursor:pointer;appearance:none;}

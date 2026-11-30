@@ -671,3 +671,48 @@ test("admin app updates return a real 404 for missing records and 400 for malfor
   const malformed = await call("/admin/apps/not-an-id", { method: "PATCH", initData: signedInitData(42), body: { status: "published" }, environment });
   assert.equal(malformed.status, 400);
 });
+
+test("new required channels are inserted disabled until bot admin status is verified", async () => {
+  const environment = env();
+  let inserted = null;
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("INSERT INTO appnest_required_channels")) {
+      return { bind: (...args) => ({ run: async () => { inserted = { sql, args }; return { meta: { changes: 1 } }; } }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/channels", { method: "POST", initData: signedInitData(42), body: { chat_id: "@test_channel", title: "Test", invite_url: "https://t.me/test_channel" }, environment });
+  assert.equal(response.status, 201);
+  assert.match(inserted.sql, /VALUES\(\?,\?,\?,0\)/);
+  assert.equal((await response.json()).enabled, false);
+});
+test("enabling a required channel keeps it disabled when Telegram cannot verify bot identity", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,chat_id,title FROM appnest_required_channels")) {
+      return { bind: () => ({ first: async () => ({ id: 1, chat_id: "@test_channel", title: "Test" }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, description: "temporary Telegram failure" }), { status: 503, headers: { "content-type": "application/json" } });
+  try {
+    const response = await call("/admin/channels/1", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /Telegram/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+test("enabling a nonexistent required channel returns 404", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,chat_id,title FROM appnest_required_channels")) {
+      return { bind: () => ({ first: async () => null }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/channels/999", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
+  assert.equal(response.status, 404);
+});

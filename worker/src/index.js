@@ -892,7 +892,7 @@ async function handle(request, env) {
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined') active_subscribers,
         (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id) total_attributed
         FROM appnest_sponsor_campaigns c ORDER BY c.id DESC LIMIT 100`).all();
-      return json({success:true,campaigns:results,forwarder:{secret_configured:!!env.SPONSOR_WEBHOOK_SECRET,mode:"existing-telegram-polling"}});
+      return json({success:true,campaigns:results,forwarder:{bot_token_configured:!!env.BOT_TOKEN,mode:"existing-telegram-polling+hmac"}});
     }
     if(path==="/admin/sponsors"&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);

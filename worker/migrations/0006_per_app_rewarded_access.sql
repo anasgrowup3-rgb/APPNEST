@@ -27,3 +27,4 @@ CREATE TABLE IF NOT EXISTS appnest_rewarded_events (
 );
 
 INSERT OR IGNORE INTO appnest_settings(key,value) VALUES('monetag_zone_id','');
+INSERT OR IGNORE INTO appnest_settings(key,value) VALUES('monetag_sdk_url','');

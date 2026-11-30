@@ -786,7 +786,7 @@
         <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
         <div class="admin-actions">
           <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
-          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button>
+          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}" data-access-mode="${escapeHTML(app.access_mode||"none")}">Изменить</button>
           <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
       </article>`).join("") || '<div class="admin-empty">Приложений пока нет. Добавьте первое приложение.</div>';
@@ -851,6 +851,7 @@
         <label>Описание<textarea name="description" required maxlength="5000"></textarea></label>
         <label>Разработчик<input name="developer" maxlength="120"></label>
         <label>Категория<select name="category">${(state.categories?.length?state.categories:[{slug:"productivity",title:"Продуктивность"},{slug:"games",title:"Игры"},{slug:"tools",title:"Инструменты"},{slug:"other",title:"Другое"}]).map(c=>`<option value="${escapeHTML(c.slug)}">${escapeHTML(c.title)}</option>`).join("")}</select></label>
+        <label>Условия получения APK<select name="access_mode"><option value="none">Без условий</option><option value="subscription">Подписка на каналы</option><option value="ad">Просмотр rewarded-рекламы</option><option value="both">Подписка + rewarded-реклама</option></select></label>
         <label>Версия<input name="version" placeholder="1.0.0" required></label>
         <label>Version code<input name="version_code" type="number" min="1" required></label>
         <label>Минимальный Android<input name="min_android" placeholder="8.0"></label>
@@ -872,7 +873,7 @@
     try{
       if(!form.dataset.appId){
         if(!(apk instanceof File)||!apk.size)throw new Error("Выберите APK-файл");
-        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category")}},setUploadProgress);
+        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),access_mode:data.get("access_mode")||"none"}},setUploadProgress);
         form.dataset.appId=String(result.app_id);
       }
       const appId=Number(form.dataset.appId);
@@ -1163,10 +1164,12 @@
       <label>Описание<textarea name="description" maxlength="5000">${escapeHTML(editApp.dataset.description)}</textarea></label>
       <label>Категория<select name="category">${(state.categories||[]).map(c=>`<option value="${escapeHTML(c.slug)}" ${c.slug===editApp.dataset.category?"selected":""}>${escapeHTML(c.title)}</option>`).join("")}</select></label>
       <label>Разработчик<input name="developer" value="${escapeHTML(editApp.dataset.developer)}" maxlength="120"></label>
-      <p>Версия APK изменяется через «Обновить APK».</p>
+      <label>Условия получения APK<select name="access_mode"><option value="none">Без условий</option><option value="subscription">Подписка на каналы</option><option value="ad">Просмотр rewarded-рекламы</option><option value="both">Подписка + rewarded-реклама</option></select></label>
+      <p>Rewarded-реклама засчитывается только после серверного подтверждения Monetag. Версия APK изменяется через «Обновить APK».</p>
       <label>Новая иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Новый баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Добавить скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+            const accessSelect=$("#editAppForm select[name=access_mode]");if(accessSelect)accessSelect.value=editApp.dataset.accessMode||"none";
       <progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden></p>
       <button class="primary-button full-button">Сохранить изменения</button></form>`);return;}
     const categoryEdit=event.target.closest("[data-category-edit]");
@@ -1288,7 +1291,7 @@
     }
 
     const form=event.target;
-    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
+    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),access_mode:data.get("access_mode")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
     if(form.id==="updateApkForm"){event.preventDefault();const d=new FormData(form),file=d.get("apk"),button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");status.hidden=false;uploadFileMultipart(file,"apk",{app_id:Number(form.dataset.appId),version:d.get("version"),version_code:Number(d.get("version_code")),min_android:d.get("min_android"),release_notes:d.get("release_notes")},setUploadProgress).then(()=>{closeModal();toast("Обновление загружено");loadAdmin();loadApps();}).catch(e=>{status.textContent="Ошибка: "+e.message+" · Нажмите повторить";button.disabled=false;button.textContent="Повторить загрузку";toast(e.message);});}
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}

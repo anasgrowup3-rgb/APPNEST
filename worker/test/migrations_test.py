@@ -15,6 +15,8 @@ EXPECTED_TABLES = {
     "appnest_ad_frequency", "appnest_download_tokens", "appnest_credentials",
     "appnest_auth_sessions", "appnest_admins", "appnest_admin_recovery_codes",
     "appnest_rewarded_sessions", "appnest_rewarded_events",
+    "appnest_sponsor_campaigns", "appnest_sponsor_invites", "appnest_sponsor_members",
+    "appnest_sponsor_events", "appnest_sponsor_webhook_updates",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -57,7 +59,9 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_apps_status_created", "idx_apps_category", "idx_downloads_user",
             "idx_upload_sessions_expiry", "idx_ad_frequency_day",
             "idx_download_tokens_expiry", "idx_appnest_auth_sessions_user",
-            "idx_appnest_auth_sessions_expiry"
+            "idx_appnest_auth_sessions_expiry", "idx_sponsor_campaign_active_dates",
+            "idx_sponsor_invites_campaign", "idx_sponsor_members_campaign_status",
+            "idx_sponsor_events_campaign"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -83,6 +87,39 @@ class MigrationSmokeTest(unittest.TestCase):
         """, (app_id,))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE appnest_rewarded_sessions SET status='forged' WHERE ymid='123e4567-e89b-12d3-a456-426614174000'")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+
+    def test_sponsor_campaign_attribution_and_member_lifecycle(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id, first_name) VALUES('42','Sponsor tester')")
+        cur = self.db.execute("""
+            INSERT INTO appnest_sponsor_campaigns(
+              sponsor_name,title,channel_id,channel_title,target_url,starts_at,ends_at,active
+            ) VALUES('Sponsor','Campaign','-100123','Channel','https://t.me/channel',
+                     '2026-01-01 00:00:00','2027-01-01 00:00:00',1)
+        """)
+        campaign_id = cur.lastrowid
+        self.db.execute("""
+            INSERT INTO appnest_sponsor_invites(campaign_id,user_id,invite_url)
+            VALUES(?,?,?)
+        """, (campaign_id, "42", "https://t.me/+unique"))
+        self.db.execute("""
+            INSERT INTO appnest_sponsor_members(campaign_id,user_id,invite_url,status)
+            VALUES(?,?,?,'joined')
+        """, (campaign_id, "42", "https://t.me/+unique"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""
+                INSERT INTO appnest_sponsor_members(campaign_id,user_id,invite_url,status)
+                VALUES(?,?,?,'joined')
+            """, (campaign_id, "42", "https://t.me/+other"))
+        self.db.execute("""
+            UPDATE appnest_sponsor_members SET status='left',left_at=datetime('now')
+            WHERE campaign_id=? AND user_id='42'
+        """, (campaign_id,))
+        self.assertEqual(self.db.execute(
+            "SELECT status FROM appnest_sponsor_members WHERE campaign_id=?", (campaign_id,)
+        ).fetchone()[0], "left")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_user_app_version_and_upload_relationships(self):

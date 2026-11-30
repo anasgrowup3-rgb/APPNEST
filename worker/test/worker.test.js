@@ -266,7 +266,7 @@ test("Telegram membership API outage fails closed even in any-channel mode", asy
     assert.equal(response.status,403);
     const data=await response.json();
     assert.equal(data.subscription_required,true);
-    assert.equal(data.mode,"unavailable");
+    assert.equal(data.mode,"subscription");
   }finally{globalThis.fetch=originalFetch;}
 });
 

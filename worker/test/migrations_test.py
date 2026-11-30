@@ -111,7 +111,7 @@ class MigrationSmokeTest(unittest.TestCase):
         self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('202','Other')")
         app = self.db.execute("""
             INSERT INTO appnest_apps(title,description,category,version,apk_key,status,created_by)
-            VALUES('My app','Description','tools','1.0','apk/test.apk','published','101')
+            VALUES('My app','Description','tools','1.0','apk/test.apk','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','published','101')
         """)
         app_id = app.lastrowid
         self.db.execute("""

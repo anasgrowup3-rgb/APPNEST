@@ -360,6 +360,34 @@ async function handle(request, env) {
     return json({success:true});
   }
 
+  // Telegram sponsor attribution webhook. Configure this as an additional allowed update type
+  // on the existing bot webhook; never replace a pre-existing webhook blindly.
+  if(path==="/telegram/sponsors-webhook"&&method==="POST"){
+    const supplied=request.headers.get("X-Telegram-Bot-Api-Secret-Token")||"";
+    if(!env.SPONSOR_WEBHOOK_SECRET||!constantTimeEqual(supplied,env.SPONSOR_WEBHOOK_SECRET))return fail("Unauthorized webhook",403);
+    const update=await request.json().catch(()=>null);
+    if(!update||!Number.isSafeInteger(update.update_id))return fail("Invalid Telegram update",400);
+    const claimed=await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_webhook_updates(update_id) VALUES(?)").bind(update.update_id).run();
+    if(!claimed.meta?.changes)return json({success:true,duplicate:true});
+    const change=update.chat_member;
+    if(change?.invite_link?.invite_link&&change?.new_chat_member?.user?.id){
+      const invite=change.invite_link.invite_link;
+      const mapped=await env.DB.prepare("SELECT i.campaign_id,i.user_id,c.channel_id FROM appnest_sponsor_invites i JOIN appnest_sponsor_campaigns c ON c.id=i.campaign_id WHERE i.invite_url=?").bind(invite).first();
+      if(mapped&&String(change.chat?.id)===String(mapped.channel_id)){
+        const member=change.new_chat_member;
+        const joined=["creator","administrator","member"].includes(member.status)||(member.status==="restricted"&&member.is_member===true);
+        const left=["left","kicked"].includes(member.status);
+        const telegramUser=String(member.user?.id);
+        if(joined&&telegramUser===String(mapped.user_id)){
+          await env.DB.prepare("INSERT INTO appnest_sponsor_members(campaign_id,user_id,invite_url,status) VALUES(?,?,?,'joined') ON CONFLICT(campaign_id,user_id) DO UPDATE SET invite_url=excluded.invite_url,status='joined',left_at=NULL").bind(mapped.campaign_id,telegramUser,invite).run();
+        }else if(left&&telegramUser===String(mapped.user_id)){
+          await env.DB.prepare("UPDATE appnest_sponsor_members SET status='left',left_at=datetime('now') WHERE campaign_id=? AND user_id=?").bind(mapped.campaign_id,telegramUser).run();
+        }
+      }
+    }
+    return json({success:true});
+  }
+
   const authResponse=await authEndpoint(request,env,path,method);
   if(authResponse)return authResponse;
   if (path === "/categories" && method === "GET") { const {results=[]}=await env.DB.prepare("SELECT slug,title,icon FROM appnest_categories ORDER BY sort_order,title").all(); return json({success:true,categories:results}); }
@@ -399,6 +427,34 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path==="/sponsors"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,sponsor_name,title,description,channel_title,creative_url,pricing_model,subscriber_goal FROM appnest_sponsor_campaigns WHERE active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now') ORDER BY id DESC LIMIT 20").all();
+    return json({success:true,sponsors:results});
+  }
+  if(path.startsWith("/sponsors/")&&method==="POST"&&/\/(view|click)$/.test(path)){
+    const bits=path.split("/"),id=Number(bits[2]),event=bits[3];
+    if(!Number.isSafeInteger(id)||id<1)return fail("Invalid sponsor campaign",400);
+    const active=await env.DB.prepare("SELECT id FROM appnest_sponsor_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();
+    if(!active)return fail("Sponsor campaign unavailable",404);
+    await env.DB.prepare("INSERT INTO appnest_sponsor_events(campaign_id,user_id,event_type) VALUES(?,?,?)").bind(id,userId,event).run();
+    return json({success:true});
+  }
+  if(path.startsWith("/sponsors/")&&path.endsWith("/join")&&method==="POST"){
+    const id=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(id)||id<1||!/^\d+$/.test(String(userId))||!env.BOT_TOKEN)return fail("Telegram account required",400);
+    const campaign=await env.DB.prepare("SELECT id,channel_id,ends_at FROM appnest_sponsor_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();
+    if(!campaign)return fail("Sponsor campaign unavailable",404);
+    const old=await env.DB.prepare("SELECT invite_url FROM appnest_sponsor_invites WHERE campaign_id=? AND user_id=?").bind(id,userId).first();
+    if(old)return json({success:true,invite_url:old.invite_url,reused:true});
+    const expires=Math.min(Math.floor(Date.now()/1000)+30*86400,Math.floor(new Date(campaign.ends_at.replace(" ","T")+"Z").getTime()/1000));
+    const tg=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:campaign.channel_id,name:"APPNEST sponsor "+id+" user "+userId,member_limit:1,expire_date:expires})});
+    const payload=await tg.json().catch(()=>({}));
+    if(!tg.ok||!payload.ok||!payload.result?.invite_link)return fail("Не удалось создать ссылку. Проверьте права бота в канале.",502);
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_sponsor_invites(campaign_id,user_id,invite_url) VALUES(?,?,?)").bind(id,userId,payload.result.invite_link).run();
+    const saved=await env.DB.prepare("SELECT invite_url FROM appnest_sponsor_invites WHERE campaign_id=? AND user_id=?").bind(id,userId).first();
+    return json({success:true,invite_url:saved.invite_url});
+  }
+
   if (path === "/me" && method === "GET") {
     const [favs, history, notes, language] = await Promise.all([
       env.DB.prepare("SELECT app_id FROM appnest_favorites WHERE user_id=?").bind(userId).all(),
@@ -841,6 +897,36 @@ async function handle(request, env) {
       const changed=await env.DB.prepare("DELETE FROM appnest_ad_campaigns WHERE id=?").bind(id).run();
       if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
       await audit(env,userId,"ad.delete",String(id)); return json({success:true});
+    }
+    if(path==="/admin/sponsors"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare(`SELECT c.*,
+        (SELECT COUNT(*) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='view') views,
+        (SELECT COUNT(*) FROM appnest_sponsor_events e WHERE e.campaign_id=c.id AND e.event_type='click') clicks,
+        (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined') active_subscribers,
+        (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id) total_attributed
+        FROM appnest_sponsor_campaigns c ORDER BY c.id DESC LIMIT 100`).all();
+      const webhook=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getWebhookInfo").then(r=>r.json()).catch(()=>null);
+      return json({success:true,campaigns:results,webhook:{configured:!!webhook?.ok,url:webhook?.result?.url||"",sponsor_endpoint_active:!!webhook?.result?.url?.endsWith("/telegram/sponsors-webhook")}});
+    }
+    if(path==="/admin/sponsors"&&method==="POST"){
+      if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
+      const b=await readJson(request),sponsor=clean(b.sponsor_name,120),title=clean(b.title,120),description=clean(b.description,1000),rawChat=clean(b.channel_id,120),target=clean(b.target_url,500),creative=clean(b.creative_url,500),model=clean(b.pricing_model,10),price=Number(b.price_per_subscriber)||0,fixed=Number(b.fixed_price)||0,goal=Math.max(0,Math.min(1000000,Math.floor(Number(b.subscriber_goal)||0))),starts=clean(b.starts_at,40),ends=clean(b.ends_at,40);
+      if(!sponsor||!title||!rawChat||!validHttpUrl(target)||(creative&&!validHttpUrl(creative))||!["cpa","fixed"].includes(model)||price<0||fixed<0||!starts||!ends||!Number.isFinite(Date.parse(starts))||!Number.isFinite(Date.parse(ends))||new Date(starts)>=new Date(ends))return fail("Проверьте название, Telegram-канал, ссылку, цену и даты");
+      const tg=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:rawChat})}).then(r=>r.json()).catch(()=>null);
+      if(!tg?.ok||!tg.result?.id)return fail("Telegram не смог найти канал. Используйте @username или numeric chat ID.",400);
+      const me=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe").then(r=>r.json()).catch(()=>null);
+      const member=me?.result?.id?await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:tg.result.id,user_id:me.result.id})}).then(r=>r.json()).catch(()=>null):null;
+      if(!member?.ok||!["administrator","creator"].includes(member.result?.status)||member.result?.can_invite_users===false)return fail("Добавьте APPNEST-бота администратором канала с правом приглашать пользователей.",400);
+      const ins=await env.DB.prepare("INSERT INTO appnest_sponsor_campaigns(sponsor_name,title,description,channel_id,channel_title,target_url,creative_url,pricing_model,price_per_subscriber,fixed_price,subscriber_goal,starts_at,ends_at,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(sponsor,title,description,String(tg.result.id),clean(tg.result.title,120),target,creative,model,price,fixed,goal,starts,ends,b.active===true?1:0).run();
+      await audit(env,userId,"sponsor.create",String(ins.meta.last_row_id),title);
+      return json({success:true,id:ins.meta.last_row_id,active:b.active===true},201);
+    }
+    if(path.startsWith("/admin/sponsors/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||typeof b.active!=="boolean")return fail("Некорректные данные кампании");
+      const changed=await env.DB.prepare("UPDATE appnest_sponsor_campaigns SET active=?,updated_at=datetime('now') WHERE id=?").bind(b.active?1:0,id).run();
+      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+      await audit(env,userId,"sponsor.toggle",String(id),b.active?"active":"paused");return json({success:true});
     }
     if (path === "/admin/notifications" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT id,title,message,active,created_at FROM appnest_notifications ORDER BY created_at DESC LIMIT 100").all();

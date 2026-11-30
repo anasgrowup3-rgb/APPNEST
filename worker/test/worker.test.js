@@ -655,3 +655,45 @@ test("admin user blocking rejects malformed IDs and protects all admins", async 
   const missingField = await call("/admin/users/7", { method: "PATCH", initData: signedInitData(42), body: {} });
   assert.equal(missingField.status, 400);
 });
+
+test("new required channels are inserted disabled until bot admin status is verified", async () => {
+  const environment = env();
+  let inserted = null;
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("INSERT INTO appnest_required_channels")) {
+      return { bind: (...args) => ({ run: async () => { inserted = { sql, args }; return { meta: { changes: 1 } }; } }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/channels", { method: "POST", initData: signedInitData(42), body: { chat_id: "@test_channel", title: "Test", invite_url: "https://t.me/test_channel" }, environment });
+  assert.equal(response.status, 201);
+  assert.equal(inserted.args[3], 0);
+  assert.equal((await response.json()).enabled, false);
+});
+test("enabling a required channel fails safely when BOT_TOKEN is unavailable", async () => {
+  const environment = env();
+  delete environment.BOT_TOKEN;
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,chat_id,title FROM appnest_required_channels")) {
+      return { bind: () => ({ first: async () => ({ id: 1, chat_id: "@test_channel", title: "Test" }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/channels/1", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /BOT_TOKEN/);
+});
+test("enabling a nonexistent required channel returns 404", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,chat_id,title FROM appnest_required_channels")) {
+      return { bind: () => ({ first: async () => null }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/channels/999", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
+  assert.equal(response.status, 404);
+});

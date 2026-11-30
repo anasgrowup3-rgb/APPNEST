@@ -402,13 +402,13 @@ async function handle(request, env) {
   }
   if(path==="/developer/plans"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,plan_key,price_usd,status,payment_status,starts_at,ends_at,created_at FROM appnest_developer_plan_requests WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
-    const active=results.find(x=>x.status==="active"&&x.payment_status==="paid"&&x.ends_at&&x.ends_at>=new Date().toISOString().slice(0,19).replace("T"," "));
+    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
     return json({success:true,plans:results,active:!!active,offers:{pro_month:4.99,pro_year:49}});
   }
   if(path==="/developer/plans/request"&&method==="POST"){
     const b=await readJson(request),plan=clean(b.plan_key,20);
     if(!["pro_month","pro_year"].includes(plan))return fail("Неизвестный тариф",400);
-    const pending=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status=" + "'pending'").bind(userId).first();
+    const pending=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='pending'").bind(userId).first();
     if(pending)return fail("У вас уже есть заявка на Premium. Дождитесь ответа администратора.",409);
     const price=plan==="pro_month"?4.99:49;
     const ins=await env.DB.prepare("INSERT INTO appnest_developer_plan_requests(user_id,plan_key,price_usd) VALUES(?,?,?)").bind(userId,plan,price).run();
@@ -416,8 +416,8 @@ async function handle(request, env) {
     return json({success:true,id:ins.meta.last_row_id,price_usd:price,currency:"USD",status:"pending",message:"Заявка отправлена. Оплата пока согласуется вручную."},201);
   }
   if(path==="/developer/analytics"&&method==="GET"){
-    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status=" + "'active' AND payment_status=" + "'paid' AND ends_at>=datetime(" + "'now'" + ") ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
-    if(!active)return fail("Для расширенной аналитики нужен активный Developer Pro",403,{premium_required:true});
+    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
+    if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный Developer Pro",premium_required:true},403);
     const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC").bind(userId).all();
     return json({success:true,apps:results});
   }
@@ -837,7 +837,7 @@ async function handle(request, env) {
       await audit(env,userId,"ad.delete",String(id)); return json({success:true});
     }
     if(path==="/admin/promotions"&&method==="GET"){
-      const {results=[]}=await env.DB.prepare("SELECT p.*,a.title app_title,a.category,u.username,u.first_name FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.owner_id ORDER BY CASE p.status WHEN " + "'pending'" + " THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
+      const {results=[]}=await env.DB.prepare("SELECT p.*,a.title app_title,a.category,u.username,u.first_name FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.owner_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
       return json({success:true,promotions:results});
     }
     if(path.startsWith("/admin/promotions/")&&method==="PATCH"){
@@ -846,15 +846,15 @@ async function handle(request, env) {
       const item=await env.DB.prepare("SELECT duration_days FROM appnest_app_promotions WHERE id=?").bind(id).first();
       if(!item)return fail("Заявка не найдена",404);
       if(["approved","rejected"].includes(b.status)){
-        await env.DB.prepare("UPDATE appnest_app_promotions SET status=?,starts_at=CASE WHEN ?=" + "'approved'" + " THEN datetime(" + "'now'" + ") ELSE starts_at END,ends_at=CASE WHEN ?=" + "'approved'" + " THEN datetime(" + "'now'" + ",' +'||duration_days||' days') ELSE ends_at END,reviewed_by=?,updated_at=datetime(" + "'now'" + ") WHERE id=?").bind(b.status,b.status,b.status,String(userId),id).run();
+        await env.DB.prepare("UPDATE appnest_app_promotions SET status=?,starts_at=CASE WHEN ?='approved' THEN datetime('now') ELSE starts_at END,ends_at=CASE WHEN ?='approved' THEN datetime('now','+' || duration_days || ' days') ELSE ends_at END,reviewed_by=?,updated_at=datetime('now') WHERE id=?").bind(b.status,b.status,b.status,String(userId),id).run();
       }else if(["paid","unpaid"].includes(b.payment_status)){
-        await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status=?,updated_at=datetime(" + "'now'" + ") WHERE id=?").bind(b.payment_status,id).run();
+        await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status=?,updated_at=datetime('now') WHERE id=?").bind(b.payment_status,id).run();
       }else return fail("Неизвестное действие");
       await audit(env,userId,"promotion.review",String(id),JSON.stringify(b));
       return json({success:true});
     }
     if(path==="/admin/developer-plans"&&method==="GET"){
-      const {results=[]}=await env.DB.prepare("SELECT p.*,u.username,u.first_name FROM appnest_developer_plan_requests p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY CASE p.status WHEN " + "'pending'" + " THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
+      const {results=[]}=await env.DB.prepare("SELECT p.*,u.username,u.first_name FROM appnest_developer_plan_requests p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
       return json({success:true,plans:results});
     }
     if(path.startsWith("/admin/developer-plans/")&&method==="PATCH"){
@@ -863,12 +863,12 @@ async function handle(request, env) {
       const plan=await env.DB.prepare("SELECT plan_key FROM appnest_developer_plan_requests WHERE id=?").bind(id).first();
       if(!plan)return fail("Заявка не найдена",404);
       if(b.status==="rejected"){
-        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET status=" + "'rejected'" + ",reviewed_by=?,updated_at=datetime(" + "'now'" + ") WHERE id=?").bind(String(userId),id).run();
+        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET status='rejected',reviewed_by=?,updated_at=datetime('now') WHERE id=?").bind(String(userId),id).run();
       }else if(b.payment_status==="paid"){
         const months=plan.plan_key==="pro_year"?12:1;
-        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET status=" + "'active'" + ",payment_status=" + "'paid'" + ",starts_at=datetime(" + "'now'" + "),ends_at=datetime(" + "'now'" + ",' +'||?||' months'),reviewed_by=?,updated_at=datetime(" + "'now'" + ") WHERE id=?").bind(months,String(userId),id).run();
+        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET status='active',payment_status='paid',starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' months'),reviewed_by=?,updated_at=datetime('now') WHERE id=?").bind(months,String(userId),id).run();
       }else if(b.payment_status==="unpaid"){
-        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET payment_status=" + "'unpaid'" + ",status=" + "'pending'" + ",updated_at=datetime(" + "'now'" + ") WHERE id=?").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_developer_plan_requests SET payment_status='unpaid',status='pending',updated_at=datetime('now') WHERE id=?").bind(id).run();
       }else return fail("Неизвестное действие");
       await audit(env,userId,"developer.pro.review",String(id),JSON.stringify(b));
       return json({success:true});

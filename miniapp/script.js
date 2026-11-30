@@ -379,15 +379,37 @@
     }
   }
 
+  function categoryIconMarkup(value) {
+    // Category icon values in D1 may be Material icon ligature names (for
+    // example "wrench" or "gamepad"). Never print those names as visible text:
+    // render a small, self-contained SVG from this allow-list instead.
+    const paths = {
+      wrench: '<path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3 3.7-3.7Z"/>',
+      gamepad: '<path d="M6 9h12a4 4 0 0 1 3.8 5l-1 3.2a2 2 0 0 1-3.3 1l-2.2-2H8.7l-2.2 2a2 2 0 0 1-3.3-1L2.2 14A4 4 0 0 1 6 9Z"/><path d="M7 12v4m-2-2h4m7-1h.01M18 15h.01"/>',
+      gamepad2: '<path d="M6 9h12a4 4 0 0 1 3.8 5l-1 3.2a2 2 0 0 1-3.3 1l-2.2-2H8.7l-2.2 2a2 2 0 0 1-3.3-1L2.2 14A4 4 0 0 1 6 9Z"/><path d="M7 12v4m-2-2h4m7-1h.01M18 15h.01"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+      zap: '<path d="m13 2-3 9h7l-6 11 1-9H5l8-11Z"/>',
+      "graduation-cap": '<path d="m2 10 10-5 10 5-10 5-10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5m4-2v6"/>',
+      play: '<path d="m8 5 12 7-12 7V5Z"/>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+      productivity: '<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/>',
+      tools: '<path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3 3.7-3.7Z"/>',
+      other: '<circle cx="12" cy="12" r="8"/><path d="M12 8v8m-4-4h8"/>'
+    };
+    const key = String(value || "other").trim().toLowerCase();
+    const path = paths[key] || paths.other;
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
+  }
+
   function renderCategoryControls() {
     const categories = state.categories || [];
     const grid = $("#categoryGrid");
     if (grid && categories.length) {
       const tones = ["purple", "orange", "blue", "green"];
       grid.innerHTML = categories.map((category, index) =>
-        '<button class="category-card" data-category="' + escapeHTML(category.slug) + '">' +
-        '<span class="category-icon ' + tones[index % tones.length] + '">' + escapeHTML(category.icon || "◇") + '</span>' +
-        '<span>' + escapeHTML(category.title) + '</span></button>'
+        '<button class="category-card" type="button" data-category="' + escapeHTML(category.slug) + '">' +
+        '<span class="category-icon ' + tones[index % tones.length] + '">' + categoryIconMarkup(category.icon) + '</span>' +
+        '<span class="category-title">' + escapeHTML(category.title) + '</span></button>'
       ).join("");
     }
     const filter = $("#categoryFilter");

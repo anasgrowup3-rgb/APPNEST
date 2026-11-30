@@ -687,6 +687,7 @@
       state.history = data.history || [];
       state.notifications = data.notifications || [];
       renderProfile();
+      loadDeveloperWorkspace();
     } catch (error) {
       if(error.status===401){showAuthGate();return;}
       console.error("APPNEST profile:", error);

@@ -859,9 +859,8 @@
           <button class="primary-button full-button">Создать кампанию</button>
         </form>
         <hr><h3>Учёт подписок Telegram</h3>
-        <p>Добавь <code>SPONSOR_WEBHOOK_SECRET</code> в Cloudflare Worker Secrets. Если у бота уже есть другой webhook, APPNEST не заменит его автоматически.</p>
-        <p>Состояние: <strong>${sponsors.webhook?.sponsor_endpoint_active?"подключён":(sponsors.webhook?.url?"уже занят другим webhook":"не подключён")}</strong></p>
-        <button type="button" class="secondary-button" id="setupSponsorWebhook">Подключить учёт подписок</button><div id="sponsorWebhookStatus" role="status"></div>
+        <p>Бот продолжает работать через polling. Одинаковый секрет <code>SPONSOR_WEBHOOK_SECRET</code> нужно задать в Cloudflare Worker и в окружении Python-бота. Бот должен быть администратором рекламируемого канала.</p>
+        <p>Секрет Worker: <strong>${sponsors.forwarder?.secret_configured?"настроен":"не настроен"}</strong>. После добавления секрета перезапусти Python-бота.</p>
         <h3>Кампании</h3>${sponsorRows}
       </section>
       <section data-extra-panel="monetization" hidden><h3>Платное продвижение приложений</h3><p>Заявки на платные места в каталоге.</p>${notice("promotions")}${promotionRows}<hr><h3>Developer Pro</h3><p>Расширенная аналитика скачиваний.</p>${notice("developerPlans")}${planRows}</section>
@@ -1128,6 +1127,14 @@
       return;
     }
 
+    const promotionAction=event.target.closest("[data-promotion-action]");
+    if(promotionAction){request("/admin/promotions/"+promotionAction.dataset.promotionAction,{method:"PATCH",body:JSON.stringify({status:promotionAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const promotionPayment=event.target.closest("[data-promotion-payment]");
+    if(promotionPayment){request("/admin/promotions/"+promotionPayment.dataset.promotionPayment,{method:"PATCH",body:JSON.stringify({payment_status:promotionPayment.dataset.payment})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const planAction=event.target.closest("[data-plan-action]");
+    if(planAction){request("/admin/developer-plans/"+planAction.dataset.planAction,{method:"PATCH",body:JSON.stringify({status:planAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const planPayment=event.target.closest("[data-plan-payment]");
+    if(planPayment){if(confirm("Подтвердить фактически полученную оплату и активировать Developer Pro?"))request("/admin/developer-plans/"+planPayment.dataset.planPayment,{method:"PATCH",body:JSON.stringify({payment_status:planPayment.dataset.payment})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const sponsorJoin=event.target.closest("[data-sponsor-join]");
     if(sponsorJoin){const popup=window.open("about:blank","_blank");sponsorJoin.disabled=true;request("/sponsors/"+sponsorJoin.dataset.sponsorJoin+"/join",{method:"POST",body:JSON.stringify({})}).then(data=>{if(data.invite_url){if(popup)popup.location.href=data.invite_url;else window.location.href=data.invite_url;}else throw new Error("Не удалось создать ссылку");}).catch(error=>{if(popup)popup.close();toast(error.message||"Не удалось открыть канал");}).finally(()=>{sponsorJoin.disabled=false;});return;}
     const adLink=event.target.closest("[data-ad-click]");

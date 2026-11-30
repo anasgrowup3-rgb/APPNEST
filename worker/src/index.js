@@ -356,7 +356,7 @@ async function handle(request, env) {
     const args = [];
     if (category) { sql += " AND category=?"; args.push(category); }
     if (query) { sql += " AND (title LIKE ? OR description LIKE ? OR developer LIKE ?)"; args.push("%"+query+"%","%"+query+"%","%"+query+"%"); }
-    sql += " ORDER BY is_promoted DESC, created_at DESC LIMIT 100";
+    sql += category ? " ORDER BY CASE promotion_placement WHEN 'featured' THEN 0 WHEN 'category_top' THEN 1 ELSE 2 END, created_at DESC LIMIT 100" : " ORDER BY CASE promotion_placement WHEN 'featured' THEN 0 ELSE 1 END, created_at DESC LIMIT 100";
     const { results = [] } = await env.DB.prepare(sql).bind(...args).all();
     return json({ success: true, apps: results.map(a => ({ ...a, size: a.size_bytes ? (a.size_bytes / 1048576).toFixed(1) + " MB" : null, icon_url: a.icon_key ? "/api/media/" + encodeURIComponent(a.icon_key) : null, banner_url: a.banner_key ? "/api/media/" + encodeURIComponent(a.banner_key) : null, screenshots: safeArray(a.screenshots_json).map(key=>"/api/media/"+encodeURIComponent(key)) })) });
   }

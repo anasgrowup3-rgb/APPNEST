@@ -719,42 +719,103 @@
 
   async function loadAdmin() {
     if (!state.isAdmin) return navigate("home");
-    try {
-      const [data,categories,users,notifications,feedback,audit,subscriptionSetting]=await Promise.all([request("/admin/overview"),request("/admin/categories"),request("/admin/users"),request("/admin/notifications"),request("/admin/feedback"),request("/admin/audit"),request("/admin/subscriptions-enabled")]);
-      state.categories=categories.categories||[];
+    const sectionRequests = [
+      ["overview", "/admin/overview"],
+      ["categories", "/admin/categories"],
+      ["users", "/admin/users"],
+      ["notifications", "/admin/notifications"],
+      ["feedback", "/admin/feedback"],
+      ["audit", "/admin/audit"],
+      ["subscription", "/admin/subscriptions-enabled"]
+    ];
+    const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
+    const result = Object.fromEntries(sectionRequests.map(([name], index) => [
+      name,
+      settled[index].status === "fulfilled" ? settled[index].value : null
+    ]));
+    const failures = Object.fromEntries(sectionRequests.flatMap(([name], index) =>
+      settled[index].status === "rejected" ? [[name, settled[index].reason]] : []
+    ));
+    const notice = name => failures[name]
+      ? '<div class="admin-load-error" role="status"><strong>Раздел временно недоступен</strong><span>' +
+        escapeHTML(failures[name].status ? "HTTP " + failures[name].status : failures[name].message || "Ошибка сети") +
+        '</span><button type="button" data-admin-retry>Повторить</button></div>'
+      : "";
+    const data = result.overview || {};
+    const categories = result.categories || { categories: state.categories || [] };
+    const users = result.users || { users: [] };
+    const notifications = result.notifications || { notifications: [] };
+    const feedback = result.feedback || { feedback: [] };
+    const audit = result.audit || { events: [] };
+    const subscriptionSetting = result.subscription || {};
+    if (result.categories) {
+      state.categories = Array.isArray(categories.categories) ? categories.categories : [];
       renderCategoryControls();
-      $("#adminAppsCount").textContent=data.apps_count??"—";
-$("#adminUsersCount").textContent=data.users_count??"—";$("#adminDownloadsCount").textContent=data.downloads_count??"—";
-      $("#adminAppsList").innerHTML=(data.apps||[]).map(app=>`
-        <article class="app-card admin-app-row"><div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} downloads</small></div>
-        <div class="admin-actions"><button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Архив":"Опубликовать"}</button><button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button><button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button></div></article>`).join("")||"Приложений пока нет";
-      $("#adminFeedbackList").innerHTML=(feedback.feedback||[]).map(item=>`<article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")}</small><button data-feedback-resolve="${item.id}">Закрыть</button></article>`).join("")||"Отзывов пока нет";
-      const daily=data.downloads_by_day||[];
-      const maxDaily=Math.max(1,...daily.map(item=>Number(item.count)||0));
-      const dailyBars=daily.length?daily.map(item=>{
-        const count=Math.max(0,Number(item.count)||0);
-        const width=Math.max(2,Math.round(count/maxDaily*100));
-        const date=new Date(item.day+"T00:00:00");
-        const label=Number.isNaN(date.getTime())?item.day:date.toLocaleDateString();
-        return '<div class="admin-chart-row"><span>'+escapeHTML(label)+'</span><div class="admin-chart-track"><i style="width:'+width+'%"></i></div><strong>'+count+'</strong></div>';
-      }).join(""):"<p>Пока нет данных о скачиваниях.</p>";
-      const campaignRows=(data.ads||[]).map(ad=>'<p>'+escapeHTML(ad.title)+' · '+(Number(ad.impressions)||0)+' показов · '+(Number(ad.clicks)||0)+' кликов <button data-ad-toggle="'+ad.id+'" data-active="'+(ad.active?0:1)+'">'+(ad.active?"Выключить":"Включить")+'</button><button data-ad-edit="'+ad.id+'" data-title="'+escapeHTML(ad.title)+'" data-kind="'+escapeHTML(ad.kind)+'" data-target="'+escapeHTML(ad.target_url)+'" data-creative="'+escapeHTML(ad.creative_url||"")+'" data-starts="'+escapeHTML(ad.starts_at)+'" data-ends="'+escapeHTML(ad.ends_at)+'" data-priority="'+(Number(ad.priority)||0)+'">Изменить</button><button data-ad-delete="'+ad.id+'">Удалить</button></p>').join("")||"Нет кампаний";
-      const auditRows=(audit.events||[]).map(event=>'<article class="admin-audit-row"><strong>'+escapeHTML(event.action)+'</strong><span>'+escapeHTML(event.target||"—")+'</span><small>'+escapeHTML(event.created_at||"")+' · ID '+escapeHTML(event.actor_id||"")+'</small></article>').join("")||"<p>Журнал пока пуст.</p>";
-      $("#adminAnalytics").innerHTML='<div class="admin-metric-grid"><p>Пользователи: <strong>'+(Number(data.users_count)||0)+'</strong></p><p>Опубликованные приложения: <strong>'+(Number(data.apps_count)||0)+'</strong></p><p>Скачивания: <strong>'+(Number(data.downloads_count)||0)+'</strong></p></div><h3>Скачивания по дням</h3><div class="admin-chart">'+dailyBars+'</div><h3>Кампании</h3>'+campaignRows+'<h3>Последние действия администратора</h3>'+auditRows;
-      let extra=$("#adminExtras");if(!extra){extra=document.createElement("section");extra.id="adminExtras";extra.className="admin-extras";$("#page-admin").append(extra);}
-      extra.innerHTML=`
-        <div class="admin-tabs admin-extra-tabs">
-          <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал действий</button><button data-extra-tab="telegram">Telegram</button>
+    }
+    const setText = (selector, value) => { const el = $(selector); if (el) el.textContent = value; };
+    setText("#adminAppsCount", result.overview ? (data.apps_count ?? "0") : "—");
+    setText("#adminUsersCount", result.overview ? (data.users_count ?? "0") : "—");
+    setText("#adminDownloadsCount", result.overview ? (data.downloads_count ?? "0") : "—");
+
+    const appsList = $("#adminAppsList");
+    if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `
+      <article class="app-card admin-app-row">
+        <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
+        <div class="admin-actions">
+          <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
+          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button>
+          <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
-        <section data-extra-panel="categories"><h3>Категории</h3><form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<p>${escapeHTML(c.title)} (${escapeHTML(c.slug)}) <button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></p>`).join("")}</div></section>
-        <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3><form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<p>${escapeHTML(c.title)} · ${c.enabled?"включён":"выключен"} <button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></p>`).join("")}</div></section>
-        <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p></section>
-        <section data-extra-panel="users" hidden><h3>Пользователи</h3><div>${(users.users||[]).map(u=>`<p>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")} · ${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"} <button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></p>`).join("")}</div></section>
-        <section data-extra-panel="notifications" hidden><h3>Новое уведомление</h3><form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<p>${escapeHTML(n.title)} · ${n.active?"активно":"скрыто"} <button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></p>`).join("")}</section>
-        <section data-extra-panel="audit" hidden><h3>Последние действия администратора</h3>${auditRows}</section><section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка тестового канала</h3><p>Добавь @Appnest1_bot администратором. Проверка не включает обязательную подписку для пользователей.</p><form id="channelVerifyForm"><input name="chat_id" value="https://t.me/zzzx_hb" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
-      const modeSelect=$("#subscriptionMode");if(modeSelect)modeSelect.value=data.subscription_mode||"all";const subscriptionsToggle=$("#subscriptionsEnabled");if(subscriptionsToggle)subscriptionsToggle.checked=subscriptionSetting.enabled===true;
-      $("#adminAppsList").querySelectorAll(".admin-actions button").forEach(b=>b.classList.add("secondary-button"));
-    } catch(error){toast("Не удалось загрузить панель: "+error.message);}
+      </article>`).join("") || '<div class="admin-empty">Приложений пока нет. Добавьте первое приложение.</div>';
+
+    const feedbackList = $("#adminFeedbackList");
+    if (feedbackList) feedbackList.innerHTML = notice("feedback") || (feedback.feedback || []).map(item => `
+      <article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")}</small><button data-feedback-resolve="${item.id}">Закрыть обращение</button></article>`).join("") || '<div class="admin-empty">Новых обращений нет.</div>';
+
+    const daily = data.downloads_by_day || [];
+    const maxDaily = Math.max(1, ...daily.map(item => Number(item.count) || 0));
+    const dailyBars = daily.length ? daily.map(item => {
+      const count = Math.max(0, Number(item.count) || 0);
+      const width = Math.max(2, Math.round(count / maxDaily * 100));
+      const date = new Date(item.day + "T00:00:00");
+      const label = Number.isNaN(date.getTime()) ? item.day : date.toLocaleDateString();
+      return '<div class="admin-chart-row"><span>' + escapeHTML(label) + '</span><div class="admin-chart-track"><i style="width:' + width + '%"></i></div><strong>' + count + '</strong></div>';
+    }).join("") : '<p class="admin-empty">Данных о скачиваниях пока нет.</p>';
+    const campaignRows = (data.ads || []).map(ad => '<article class="admin-data-row"><div><strong>' + escapeHTML(ad.title) + '</strong><small>' + (Number(ad.impressions)||0) + ' показов · ' + (Number(ad.clicks)||0) + ' кликов</small></div><div class="admin-actions"><button data-ad-toggle="' + ad.id + '" data-active="' + (ad.active?0:1) + '">' + (ad.active?"Выключить":"Включить") + '</button><button data-ad-edit="' + ad.id + '" data-title="' + escapeHTML(ad.title) + '" data-kind="' + escapeHTML(ad.kind) + '" data-target="' + escapeHTML(ad.target_url) + '" data-creative="' + escapeHTML(ad.creative_url||"") + '" data-starts="' + escapeHTML(ad.starts_at) + '" data-ends="' + escapeHTML(ad.ends_at) + '" data-priority="' + (Number(ad.priority)||0) + '">Изменить</button><button data-ad-delete="' + ad.id + '">Удалить</button></div></article>').join("") || '<p class="admin-empty">Рекламных кампаний пока нет.</p>';
+    const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
+    const analytics = $("#adminAnalytics");
+    if (analytics) analytics.innerHTML = notice("overview") + (result.overview ? (
+      '<div class="admin-metric-grid"><p>Пользователи: <strong>' + (Number(data.users_count)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(data.apps_count)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(data.downloads_count)||0) + '</strong></p></div><h3>Скачивания по дням</h3><div class="admin-chart">' + dailyBars + '</div><h3>Рекламные кампании</h3>' + campaignRows
+    ) : "") + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+
+    let extra = $("#adminExtras");
+    if (!extra) {
+      extra = document.createElement("section");
+      extra.id = "adminExtras";
+      extra.className = "admin-extras";
+      $("#page-admin").append(extra);
+    }
+    extra.innerHTML = `
+      <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
+      <div class="admin-tabs admin-extra-tabs">
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button>
+      </div>
+      <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
+      <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
+      <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p>${notice("overview")}</section>
+      <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
+      <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
+      <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
+      <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
+    const modeSelect = $("#subscriptionMode");
+    if (modeSelect) modeSelect.value = data.subscription_mode || "all";
+    const subscriptionsToggle = $("#subscriptionsEnabled");
+    if (subscriptionsToggle) subscriptionsToggle.checked = subscriptionSetting.enabled === true;
+    $("#adminAppsList")?.querySelectorAll(".admin-actions button").forEach(button => button.classList.add("secondary-button"));
+    if (Object.keys(failures).length) {
+      const count = Object.keys(failures).length;
+      toast("Админка открыта. Не загрузилось разделов: " + count);
+    }
   }
 
   function adminAddAppForm() {
@@ -1062,8 +1123,15 @@ $("#adminUsersCount").textContent=data.users_count??"—";$("#adminDownloadsCoun
         .catch(error=>{telegramMenuButton.disabled=false;telegramMenuButton.textContent="Повторить подключение";toast(error.message||"Не удалось подключить Telegram");});
       return;
     }
+    const adminRetry=event.target.closest("[data-admin-retry]");
+    if(adminRetry){adminRetry.disabled=true;adminRetry.textContent="Загружаем...";loadAdmin().finally(()=>{adminRetry.disabled=false;adminRetry.textContent="Повторить";});return;}
     const extraTab=event.target.closest("[data-extra-tab]");
-    if(extraTab){$("#adminExtras").querySelectorAll("[data-extra-panel]").forEach(p=>p.hidden=p.dataset.extraPanel!==extraTab.dataset.extraTab);return;}
+    if(extraTab){
+      const root=$("#adminExtras");
+      root.querySelectorAll("[data-extra-panel]").forEach(panel=>panel.hidden=panel.dataset.extraPanel!==extraTab.dataset.extraTab);
+      root.querySelectorAll("[data-extra-tab]").forEach(button=>button.classList.toggle("active",button===extraTab));
+      return;
+    }
     const statusButton=event.target.closest("[data-app-status]");
     if(statusButton){request("/admin/apps/"+statusButton.dataset.appStatus,{method:"PATCH",body:JSON.stringify({status:statusButton.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const editApp=event.target.closest("[data-app-edit]");

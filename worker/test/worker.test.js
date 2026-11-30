@@ -741,3 +741,26 @@ test("all admin dashboard data endpoints return success for an authenticated adm
     assert.equal(data.success, true, path);
   }
 });
+
+test("missing admin categories and channels return 404 instead of success", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT slug FROM appnest_categories WHERE id=?") ||
+        sql.includes("SELECT id FROM appnest_categories WHERE id=?") ||
+        sql.includes("SELECT id,chat_id,title FROM appnest_required_channels WHERE id=?") ||
+        sql.startsWith("SELECT id FROM appnest_apps WHERE id=?")) {
+      return { bind: () => ({ first: async () => null }) };
+    }
+    if (sql.includes("UPDATE appnest_categories") || sql.includes("DELETE FROM appnest_categories") || sql.includes("DELETE FROM appnest_required_channels")) {
+      return { bind: () => ({ run: async () => ({ meta: { changes: 0 } }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const category = await call("/admin/categories/999", { method: "PATCH", initData: signedInitData(42), body: { title: "Missing" }, environment });
+  assert.equal(category.status, 404);
+  const channel = await call("/admin/channels/999", { method: "DELETE", initData: signedInitData(42), environment });
+  assert.equal(channel.status, 404);
+  const versions = await call("/admin/apps/999/versions", { initData: signedInitData(42), environment });
+  assert.equal(versions.status, 404);
+});

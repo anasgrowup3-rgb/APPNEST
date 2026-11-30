@@ -528,6 +528,8 @@ async function handle(request, env) {
     if (path === "/admin/categories" && method === "POST") {
       const b=await readJson(request), slug=clean(b.slug,60).toLowerCase().replace(/[^a-z0-9_-]/g,"-"),title=clean(b.title,100),icon=clean(b.icon,20);
       if(!slug||!title) return fail("Укажите slug и название категории");
+      const existing=await env.DB.prepare("SELECT id FROM appnest_categories WHERE slug=?").bind(slug).first();
+      if(existing) return fail("Категория с таким slug уже существует",409);
       await env.DB.prepare("INSERT INTO appnest_categories(slug,title,icon,sort_order) VALUES(?,?,?,?)").bind(slug,title,icon,Number(b.sort_order)||0).run();
       await audit(env,userId,"category.create",slug); return json({success:true},201);
     }
@@ -536,14 +538,20 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректная категория");
       const title=clean(b.title,100),icon=clean(b.icon,20),order=Number(b.sort_order);
       if(!title) return fail("Укажите название");
-      await env.DB.prepare("UPDATE appnest_categories SET title=?,icon=?,sort_order=? WHERE id=?").bind(title,icon,Number.isFinite(order)?order:0,id).run();
+      const changed=await env.DB.prepare("UPDATE appnest_categories SET title=?,icon=?,sort_order=? WHERE id=?").bind(title,icon,Number.isFinite(order)?order:0,id).run();
+      if(!changed.meta?.changes) return fail("Категория не найдена",404);
       await audit(env,userId,"category.update",String(id)); return json({success:true});
     }
     if (path.startsWith("/admin/categories/") && method === "DELETE") {
       const id=Number(path.split("/")[3]);
-      const used=await env.DB.prepare("SELECT COUNT(*) n FROM appnest_apps WHERE category=(SELECT slug FROM appnest_categories WHERE id=?)").bind(id).first();
+      if(!Number.isSafeInteger(id)||id<1) return fail("Некорректная категория");
+      const category=await env.DB.prepare("SELECT slug FROM appnest_categories WHERE id=?").bind(id).first();
+      if(!category) return fail("Категория не найдена",404);
+      const used=await env.DB.prepare("SELECT COUNT(*) n FROM appnest_apps WHERE category=?").bind(category.slug).first();
       if(used?.n) return fail("Категория используется приложениями",409);
-      await env.DB.prepare("DELETE FROM appnest_categories WHERE id=?").bind(id).run(); await audit(env,userId,"category.delete",String(id)); return json({success:true});
+      const changed=await env.DB.prepare("DELETE FROM appnest_categories WHERE id=?").bind(id).run();
+      if(!changed.meta?.changes) return fail("Категория не найдена",404);
+      await audit(env,userId,"category.delete",String(id)); return json({success:true});
     }
     if (path === "/admin/uploads" && method === "POST") {
       if(!env.FILES) return fail("R2 binding FILES не настроен",503);
@@ -678,6 +686,9 @@ async function handle(request, env) {
     }
     if (path.startsWith("/admin/apps/") && path.endsWith("/versions") && method === "GET") {
       const id=Number(path.split("/")[3]);
+      if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
+      const app=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=?").bind(id).first();
+      if(!app) return fail("Приложение не найдено",404);
       const {results=[]}=await env.DB.prepare("SELECT id,version,version_code,min_android,size_bytes,sha256,release_notes,created_at FROM appnest_app_versions WHERE app_id=? ORDER BY version_code DESC").bind(id).all();
       return json({success:true,versions:results});
     }
@@ -705,7 +716,11 @@ async function handle(request, env) {
       return json({success:true,enabled:b.enabled});
     }
     if (path.startsWith("/admin/channels/") && method === "DELETE") {
-      const id=Number(path.split("/")[3]); await env.DB.prepare("DELETE FROM appnest_required_channels WHERE id=?").bind(id).run(); await audit(env,userId,"channel.delete",String(id)); return json({success:true});
+      const id=Number(path.split("/")[3]);
+      if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID канала");
+      const changed=await env.DB.prepare("DELETE FROM appnest_required_channels WHERE id=?").bind(id).run();
+      if(!changed.meta?.changes) return fail("Канал не найден",404);
+      await audit(env,userId,"channel.delete",String(id)); return json({success:true});
     }
     if (path.startsWith("/admin/ads/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);

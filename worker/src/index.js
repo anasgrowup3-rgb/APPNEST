@@ -683,8 +683,26 @@ async function handle(request, env) {
     }
     if (path.startsWith("/admin/channels/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);
-      if(typeof b.enabled!=="boolean") return fail("enabled должен быть boolean");
-      await env.DB.prepare("UPDATE appnest_required_channels SET enabled=? WHERE id=?").bind(b.enabled?1:0,id).run(); await audit(env,userId,"channel.toggle",String(id)); return json({success:true});
+      if(!Number.isSafeInteger(id)||id<1||typeof b.enabled!=="boolean") return fail("Некорректные данные канала");
+      const channel=await env.DB.prepare("SELECT id,chat_id,title FROM appnest_required_channels WHERE id=?").bind(id).first();
+      if(!channel) return fail("Канал не найден",404);
+      if(b.enabled){
+        if(!env.BOT_TOKEN) return fail("BOT_TOKEN не настроен: нельзя безопасно включить проверку подписки",503);
+        let meResponse,meData,memberResponse,memberData;
+        try{
+          meResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe");
+          meData=await meResponse.json();
+          if(!meResponse.ok||!meData?.ok||!Number.isSafeInteger(meData.result?.id)) return fail("Telegram не подтвердил бота. Повторите проверку позже.",502);
+          memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:channel.chat_id,user_id:meData.result.id})});
+          memberData=await memberResponse.json();
+        }catch{return fail("Telegram временно недоступен. Канал оставлен выключенным.",502);}
+        if(!memberResponse.ok||!memberData?.ok) return fail("Не удалось проверить права бота в канале. Проверьте chat_id и доступ бота.",502);
+        if(!["creator","administrator"].includes(memberData.result?.status)) return fail("Бот должен быть администратором канала. Канал оставлен выключенным.",409);
+      }
+      const changed=await env.DB.prepare("UPDATE appnest_required_channels SET enabled=? WHERE id=?").bind(b.enabled?1:0,id).run();
+      if(!changed.meta?.changes) return fail("Канал не найден",404);
+      await audit(env,userId,"channel.toggle",String(id),b.enabled?"bot admin verified":"disabled");
+      return json({success:true,enabled:b.enabled});
     }
     if (path.startsWith("/admin/channels/") && method === "DELETE") {
       const id=Number(path.split("/")[3]); await env.DB.prepare("DELETE FROM appnest_required_channels WHERE id=?").bind(id).run(); await audit(env,userId,"channel.delete",String(id)); return json({success:true});
@@ -779,7 +797,7 @@ async function handle(request, env) {
     if (path === "/admin/channels" && method === "POST") {
       const b=await readJson(request); const chatId=clean(String(b.chat_id||""),120),title=clean(b.title,120),invite=clean(b.invite_url,500);
       if(!chatId||!title||!/^https:\/\/(t\.me|telegram\.me)\//.test(invite)) return fail("Проверьте chat_id, название и ссылку канала");
-      await env.DB.prepare("INSERT INTO appnest_required_channels(chat_id,title,invite_url,enabled) VALUES(?,?,?,1)").bind(chatId,title,invite).run(); await audit(env,userId,"channel.create",chatId); return json({success:true},201);
+      await env.DB.prepare("INSERT INTO appnest_required_channels(chat_id,title,invite_url,enabled) VALUES(?,?,?,0)").bind(chatId,title,invite).run(); await audit(env,userId,"channel.create",chatId); return json({success:true,enabled:false,message:"Канал добавлен выключенным. Сначала проверьте, что бот является администратором, затем включите обязательную подписку."},201);
     }
     if (path === "/admin/subscription-mode" && method === "PUT") {
       const b=await readJson(request); if(!["all","any"].includes(b.mode)) return fail("Режим должен быть all или any");

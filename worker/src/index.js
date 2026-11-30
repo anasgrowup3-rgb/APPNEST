@@ -892,7 +892,7 @@ async function handle(request, env) {
       const body=await readJson(request);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",access_mode:"access_mode"};
       const sets=[],values=[];
-      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); sets.push(col+"=?"); values.push(value); }
+      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); if(key==="access_mode"&&!["none","subscription","ad","both"].includes(value)) return fail("Недопустимое условие доступа"); sets.push(col+"=?"); values.push(value); }
       if(!sets.length) return fail("Нет изменений");
       values.push(id);
       const changed=await env.DB.prepare("UPDATE appnest_apps SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();

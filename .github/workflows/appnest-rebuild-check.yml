@@ -1,11 +1,11 @@
-name: APPNEST rebuild checks
+name: APPNEST checks
 on:
   push:
-    branches: [appnest-rebuild-v2]
+    branches: [main, appnest-rebuild-v2]
   pull_request:
     branches: [main]
 jobs:
-  syntax:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +16,6 @@ jobs:
         run: node --check miniapp/script.js
       - name: Check Worker JavaScript
         run: node --check worker/src/index.js
+      - name: Run Worker unit tests
+        working-directory: worker
+        run: node --test test/*.test.js

@@ -1123,8 +1123,15 @@
         .catch(error=>{telegramMenuButton.disabled=false;telegramMenuButton.textContent="Повторить подключение";toast(error.message||"Не удалось подключить Telegram");});
       return;
     }
+    const adminRetry=event.target.closest("[data-admin-retry]");
+    if(adminRetry){adminRetry.disabled=true;adminRetry.textContent="Загружаем...";loadAdmin().finally(()=>{adminRetry.disabled=false;adminRetry.textContent="Повторить";});return;}
     const extraTab=event.target.closest("[data-extra-tab]");
-    if(extraTab){$("#adminExtras").querySelectorAll("[data-extra-panel]").forEach(p=>p.hidden=p.dataset.extraPanel!==extraTab.dataset.extraTab);return;}
+    if(extraTab){
+      const root=$("#adminExtras");
+      root.querySelectorAll("[data-extra-panel]").forEach(panel=>panel.hidden=panel.dataset.extraPanel!==extraTab.dataset.extraTab);
+      root.querySelectorAll("[data-extra-tab]").forEach(button=>button.classList.toggle("active",button===extraTab));
+      return;
+    }
     const statusButton=event.target.closest("[data-app-status]");
     if(statusButton){request("/admin/apps/"+statusButton.dataset.appStatus,{method:"PATCH",body:JSON.stringify({status:statusButton.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const editApp=event.target.closest("[data-app-edit]");

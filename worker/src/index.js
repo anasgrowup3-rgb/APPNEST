@@ -474,6 +474,13 @@ async function handle(request, env) {
     }
     return json({success:true});
   }
+  if(path==="/ads/rewarded-config"&&method==="GET"){
+    const [zone,script]=await Promise.all([
+      env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first(),
+      env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_sdk_url'").first()
+    ]);
+    return json({success:true,zone_id:zone?.value||"",sdk_url:script?.value||""});
+  }
   if (path === "/subscription/status" && method === "GET") return json({success:true,...await subscriptionCheck(env,userId)});
   if(path.startsWith("/apps/")&&path.endsWith("/access")&&method==="GET"){
     const appId=Number(path.split("/")[2]);
@@ -506,15 +513,19 @@ async function handle(request, env) {
     const admin = session;
 
     if(path==="/admin/monetag"&&method==="GET"){
-      const row=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first();
-      return json({success:true,zone_id:row?.value||"",postback_configured:!!env.MONETAG_POSTBACK_SECRET,postback_url:"/api/rewarded/postback"});
+      const [row,script]=await Promise.all([env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_zone_id'").first(),env.DB.prepare("SELECT value FROM appnest_settings WHERE key='monetag_sdk_url'").first()]);
+      return json({success:true,zone_id:row?.value||"",sdk_url:script?.value||"",postback_configured:!!env.MONETAG_POSTBACK_SECRET,postback_url:"/api/rewarded/postback"});
     }
     if(path==="/admin/monetag"&&method==="PUT"){
-      const b=await readJson(request),zone=clean(b.zone_id,20);
+      const b=await readJson(request),zone=clean(b.zone_id,20),sdkUrl=clean(b.sdk_url,500);
       if(zone&&!/^[0-9]{3,20}$/.test(zone))return fail("Укажите числовой основной Zone ID Monetag");
-      await env.DB.prepare("INSERT INTO appnest_settings(key,value) VALUES('monetag_zone_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(zone).run();
-      await audit(env,userId,"monetag.zone.update",zone?"configured":"cleared");
-      return json({success:true,zone_id:zone,postback_configured:!!env.MONETAG_POSTBACK_SECRET});
+      if(sdkUrl&&!validHttpUrl(sdkUrl))return fail("SDK URL должен быть HTTPS-ссылкой");
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO appnest_settings(key,value) VALUES('monetag_zone_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(zone),
+        env.DB.prepare("INSERT INTO appnest_settings(key,value) VALUES('monetag_sdk_url',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(sdkUrl)
+      ]);
+      await audit(env,userId,"monetag.config.update",zone?"configured":"cleared");
+      return json({success:true,zone_id:zone,sdk_url:sdkUrl,postback_configured:!!env.MONETAG_POSTBACK_SECRET});
     }
     if(path==="/admin/subscriptions-enabled"&&method==="GET"){
       const row=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='subscriptions_enabled'").first();

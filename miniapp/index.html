@@ -12,10 +12,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./style.css?v=appnest-v3-20261130-category-icons">
+  <link rel="stylesheet" href="./style.css?v=appnest-v5-20261130-monetization">
   <link rel="stylesheet" href="./admin.css?v=appnest-admin-v2-20261130">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js?v=appnest-v4-20261130-gamepad-alias" defer></script>
+  <script src="./script.js?v=appnest-v6-20261130-monetization" defer></script>
 </head>
 
 <body>
@@ -240,6 +240,27 @@
             <span>Скачивания</span>
           </div>
         </div>
+
+        <section class="settings-section developer-workspace" id="developerWorkspace" hidden>
+          <span class="eyebrow">FOR APP CREATORS</span>
+          <h3>Инструменты разработчика</h3>
+          <p>Продвигай опубликованные приложения и смотри расширенную статистику.</p>
+          <form id="developerPromotionForm">
+            <label>Моё приложение<select name="app_id" id="developerAppSelect" required><option value="">Загрузка…</option></select></label>
+            <label>Место размещения<select name="placement"><option value="featured">Главная подборка — $10 / 7 дней или $30 / 30 дней</option><option value="category_top">Топ категории — $5 / 7 дней или $15 / 30 дней</option></select></label>
+            <label>Срок<select name="duration_days"><option value="7">7 дней</option><option value="30">30 дней</option></select></label>
+            <button class="primary-button full-button">Отправить заявку на продвижение</button>
+          </form>
+          <div id="developerPromotionHistory" class="developer-request-list"></div>
+          <hr>
+          <h3>Developer Pro</h3>
+          <p>Расширенная статистика скачиваний за последние 30 дней. Стартовые тарифы: $4.99 в месяц или $49 в год.</p>
+          <div class="admin-actions"><button type="button" id="requestDeveloperProMonth">Pro на месяц</button><button type="button" id="requestDeveloperProYear">Pro на год</button></div>
+          <div id="developerPlanStatus" role="status"></div>
+          <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику</button>
+          <div id="developerAnalyticsResults"></div>
+          <small>Заявки и оплата пока подтверждаются администратором вручную. Кнопки не списывают деньги.</small>
+        </section>
 
         <div class="settings-section">
           <span class="eyebrow">PREFERENCES</span>

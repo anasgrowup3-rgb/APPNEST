@@ -1652,3 +1652,8 @@ button,.app-card,.category-card{transition:transform .2s ease,border-color .2s e
 @media(prefers-reduced-motion:reduce){
   .hero-orb{animation:none}
 }
+
+/* Sponsor CTA cards */
+button.ad-card{width:100%;font:inherit;text-align:left;cursor:pointer;appearance:none;}
+
+.app-promo-badge{display:inline-block;margin-left:6px;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.02em;background:rgba(150,110,255,.16);color:#bca8ff;vertical-align:middle}.developer-workspace form{display:grid;gap:12px}.developer-workspace label{display:grid;gap:6px}.developer-workspace select{width:100%}.developer-request-list{display:grid;gap:8px;margin-top:12px}.developer-workspace hr{margin:22px 0;border:0;border-top:1px solid rgba(255,255,255,.1)}

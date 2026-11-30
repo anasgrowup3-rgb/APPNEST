@@ -51,6 +51,21 @@ test("health endpoint is available without Telegram session", async () => {
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "online");
 });
+
+test("sponsor membership forwarder requires a fresh BOT_TOKEN HMAC signature", async () => {
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:123456789});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const accepted=await call("/telegram/sponsors-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature}});
+  assert.equal(accepted.status,200);
+  const rejected=await call("/telegram/sponsors-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"0".repeat(64)}});
+  assert.equal(rejected.status,403);
+  const stale=String(Math.floor(Date.now()/1000)-600);
+  const staleSignature=createHmac("sha256",TOKEN).update(stale+"."+rawBody).digest("hex");
+  const expired=await call("/telegram/sponsors-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":stale,"X-Appnest-Signature":staleSignature}});
+  assert.equal(expired.status,401);
+});
+
 test("guest access creates a server session without email or Telegram", async () => {
   const response = await call("/auth/guest", { method: "POST", body: {} });
   assert.equal(response.status, 201);

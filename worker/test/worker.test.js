@@ -655,3 +655,19 @@ test("admin user blocking rejects malformed IDs and protects all admins", async 
   const missingField = await call("/admin/users/7", { method: "PATCH", initData: signedInitData(42), body: {} });
   assert.equal(missingField.status, 400);
 });
+
+test("admin app updates return a real 404 for missing records and 400 for malformed IDs", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.startsWith("UPDATE appnest_apps SET")) {
+      return { bind: () => ({ run: async () => ({ meta: { changes: 0 } }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const missing = await call("/admin/apps/999999", { method: "PATCH", initData: signedInitData(42), body: { status: "published" }, environment });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error, "Приложение не найдено");
+  const malformed = await call("/admin/apps/not-an-id", { method: "PATCH", initData: signedInitData(42), body: { status: "published" }, environment });
+  assert.equal(malformed.status, 400);
+});

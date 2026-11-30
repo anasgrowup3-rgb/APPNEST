@@ -444,6 +444,8 @@ async function handle(request, env) {
     if(!Number.isSafeInteger(id)||id<1||!/^\d+$/.test(String(userId))||!env.BOT_TOKEN)return fail("Telegram account required",400);
     const campaign=await env.DB.prepare("SELECT id,channel_id,ends_at FROM appnest_sponsor_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();
     if(!campaign)return fail("Sponsor campaign unavailable",404);
+    const existingMember=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:campaign.channel_id,user_id:Number(userId)})}).then(r=>r.json()).catch(()=>null);
+    if(existingMember?.ok&&["creator","administrator","member"].includes(existingMember.result?.status))return fail("Вы уже подписаны на этот канал. Эта кампания засчитывает только новых подписчиков.",409);
     const old=await env.DB.prepare("SELECT invite_url FROM appnest_sponsor_invites WHERE campaign_id=? AND user_id=?").bind(id,userId).first();
     if(old)return json({success:true,invite_url:old.invite_url,reused:true});
     const expires=Math.min(Math.floor(Date.now()/1000)+30*86400,Math.floor(new Date(campaign.ends_at.replace(" ","T")+"Z").getTime()/1000));
@@ -897,6 +899,19 @@ async function handle(request, env) {
       const changed=await env.DB.prepare("DELETE FROM appnest_ad_campaigns WHERE id=?").bind(id).run();
       if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
       await audit(env,userId,"ad.delete",String(id)); return json({success:true});
+    }
+    if(path==="/admin/sponsors/webhook"&&method==="POST"){
+      if(!env.BOT_TOKEN||!env.SPONSOR_WEBHOOK_SECRET)return fail("Сначала добавьте SPONSOR_WEBHOOK_SECRET в Cloudflare Worker Secrets.",503);
+      const info=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getWebhookInfo").then(r=>r.json()).catch(()=>null);
+      if(!info?.ok)return fail("Не удалось проверить текущий Telegram webhook.",502);
+      const endpoint=new URL("/api/telegram/sponsors-webhook",url.origin).href;
+      const current=info.result?.url||"";
+      if(current&&current!==endpoint)return fail("У бота уже настроен другой webhook. Чтобы не сломать его, автоматическая замена запрещена. Сначала нужно объединить обработчики.",409);
+      const allowed=[...new Set([...(info.result?.allowed_updates||[]),"chat_member"])];
+      const set=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/setWebhook",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:endpoint,secret_token:env.SPONSOR_WEBHOOK_SECRET,allowed_updates:allowed,drop_pending_updates:false})}).then(r=>r.json()).catch(()=>null);
+      if(!set?.ok)return fail("Telegram не принял webhook: "+clean(set?.description||"unknown error",200),502);
+      await audit(env,userId,"sponsor.webhook",endpoint);
+      return json({success:true,url:endpoint,allowed_updates:allowed});
     }
     if(path==="/admin/sponsors"&&method==="GET"){
       const {results=[]}=await env.DB.prepare(`SELECT c.*,

@@ -21,7 +21,7 @@ The bot must be an administrator in every advertiser channel and have permission
 
 ## Migration and rollout
 
-Apply `worker/migrations/0007_sponsor_marketplace.sql` to the target D1 database before deploying the Worker code. Do this in integration first, test with a private test channel, then apply to production after approval.
+Apply `worker/migrations/0007_sponsor_marketplace.sql` and `worker/migrations/0008_monetization_products.sql` to the target D1 database before deploying the Worker code. Do this in integration first, test with a private test channel, then apply to production after approval.
 
 Do not activate a CPA campaign until:
 - migration `0007_sponsor_marketplace.sql` is applied;

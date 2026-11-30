@@ -62,6 +62,11 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('body:JSON.stringify({language})', JS)
         self.assertIn('translations[state.language]', JS)
 
+    def test_database_category_icon_aliases_never_render_as_text(self):
+        self.assertIn('"gamepad-2":', JS)
+        self.assertIn('const path = paths[key] || paths.other', JS)
+        self.assertIn("categoryIconMarkup(category.icon)", JS)
+
     def test_mobile_and_accessibility_css_exists(self):
         self.assertRegex(CSS, r'@media\s*\(max-width:\s*360px\)')
         self.assertRegex(CSS, r'@media\s*\(max-width:\s*480px\)')

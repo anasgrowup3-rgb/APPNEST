@@ -791,8 +791,12 @@ async function handle(request, env) {
       await env.DB.prepare("INSERT INTO appnest_ad_campaigns(title,kind,creative_url,target_url,starts_at,ends_at,active,priority) VALUES(?,?,?,?,?,?,?,?)").bind(title,kind,creative,target,starts,ends,b.active===false?0:1,Number(b.priority)||0).run(); await audit(env,userId,"ad.create",title); return json({success:true},201);
     }
     if (path.startsWith("/admin/users/") && method === "PATCH") {
-      const id=path.split("/")[3]; const b=await readJson(request); if(!/^\d+$/.test(id)||typeof b.blocked!=="boolean") return fail("Некорректные данные");
-      await env.DB.prepare("UPDATE users SET is_blocked=? WHERE telegram_id=?").bind(b.blocked?1:0,id).run(); await audit(env,userId,b.blocked?"user.block":"user.unblock",id); return json({success:true});
+      const id=path.split("/")[3], b=await readJson(request);
+      if(!/^(?:\\d{1,20}|(?:guest|web)_[0-9a-f-]{36})$/.test(id)||typeof b.blocked!=="boolean") return fail("Некорректные данные");
+      if(b.blocked && (id===String(userId) || await webAdmin(env,id))) return fail("Нельзя блокировать текущего администратора или другого администратора",403);
+      const changed=await env.DB.prepare("UPDATE users SET is_blocked=? WHERE telegram_id=?").bind(b.blocked?1:0,id).run();
+      if(!changed.meta?.changes) return fail("Пользователь не найден",404);
+      await audit(env,userId,b.blocked?"user.block":"user.unblock",id); return json({success:true});
     }
     if (path === "/admin/notifications" && method === "POST") {
       const b=await readJson(request); const title=clean(b.title,120),message=clean(b.message,2000); if(!title||!message) return fail("Заполните заголовок и сообщение");

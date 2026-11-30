@@ -1193,8 +1193,6 @@
     if(sponsorPaid){const paid=sponsorPaid.dataset.paid;if(confirm(paid==="paid"?"Отметить сумму как оплаченную?":"Снять отметку об оплате?"))request("/admin/sponsors/"+sponsorPaid.dataset.sponsorPaid,{method:"PATCH",body:JSON.stringify({payment_status:paid})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const sponsorDelete=event.target.closest("[data-sponsor-delete]");
     if(sponsorDelete){if(confirm("Удалить кампанию вместе со статистикой?"))request("/admin/sponsors/"+sponsorDelete.dataset.sponsorDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
-    const setupSponsorWebhook=event.target.closest("#setupSponsorWebhook");
-    if(setupSponsorWebhook){setupSponsorWebhook.disabled=true;$("#sponsorWebhookStatus").textContent="Проверяем Telegram webhook…";request("/admin/sponsors/webhook",{method:"POST",body:JSON.stringify({})}).then(d=>{$("#sponsorWebhookStatus").textContent="Подключено: "+d.url;loadAdmin();}).catch(e=>{$("#sponsorWebhookStatus").textContent=e.message;}).finally(()=>{setupSponsorWebhook.disabled=false;});return;}
     const sponsorToggle=event.target.closest("[data-sponsor-toggle]");
     if(sponsorToggle){request("/admin/sponsors/"+sponsorToggle.dataset.sponsorToggle,{method:"PATCH",body:JSON.stringify({active:sponsorToggle.dataset.active==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const statusButton=event.target.closest("[data-app-status]");

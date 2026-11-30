@@ -764,3 +764,17 @@ test("missing admin categories and channels return 404 instead of success", asyn
   const versions = await call("/admin/apps/999/versions", { initData: signedInitData(42), environment });
   assert.equal(versions.status, 404);
 });
+
+
+test("Monetag postback rejects requests without the configured secret", async () => {
+  const environment={...env(),MONETAG_POSTBACK_SECRET:"a".repeat(64)};
+  const response=await call("/rewarded/postback?secret=wrong&ymid=123e4567-e89b-12d3-a456-426614174000&event_type=impression&reward_event_type=valued&zone_id=123456", {environment});
+  assert.equal(response.status,403);
+});
+
+test("Monetag click callbacks are acknowledged but never grant rewards", async () => {
+  const environment={...env(),MONETAG_POSTBACK_SECRET:"a".repeat(64)};
+  const response=await call("/rewarded/postback?secret="+("a".repeat(64))+"&ymid=123e4567-e89b-12d3-a456-426614174000&event_type=click&reward_event_type=valued&zone_id=123456", {environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ignored,true);
+});

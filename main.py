@@ -185,7 +185,7 @@ def forward_sponsor_membership(update):
     if invite and getattr(invite, "invite_link", None):
         payload["invite_link"] = {"invite_link": invite.invite_link}
     event_fingerprint = json.dumps(
-        [update.chat.id, user.id, member.status, getattr(update, "date", 0),
+        [update.chat.id, user.id, member.status, str(getattr(update, "date", "")),
          getattr(invite, "invite_link", "") if invite else ""],
         separators=(",", ":"),
     )

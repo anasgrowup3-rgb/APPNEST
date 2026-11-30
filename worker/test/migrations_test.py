@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     "appnest_rate_limits", "appnest_upload_sessions", "appnest_upload_parts",
     "appnest_ad_frequency", "appnest_download_tokens", "appnest_credentials",
     "appnest_auth_sessions", "appnest_admins", "appnest_admin_recovery_codes",
+    "appnest_rewarded_sessions", "appnest_rewarded_events",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -63,6 +64,25 @@ class MigrationSmokeTest(unittest.TestCase):
         self.apply_all()
         categories = {row[0] for row in self.db.execute("SELECT slug FROM appnest_categories")}
         self.assertTrue({"productivity", "games", "tools", "other"} <= categories)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_per_app_access_and_rewarded_ad_schema(self):
+        self.apply_all()
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_apps)")}
+        self.assertIn("access_mode", columns)
+        self.db.execute("INSERT INTO users(telegram_id, first_name) VALUES('42','Tester')")
+        self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,apk_key,apk_sha256,status)
+            VALUES('Fixture','Description','tools','apk/fixture.apk',?,'published')
+        """, ("a" * 64,))
+        app_id = self.db.execute("SELECT id FROM appnest_apps").fetchone()[0]
+        self.assertEqual(self.db.execute("SELECT access_mode FROM appnest_apps WHERE id=?", (app_id,)).fetchone()[0], "none")
+        self.db.execute("""
+            INSERT INTO appnest_rewarded_sessions(ymid,user_id,app_id,zone_id,expires_at)
+            VALUES('123e4567-e89b-12d3-a456-426614174000','42',?,'123456',9999999999)
+        """, (app_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE appnest_rewarded_sessions SET status='forged' WHERE ymid='123e4567-e89b-12d3-a456-426614174000'")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_user_app_version_and_upload_relationships(self):

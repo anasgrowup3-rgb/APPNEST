@@ -47,6 +47,7 @@
       xhr.open("PUT",API+`/admin/uploads/${encodeURIComponent(uploadId)}/parts?part_number=${partNumber}`);
       xhr.withCredentials=true;
       xhr.setRequestHeader("X-Telegram-Init-Data",initData);
+      try { const token=localStorage.getItem("appnest-session-token"); if(token) xhr.setRequestHeader("Authorization","Bearer "+token); } catch {}
       xhr.setRequestHeader("Content-Type","application/octet-stream");
       xhr.upload.onprogress=e=>{if(e.lengthComputable) onProgress(e.loaded,e.total);};
       xhr.onload=()=>{
@@ -138,6 +139,7 @@
     if (!response.ok) {
       const error = new Error(data.error || `Ошибка сервера (${response.status})`);
       error.status = response.status;
+      error.data = data;
       throw error;
     }
 
@@ -521,27 +523,29 @@
 
   async function downloadApp(id) {
     try {
-      const response=await fetch(API+`/apps/${encodeURIComponent(id)}/download-ticket`,{
-        method:"POST",headers:{"X-Telegram-Init-Data":initData}
+      const data = await request(`/apps/${encodeURIComponent(id)}/download-ticket`, {
+        method: "POST",
+        body: JSON.stringify({})
       });
-      const type=response.headers.get("content-type")||"";
-      const data=type.includes("application/json")?await response.json().catch(()=>({})):{};
-      if(!response.ok){
-        if(data.subscription_required){
-          const channels=(data.channels||[]).map(channel=>`<p>${escapeHTML(channel.title)} — ${channel.subscribed?"✓ подписка есть":"подпишитесь"}</p>
-            <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener">Открыть канал</a>`).join("");
-          openModal(`<h2>Подписка на каналы</h2><p>Для скачивания выполните условия подписки, затем повторите проверку.</p>${channels}<button class="primary-button full-button" data-retry-download="${escapeHTML(id)}">Проверить снова</button>`);
-        }
-        throw new Error(data.error||"Не удалось получить защищённую ссылку");
+      if (!data.url) throw new Error("Ссылка на скачивание не получена");
+      const anchor = document.createElement("a");
+      anchor.href = new URL(data.url, API).href;
+      anchor.download = "";
+      anchor.rel = "noopener";
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => loadProfileData(), 2500);
+    } catch (error) {
+      const data = error.data || {};
+      if (data.subscription_required) {
+        const channels = (data.channels || []).map(channel => `<p>${escapeHTML(channel.title)} — ${channel.subscribed ? "✓ подписка есть" : "подпишитесь"}</p>
+          <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener noreferrer">Открыть канал</a>`).join("");
+        openModal(`<h2>Подписка на каналы</h2><p>${escapeHTML(error.message || "Для скачивания выполните условия подписки.")}</p>${channels}<button class="primary-button full-button" data-retry-download="${escapeHTML(id)}">Проверить снова</button>`);
+        return;
       }
-      if(!data.url)throw new Error("Ссылка на скачивание не получена");
-      const anchor=document.createElement("a");
-      anchor.href=new URL(data.url,API).href;
-      anchor.download="";
-      anchor.rel="noopener";
-      document.body.append(anchor);anchor.click();anchor.remove();
-      setTimeout(()=>loadProfileData(),2500);
-    }catch(error){toast(error.message||"Не удалось скачать приложение");}
+      toast(error.message || "Не удалось скачать приложение");
+    }
   }
 
   async function toggleFavorite(id) {

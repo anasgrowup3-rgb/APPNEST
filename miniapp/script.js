@@ -1138,6 +1138,24 @@
       return;
     }
     if(event.target.closest("#logoutButton")){logoutAccount();return;}
+    const proMonth=event.target.closest("#requestDeveloperProMonth");
+    const proYear=event.target.closest("#requestDeveloperProYear");
+    if(proMonth||proYear){
+      const button=proMonth||proYear;button.disabled=true;
+      request("/developer/plans/request",{method:"POST",body:JSON.stringify({plan_key:proMonth?"pro_month":"pro_year"})})
+        .then(d=>{toast(d.message||"Заявка отправлена");loadDeveloperWorkspace();})
+        .catch(e=>toast(e.message||"Не удалось отправить заявку"))
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(event.target.closest("#developerAnalyticsButton")){
+      const button=$("#developerAnalyticsButton"),host=$("#developerAnalyticsResults");button.disabled=true;
+      request("/developer/analytics").then(d=>{host.innerHTML=(d.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего скачиваний: '+Number(a.downloads||0)+' · За 30 дней: '+Number(a.downloads_30d||0)+'</small></article>').join("")||'<p>Пока нет статистики.</p>';})
+        .catch(e=>{host.textContent=e.message||"Нужен активный Developer Pro";})
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
+
     const pageButton = event.target.closest("[data-page]");
     if (pageButton) {
       event.preventDefault();
@@ -1366,6 +1384,14 @@
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="channelVerifyForm"){event.preventDefault();const button=form.querySelector("button"),result=$("#channelVerifyResult");button.disabled=true;result.textContent="Проверяем права бота…";request("/admin/diagnostics/channel",{method:"POST",body:JSON.stringify({chat_id:new FormData(form).get("chat_id")})}).then(data=>{result.textContent="Канал подключён: "+data.channel.title+" · ID "+data.channel.id+". Обязательная подписка выключена.";toast("Бот подтверждён как администратор");loadAdmin();}).catch(e=>{result.textContent=e.message;toast(e.message);}).finally(()=>{button.disabled=false;});}
     if(form.id==="editAdForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);d.priority=Number(d.priority)||0;request("/admin/ads/"+form.dataset.adId,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();loadAdmin();}).catch(e=>toast(e.message));}
+    if(form.id==="developerPromotionForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.duration_days=Number(d.duration_days);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/promotions",{method:"POST",body:JSON.stringify(d)})
+        .then(result=>{toast("Заявка создана: $"+Number(result.price_usd||0).toFixed(2));loadDeveloperWorkspace();})
+        .catch(e=>toast(e.message||"Не удалось создать заявку"))
+        .finally(()=>{button.disabled=false;});
+    }
     if(form.id==="sponsorForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.active=!!form.querySelector('[name="active"]').checked;d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/sponsors",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Спонсорская кампания создана");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="adForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/ads",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="notificationForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/notifications",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}

@@ -716,3 +716,21 @@ test("enabling a nonexistent required channel returns 404", async () => {
   const response = await call("/admin/channels/999", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
   assert.equal(response.status, 404);
 });
+
+test("all admin dashboard data endpoints return success for an authenticated administrator", async () => {
+  const paths = [
+    "/admin/overview",
+    "/admin/categories",
+    "/admin/users",
+    "/admin/notifications",
+    "/admin/feedback",
+    "/admin/audit",
+    "/admin/subscriptions-enabled"
+  ];
+  for (const path of paths) {
+    const response = await call(path, { initData: signedInitData(42) });
+    assert.equal(response.status, 200, path);
+    const data = await response.json();
+    assert.equal(data.success, true, path);
+  }
+});

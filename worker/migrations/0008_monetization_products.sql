@@ -31,3 +31,19 @@ CREATE TABLE IF NOT EXISTS appnest_developer_plan_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_developer_plans_user ON appnest_developer_plan_requests(user_id,status,ends_at);
 CREATE INDEX IF NOT EXISTS idx_developer_plans_admin ON appnest_developer_plan_requests(status,payment_status,created_at);
+
+-- Enforce that only the developer who owns an app can buy placement for it.
+CREATE TRIGGER IF NOT EXISTS trg_app_promotion_owner_insert
+BEFORE INSERT ON appnest_app_promotions
+WHEN (SELECT created_by FROM appnest_apps WHERE id=NEW.app_id) IS NULL
+  OR (SELECT created_by FROM appnest_apps WHERE id=NEW.app_id) <> NEW.owner_id
+BEGIN
+  SELECT RAISE(ABORT, 'promotion owner must own app');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_app_promotion_owner_update
+BEFORE UPDATE OF app_id, owner_id ON appnest_app_promotions
+WHEN (SELECT created_by FROM appnest_apps WHERE id=NEW.app_id) IS NULL
+  OR (SELECT created_by FROM appnest_apps WHERE id=NEW.app_id) <> NEW.owner_id
+BEGIN
+  SELECT RAISE(ABORT, 'promotion owner must own app');
+END;

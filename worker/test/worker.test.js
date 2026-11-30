@@ -668,12 +668,11 @@ test("new required channels are inserted disabled until bot admin status is veri
   };
   const response = await call("/admin/channels", { method: "POST", initData: signedInitData(42), body: { chat_id: "@test_channel", title: "Test", invite_url: "https://t.me/test_channel" }, environment });
   assert.equal(response.status, 201);
-  assert.equal(inserted.args[3], 0);
+  assert.match(inserted.sql, /VALUES\\(\\?,\\?,\\?,0\\)/);
   assert.equal((await response.json()).enabled, false);
 });
-test("enabling a required channel fails safely when BOT_TOKEN is unavailable", async () => {
+test("enabling a required channel keeps it disabled when Telegram cannot verify bot identity", async () => {
   const environment = env();
-  delete environment.BOT_TOKEN;
   const originalPrepare = environment.DB.prepare.bind(environment.DB);
   environment.DB.prepare = sql => {
     if (sql.includes("SELECT id,chat_id,title FROM appnest_required_channels")) {
@@ -681,9 +680,13 @@ test("enabling a required channel fails safely when BOT_TOKEN is unavailable", a
     }
     return originalPrepare(sql);
   };
-  const response = await call("/admin/channels/1", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
-  assert.equal(response.status, 503);
-  assert.match((await response.json()).error, /BOT_TOKEN/);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, description: "temporary Telegram failure" }), { status: 503, headers: { "content-type": "application/json" } });
+  try {
+    const response = await call("/admin/channels/1", { method: "PATCH", initData: signedInitData(42), body: { enabled: true }, environment });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /Telegram/);
+  } finally { globalThis.fetch = originalFetch; }
 });
 test("enabling a nonexistent required channel returns 404", async () => {
   const environment = env();

@@ -937,10 +937,28 @@ async function handle(request, env) {
     }
     if(path.startsWith("/admin/sponsors/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
-      if(!Number.isSafeInteger(id)||id<1||typeof b.active!=="boolean")return fail("Некорректные данные кампании");
-      const changed=await env.DB.prepare("UPDATE appnest_sponsor_campaigns SET active=?,updated_at=datetime('now') WHERE id=?").bind(b.active?1:0,id).run();
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректные данные кампании");
+      if(typeof b.active==="boolean"&&Object.keys(b).length===1){
+        const changed=await env.DB.prepare("UPDATE appnest_sponsor_campaigns SET active=?,updated_at=datetime('now') WHERE id=?").bind(b.active?1:0,id).run();
+        if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+        await audit(env,userId,"sponsor.toggle",String(id),b.active?"active":"paused");return json({success:true});
+      }
+      if(["paid","unpaid"].includes(b.payment_status)&&Object.keys(b).length===1){
+        const campaign=await env.DB.prepare("SELECT pricing_model,price_per_subscriber,fixed_price FROM appnest_sponsor_campaigns WHERE id=?").bind(id).first();
+        if(!campaign)return fail("Кампания не найдена",404);
+        const count=await env.DB.prepare("SELECT COUNT(*) n FROM appnest_sponsor_members WHERE campaign_id=? AND status='joined'").bind(id).first();
+        const amount=campaign.pricing_model==="cpa"?(Number(count?.n)||0)*Number(campaign.price_per_subscriber||0):Number(campaign.fixed_price||0);
+        await env.DB.prepare("UPDATE appnest_sponsor_campaigns SET payment_status=?,paid_amount=?,paid_at=?,updated_at=datetime('now') WHERE id=?").bind(b.payment_status, b.payment_status==="paid"?amount:0, b.payment_status==="paid"?new Date().toISOString():null,id).run();
+        await audit(env,userId,"sponsor.payment",String(id),b.payment_status+" "+amount.toFixed(2));
+        return json({success:true,payment_status:b.payment_status,paid_amount:amount});
+      }
+      return fail("Неизвестное действие для кампании");
+    }
+    if(path.startsWith("/admin/sponsors/")&&method==="DELETE"){
+      const id=Number(path.split("/")[3]);if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
+      const changed=await env.DB.prepare("DELETE FROM appnest_sponsor_campaigns WHERE id=?").bind(id).run();
       if(!changed.meta?.changes)return fail("Кампания не найдена",404);
-      await audit(env,userId,"sponsor.toggle",String(id),b.active?"active":"paused");return json({success:true});
+      await audit(env,userId,"sponsor.delete",String(id));return json({success:true});
     }
     if (path === "/admin/notifications" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT id,title,message,active,created_at FROM appnest_notifications ORDER BY created_at DESC LIMIT 100").all();

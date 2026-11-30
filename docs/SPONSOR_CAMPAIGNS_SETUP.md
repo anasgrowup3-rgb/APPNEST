@@ -15,12 +15,10 @@ This feature is intentionally separate from rewarded-video ads.
 
 Set the same strong random secret in both environments:
 
-- Cloudflare Worker secret: `SPONSOR_WEBHOOK_SECRET`
-- Python bot host environment variable: `SPONSOR_WEBHOOK_SECRET`
 
-The Python bot also accepts `APPNEST_API_URL`; by default it uses the current APPNEST API URL.
+The Python bot also accepts `APPNEST_API_URL`; by default it uses the current APPNEST API URL. The running bot process must be updated/restarted to load the new forwarding handler.
 
-Do not call Telegram `setWebhook` for this feature. APPNEST's existing bot runs long polling; Telegram does not allow long polling and an outgoing webhook at the same time. The Python bot now forwards member events while keeping its current polling architecture.
+Do not call Telegram `setWebhook` for this feature. APPNEST's existing bot runs long polling; Telegram does not allow long polling and an outgoing webhook at the same time. The Python bot now forwards member events while keeping its current polling architecture. Polling uses `skip_pending=False` so membership events received while the bot was offline are not deliberately discarded.
 
 The bot must be an administrator in every advertiser channel and have permission to invite users. Telegram only sends `chat_member` updates for channels where the bot is an administrator and when polling explicitly requests that update type.
 

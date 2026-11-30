@@ -449,6 +449,11 @@ async function handle(request, env) {
     if (!app || !app.apk_key) return fail("Приложение не найдено",404);
     const access=await appAccessStatus(env,userId,appId,app);
     if(!access.allowed)return json({success:false,error:access.configuration_missing?"Для этого приложения администратор ещё не настроил обязательные каналы.":(access.subscription?.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":(access.reward_required?"Сначала полностью посмотрите рекламное видео и дождитесь подтверждения.":"Для скачивания необходимо выполнить условия доступа.")),access_required:true,mode:access.mode,configuration_missing:access.configuration_missing||null,reward_required:!!access.reward_required,subscription_required:!!access.needsSubscription,telegram_required:!!access.subscription?.telegram_required,channels:(access.subscription?.channels||[]).map(ch=>({title:ch.title,invite_url:ch.invite_url,subscribed:ch.subscribed}))},403);
+    if(access.needsAd){
+      const consumed=await env.DB.prepare("UPDATE appnest_rewarded_sessions SET status='consumed' WHERE ymid=? AND user_id=? AND app_id=? AND status='verified' AND expires_at>?")
+        .bind(access.reward_ymid,userId,appId,Math.floor(Date.now()/1000)).run();
+      if(!consumed.meta?.changes)return fail("Рекламное вознаграждение уже использовано. Посмотрите рекламу ещё раз.",409);
+    }
     if (!env.FILES) return fail("R2 binding FILES не настроен",503);
     const object = await env.FILES.get(app.apk_key);
     if (!object) return fail("APK-файл временно недоступен",404);

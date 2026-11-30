@@ -320,12 +320,20 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true } });
-  // Telegram sponsor attribution webhook. Configure this as an additional allowed update type
-  // on the existing bot webhook; never replace a pre-existing webhook blindly.
+  // Authenticated membership event forwarder from the existing Python long-polling bot.
+  // The HMAC is derived from BOT_TOKEN, so no additional secret needs to be distributed.
   if(path==="/telegram/sponsors-webhook"&&method==="POST"){
-    const supplied=request.headers.get("X-Telegram-Bot-Api-Secret-Token")||"";
-    if(!env.SPONSOR_WEBHOOK_SECRET||!constantTimeEqual(supplied,env.SPONSOR_WEBHOOK_SECRET))return fail("Unauthorized webhook",403);
-    const update=await request.json().catch(()=>null);
+    if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
+    const timestamp=request.headers.get("X-Appnest-Timestamp")||"";
+    const signature=request.headers.get("X-Appnest-Signature")||"";
+    const timestampNumber=Number(timestamp);
+    const now=Math.floor(Date.now()/1000);
+    if(!/^\\d{10}$/.test(timestamp)||!Number.isInteger(timestampNumber)||Math.abs(now-timestampNumber)>300)return fail("Expired event signature",401);
+    const body=await request.text();
+    if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
+    const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));
+    if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized bot event",403);
+    const update=await (async()=>{try{return JSON.parse(body);}catch{return null;}})();
     if(!update||!Number.isSafeInteger(update.update_id))return fail("Invalid Telegram update",400);
     const change=update.chat_member;
     if(change?.new_chat_member?.user?.id){

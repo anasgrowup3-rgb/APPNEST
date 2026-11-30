@@ -693,16 +693,22 @@ async function handle(request, env) {
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректная кампания");
       if(Object.keys(b).length===1&&typeof b.active==="boolean"){
-        await env.DB.prepare("UPDATE appnest_ad_campaigns SET active=? WHERE id=?").bind(b.active?1:0,id).run();
+        const changed=await env.DB.prepare("UPDATE appnest_ad_campaigns SET active=? WHERE id=?").bind(b.active?1:0,id).run();
+        if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
         await audit(env,userId,"ad.toggle",String(id)); return json({success:true});
       }
       const title=clean(b.title,120),kind=clean(b.kind,40),creative=clean(b.creative_url,1000),target=clean(b.target_url,1000),starts=clean(b.starts_at,40),ends=clean(b.ends_at,40);
       if(!title||!["banner","channel","task"].includes(kind)||!validHttpUrl(target)||(creative&&!validHttpUrl(creative))||!starts||!ends||!Number.isFinite(Date.parse(starts))||!Number.isFinite(Date.parse(ends))||new Date(starts)>=new Date(ends)) return fail("Некорректные параметры кампании");
-      await env.DB.prepare("UPDATE appnest_ad_campaigns SET title=?,kind=?,creative_url=?,target_url=?,starts_at=?,ends_at=?,priority=? WHERE id=?").bind(title,kind,creative,target,starts,ends,Number(b.priority)||0,id).run();
+      const changed=await env.DB.prepare("UPDATE appnest_ad_campaigns SET title=?,kind=?,creative_url=?,target_url=?,starts_at=?,ends_at=?,priority=? WHERE id=?").bind(title,kind,creative,target,starts,ends,Number(b.priority)||0,id).run();
+      if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
       await audit(env,userId,"ad.update",String(id)); return json({success:true});
     }
     if (path.startsWith("/admin/ads/") && method === "DELETE") {
-      const id=Number(path.split("/")[3]); await env.DB.prepare("DELETE FROM appnest_ad_campaigns WHERE id=?").bind(id).run(); await audit(env,userId,"ad.delete",String(id)); return json({success:true});
+      const id=Number(path.split("/")[3]);
+      if(!Number.isSafeInteger(id)||id<1) return fail("Некорректная кампания");
+      const changed=await env.DB.prepare("DELETE FROM appnest_ad_campaigns WHERE id=?").bind(id).run();
+      if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);
+      await audit(env,userId,"ad.delete",String(id)); return json({success:true});
     }
     if (path === "/admin/notifications" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT id,title,message,active,created_at FROM appnest_notifications ORDER BY created_at DESC LIMIT 100").all();
@@ -710,13 +716,17 @@ async function handle(request, env) {
     }
     if (path.startsWith("/admin/notifications/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);
-      if(typeof b.active!=="boolean") return fail("active должен быть boolean");
-      await env.DB.prepare("UPDATE appnest_notifications SET active=? WHERE id=?").bind(b.active?1:0,id).run(); await audit(env,userId,"notification.toggle",String(id)); return json({success:true});
+      if(!Number.isSafeInteger(id)||id<1||typeof b.active!=="boolean") return fail("Некорректные данные уведомления");
+      const changed=await env.DB.prepare("UPDATE appnest_notifications SET active=? WHERE id=?").bind(b.active?1:0,id).run();
+      if(!changed.meta?.changes) return fail("Уведомление не найдено",404);
+      await audit(env,userId,"notification.toggle",String(id)); return json({success:true});
     }
     if (path.startsWith("/admin/feedback/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);
-      if(!["open","resolved","rejected"].includes(b.status)) return fail("Недопустимый статус");
-      await env.DB.prepare("UPDATE appnest_feedback SET status=? WHERE id=?").bind(b.status,id).run(); await audit(env,userId,"feedback.update",String(id)); return json({success:true});
+      if(!Number.isSafeInteger(id)||id<1||!["open","resolved","rejected"].includes(b.status)) return fail("Некорректные данные обратной связи");
+      const changed=await env.DB.prepare("UPDATE appnest_feedback SET status=? WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta?.changes) return fail("Обращение не найдено",404);
+      await audit(env,userId,"feedback.update",String(id)); return json({success:true});
     }
 
     if (path === "/admin/users" && method === "GET") {
@@ -769,12 +779,17 @@ async function handle(request, env) {
       return json({success:true,id:createdAppId,sha256:digest,size_bytes:apk.size},201);
     }
     if (path.startsWith("/admin/apps/") && method === "PATCH") {
-      const id=Number(path.split("/")[3]); const body=await readJson(request);
+      const id=Number(path.split("/")[3]);
+      if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
+      const body=await readJson(request);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status"};
       const sets=[],values=[];
       for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); sets.push(col+"=?"); values.push(value); }
       if(!sets.length) return fail("Нет изменений");
-      values.push(id); await env.DB.prepare("UPDATE appnest_apps SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run(); await audit(env,userId,"app.update",String(id)); return json({success:true});
+      values.push(id);
+      const changed=await env.DB.prepare("UPDATE appnest_apps SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();
+      if(!changed.meta?.changes) return fail("Приложение не найдено",404);
+      await audit(env,userId,"app.update",String(id)); return json({success:true});
     }
     if (path === "/admin/channels" && method === "POST") {
       const b=await readJson(request); const chatId=clean(String(b.chat_id||""),120),title=clean(b.title,120),invite=clean(b.invite_url,500);

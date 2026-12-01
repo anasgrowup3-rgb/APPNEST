@@ -1,7 +1,7 @@
 name: APPNEST checks
 on:
   push:
-    branches: [main, appnest-rebuild-v2, fix/admin-session-reliability]
+    branches: [main, appnest-rebuild-v2, fix/admin-session-reliability, work/audit-stages-1-3]
   pull_request:
     branches: [main]
 jobs:
@@ -19,3 +19,9 @@ jobs:
       - name: Run Worker unit tests
         working-directory: worker
         run: node --test test/*.test.js
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run migration, frontend and bot security tests
+        run: python -m unittest discover -s worker/test -p '*_test.py' -v

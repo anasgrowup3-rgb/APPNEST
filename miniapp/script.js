@@ -917,27 +917,29 @@
         <h3>Кампании</h3>${sponsorRows}
       </section>
       <section data-extra-panel="monetization" hidden><h3>Платное продвижение приложений</h3><p>Заявки на платные места в каталоге.</p>${notice("promotions")}${promotionRows}<hr><h3>Developer Pro</h3><p>Расширенная аналитика скачиваний.</p>${notice("developerPlans")}${planRows}</section>
-      <section data-extra-panel="courses" hidden>
-        <h3>Курсы: бесплатные и платные</h3>\${notice("courses")}
-        <form id="courseForm">
-          <label>Название<input name="title" maxlength="140" required></label>
-          <label>Краткое описание<input name="summary" maxlength="300" required></label>
-          <label>Полное описание<textarea name="description" maxlength="5000" required></textarea></label>
-          <label>Категория<input name="category" maxlength="60" value="general"></label>
-          <label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label>
-          <label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label>
-          <label>Цена USD (0 = бесплатно)<input name="price_usd" type="number" min="0" max="10000" step="0.01" value="0" required></label>
-          <label>URL обложки (HTTPS)<input name="cover_url" type="url"></label>
-          <label>URL материалов (HTTPS)<input name="content_url" type="url" required></label>
-          <label>Статус<select name="status"><option value="draft">Черновик</option><option value="published">Опубликован</option></select></label>
-          <button class="primary-button full-button">Создать курс</button>
-        </form>
-        <h3>Каталог курсов</h3>
-        \${(coursesData.courses||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+'</strong><small>'+(Number(x.price_usd)>0?'<h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
+      <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
       <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
-    const modeSelect = $("#subscriptionMode");
+    extra.insertAdjacentHTML("beforeend",
+      '<section data-extra-panel="courses" hidden><h3>Курсы: бесплатные и платные</h3>' +
+      '<form id="courseForm"><label>Название<input name="title" maxlength="140" required></label>' +
+      '<label>Краткое описание<input name="summary" maxlength="300" required></label>' +
+      '<label>Полное описание<textarea name="description" maxlength="5000" required></textarea></label>' +
+      '<label>Категория<input name="category" maxlength="60" value="general"></label>' +
+      '<label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label>' +
+      '<label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label>' +
+      '<label>Цена USD (0 = бесплатно)<input name="price_usd" type="number" min="0" max="10000" step="0.01" value="0" required></label>' +
+      '<label>URL обложки (HTTPS)<input name="cover_url" type="url"></label>' +
+      '<label>URL материалов (HTTPS)<input name="content_url" type="url" required></label>' +
+      '<label>Статус<select name="status"><option value="draft">Черновик</option><option value="published">Опубликован</option></select></label>' +
+      '<button class="primary-button full-button">Создать курс</button></form>' +
+      '<h3>Каталог курсов</h3><div id="adminCoursesList"></div><h3>Заявки на платные курсы</h3><div id="adminCourseEnrollments"></div></section>' +
+      '<section data-extra-panel="creator-rewards" hidden><h3>Creator Rewards — ручная модерация</h3>' +
+      '<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id="adminCreatorRewardsList"></div></section>'
+    );
+    const courseList=$("#adminCoursesList");
+    if(courseList)courseList.innerHTML=(coursesData.courses||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+'</strong><small>'+(Number(x.price_usd)>0?'
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";
     const subscriptionsToggle = $("#subscriptionsEnabled");
     if (subscriptionsToggle) subscriptionsToggle.checked = subscriptionSetting.enabled === true;
@@ -1495,13 +1497,9 @@
 
   start();
 })()
-+Number(x.price_usd).toFixed(2):'Бесплатно')+' · '+escapeHTML(x.language)+' · '+escapeHTML(x.status)+' · '+Number(x.enrolled_count||0)+' записей</small></div><button data-course-status="'+x.id+'" data-status="'+(x.status==='published'?'archived':'published')+'">'+(x.status==='published'?'Снять с публикации':'Опубликовать')+'</button></article>').join("") || '<p class="admin-empty">Курсов пока нет.</p>'}
-        <h3>Заявки на платные курсы</h3>
-        \${(coursesData.enrollments||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+' — '+escapeHTML(x.first_name||x.user_id)+'</strong><small><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
-      <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
-      <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
-      <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
-    const modeSelect = $("#subscriptionMode");
++Number(x.price_usd).toFixed(2):'Бесплатно')+' · '+escapeHTML(x.language)+' · '+escapeHTML(x.status)+' · '+Number(x.enrolled_count||0)+' записей</small></div><button data-course-status="'+x.id+'" data-status="'+(x.status==="published"?"archived":"published")+'">'+(x.status==="published"?"Снять с публикации":"Опубликовать")+'</button></article>').join("")||'<p class="admin-empty">Курсов пока нет.</p>';
+    const enrollments=$("#adminCourseEnrollments");
+    if(enrollments)enrollments.innerHTML=(coursesData.enrollments||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+' — '+escapeHTML(x.first_name||x.user_id)+'</strong><small>
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";
     const subscriptionsToggle = $("#subscriptionsEnabled");
     if (subscriptionsToggle) subscriptionsToggle.checked = subscriptionSetting.enabled === true;
@@ -2039,18 +2037,9 @@
 
   start();
 })()
-+Number(x.price_usd||0).toFixed(2)+' · '+escapeHTML(x.status)+' · '+escapeHTML(x.payment_status)+'</small></div><div class="admin-actions">'+(x.status==='pending'?'<button data-course-enrollment="'+x.id+'" data-action="paid">Подтвердить оплату</button><button data-course-enrollment="'+x.id+'" data-action="rejected">Отклонить</button>':'')+'</div></article>').join("") || '<p class="admin-empty">Заявок на оплату нет.</p>'}
-      </section>
-      <section data-extra-panel="creator-rewards" hidden>
-        <h3>Creator Rewards — ручная модерация</h3>
-        <p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p>
-        \${notice("creatorRewards")}
-        \${(creatorRewards.submissions||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.app_title)+' — '+escapeHTML(x.first_name||x.owner_id)+'</strong><small>'+escapeHTML(x.platform)+' · заявлено '+Number(x.claimed_views||0)+' просмотров · '+escapeHTML(x.status)+' · '+escapeHTML(x.reward_placement)+'</small><a href="'+escapeHTML(x.video_url)+'" target="_blank" rel="noopener noreferrer">Открыть видео</a></div><div class="admin-actions">'+(x.status==='pending'?'<button data-creator-review="'+x.id+'" data-status="approved">Подтвердить</button><button data-creator-review="'+x.id+'" data-status="rejected">Отклонить</button>':'')+'</div></article>').join("") || '<p class="admin-empty">Заявок Creator Rewards пока нет.</p>'}
-      </section>
-      <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
-      <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
-      <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
-      <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
++Number(x.price_usd||0).toFixed(2)+' · '+escapeHTML(x.status)+' · '+escapeHTML(x.payment_status)+'</small></div><div class="admin-actions">'+(x.status==="pending"?'<button data-course-enrollment="'+x.id+'" data-action="paid">Подтвердить оплату</button><button data-course-enrollment="'+x.id+'" data-action="rejected">Отклонить</button>':"")+'</div></article>').join("")||'<p class="admin-empty">Заявок на оплату нет.</p>';
+    const rewardsList=$("#adminCreatorRewardsList");
+    if(rewardsList)rewardsList.innerHTML=(creatorRewards.submissions||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.app_title)+' — '+escapeHTML(x.first_name||x.owner_id)+'</strong><small>'+escapeHTML(x.platform)+' · заявлено '+Number(x.claimed_views||0)+' просмотров · '+escapeHTML(x.status)+' · '+escapeHTML(x.reward_placement)+'</small><a href="'+escapeHTML(x.video_url)+'" target="_blank" rel="noopener noreferrer">Открыть видео</a></div><div class="admin-actions">'+(x.status==="pending"?'<button data-creator-review="'+x.id+'" data-status="approved">Подтвердить</button><button data-creator-review="'+x.id+'" data-status="rejected">Отклонить</button>':"")+'</div></article>').join("")||'<p class="admin-empty">Заявок Creator Rewards пока нет.</p>';
     const modeSelect = $("#subscriptionMode");
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";
     const subscriptionsToggle = $("#subscriptionsEnabled");

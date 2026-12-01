@@ -46,7 +46,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
         missing = []
         for raw_path in frontend_paths:
-            path = normalize(raw_path)
+            path = normalize(raw_path.split("?")[0])
             if not any(path == route or path.startswith(route if route.endswith("/") else route + "/")
                        for route in exact_routes | prefix_routes):
                 missing.append(raw_path)
@@ -139,9 +139,9 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("adminRetry", JS)
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
-        self.assertIn("./admin.css?v=appnest-admin-v2-20261130", HTML)
-        self.assertIn("script.js?v=appnest-v6-20261130-monetization", HTML)
-        self.assertIn("style.css?v=appnest-v5-20261130-monetization", HTML)
+        self.assertIn("./admin.css?v=appnest-admin-v3-courses-rewards", HTML)
+        self.assertIn("script.js?v=appnest-v7-courses-rewards", HTML)
+        self.assertIn("style.css?v=appnest-v6-courses-rewards", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 

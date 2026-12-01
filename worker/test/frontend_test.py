@@ -63,8 +63,8 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
             self.assertIn(route, WORKER)
         for locale in ("Обучение", "Courses"):
             self.assertIn(locale, JS)
-        self.assertIn("data-extra-tab=\\"courses\\"", JS)
-        self.assertIn("data-extra-tab=\\"creator-rewards\\"", JS)
+        self.assertIn('data-extra-tab="courses"', JS)
+        self.assertIn('data-extra-tab="creator-rewards"', JS)
 
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')

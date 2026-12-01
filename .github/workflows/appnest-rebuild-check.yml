@@ -16,6 +16,8 @@ jobs:
         run: node --check miniapp/script.js
       - name: Check Worker JavaScript
         run: node --check worker/src/index.js
+      - name: Check real integration harness JavaScript
+        run: node --check worker/test/real-integration.mjs
       - name: Run Worker unit tests
         working-directory: worker
         run: node --test test/*.test.js
@@ -23,5 +25,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Check Telegram bot Python syntax
+        run: python -m py_compile main.py
       - name: Run migration, frontend and bot security tests
         run: python -m unittest discover -s worker/test -p '*_test.py' -v

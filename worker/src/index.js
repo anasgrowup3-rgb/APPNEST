@@ -361,7 +361,7 @@ async function handle(request, env) {
   if (path === "/apps" && method === "GET") {
     const category = clean(url.searchParams.get("category"), 80);
     const query = clean(url.searchParams.get("q"), 100);
-    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, (SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1) AS promotion_placement FROM appnest_apps WHERE status='published'";
+    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) OR EXISTS(SELECT 1 FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, COALESCE((SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1),(SELECT r.reward_placement FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now') ORDER BY CASE r.reward_placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1)) AS promotion_placement FROM appnest_apps WHERE status='published'";
     const args = [];
     if (category) { sql += " AND category=?"; args.push(category); }
     if (query) { sql += " AND (title LIKE ? OR description LIKE ? OR developer LIKE ?)"; args.push("%"+query+"%","%"+query+"%","%"+query+"%"); }
@@ -428,6 +428,64 @@ async function handle(request, env) {
     await audit(env,userId,"developer.pro.request",String(ins.meta.last_row_id),plan);
     return json({success:true,id:ins.meta.last_row_id,price_usd:price,currency:"USD",status:"pending",message:"Заявка отправлена. Оплата пока согласуется вручную."},201);
   }
+
+  if(path==="/developer/analytics/summary"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare(`SELECT a.id,a.title,a.downloads,
+      (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-7 days')) downloads_7d,
+      (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-30 days')) downloads_30d,
+      (SELECT COUNT(DISTINCT d.user_id) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-30 days')) users_30d
+      FROM appnest_apps a WHERE a.created_by=? ORDER BY downloads_30d DESC,a.created_at DESC LIMIT 100`).bind(userId).all();
+    const totals=results.reduce((acc,a)=>({all:acc.all+Number(a.downloads||0),week:acc.week+Number(a.downloads_7d||0),month:acc.month+Number(a.downloads_30d||0)}),{all:0,week:0,month:0});
+    return json({success:true,totals,apps:results});
+  }
+  if(path==="/courses"&&method==="GET"){
+    const language=clean(url.searchParams.get("language"),2);
+    const category=clean(url.searchParams.get("category"),60);
+    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.cover_url,c.status,c.created_at,
+      e.status enrollment_status,e.payment_status,
+      CASE WHEN c.price_usd=0 OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
+      FROM appnest_courses c LEFT JOIN appnest_course_enrollments e ON e.course_id=c.id AND e.user_id=?
+      WHERE c.status='published'`;
+    const args=[userId];
+    if(["ru","tj","en"].includes(language)){sql+=" AND c.language=?";args.push(language);}
+    if(category){sql+=" AND c.category=?";args.push(category);}
+    sql+=" ORDER BY c.created_at DESC LIMIT 100";
+    const {results=[]}=await env.DB.prepare(sql).bind(...args).all();
+    return json({success:true,courses:results});
+  }
+  if(path.startsWith("/courses/")&&path.endsWith("/enroll")&&method==="POST"){
+    const id=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
+    const course=await env.DB.prepare("SELECT id,price_usd,status FROM appnest_courses WHERE id=?").bind(id).first();
+    if(!course||course.status!=="published")return fail("Курс не найден",404);
+    const paid=Number(course.price_usd)>0;
+    const status=paid?"pending":"active",payment=paid?"unpaid":"paid";
+    await env.DB.prepare("INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status) VALUES(?,?,?,?) ON CONFLICT(course_id,user_id) DO NOTHING").bind(id,userId,status,payment).run();
+    const enrollment=await env.DB.prepare("SELECT status,payment_status FROM appnest_course_enrollments WHERE course_id=? AND user_id=?").bind(id,userId).first();
+    return json({success:true,enrollment,message:paid?"Заявка на платный курс отправлена. Доступ откроется после подтверждения оплаты.":"Вы записаны на бесплатный курс."},paid?202:200);
+  }
+  if(path==="/developer/creator-rewards"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT r.id,r.app_id,a.title,r.platform,r.video_url,r.claimed_views,r.verified_views,r.reward_placement,r.status,r.reward_days,r.starts_at,r.ends_at,r.admin_notes,r.created_at FROM appnest_creator_reward_submissions r JOIN appnest_apps a ON a.id=r.app_id WHERE r.owner_id=? ORDER BY r.id DESC LIMIT 50").bind(userId).all();
+    return json({success:true,submissions:results,tiers:[{views:500,days:3},{views:2000,days:7},{views:5000,days:14},{views:10000,days:30},{views:25000,days:60}]});
+  }
+  if(path==="/developer/creator-rewards"&&method==="POST"){
+    const b=await readJson(request),appId=Number(b.app_id),platform=clean(b.platform,20),videoUrl=clean(b.video_url,500),claimed=Math.max(0,Math.min(100000000,Math.floor(Number(b.claimed_views)||0))),placement=clean(b.reward_placement,20);
+    if(!Number.isSafeInteger(appId)||appId<1||!["tiktok","youtube","instagram"].includes(platform)||!["featured","category_top"].includes(placement)||claimed<500)return fail("Укажите приложение, платформу, ссылку и не менее 500 заявленных просмотров");
+    let parsed;try{parsed=new URL(videoUrl);}catch{return fail("Некорректная ссылка на видео");}
+    const host=parsed.hostname.toLowerCase().replace(/^www\./,"");
+    const allowed=platform==="tiktok"?["tiktok.com"]:platform==="youtube"?["youtube.com","youtu.be"]:["instagram.com"];
+    if(parsed.protocol!=="https:"||!allowed.some(domain=>host===domain||host.endsWith("."+domain)))return fail("Ссылка не соответствует выбранной платформе");
+    const app=await env.DB.prepare("SELECT id,title,status FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
+    if(!app||app.status!=="published")return fail("Выберите своё опубликованное приложение",404);
+    const pending=await env.DB.prepare("SELECT id FROM appnest_creator_reward_submissions WHERE owner_id=? AND app_id=? AND status='pending'").bind(userId,appId).first();
+    if(pending)return fail("Для этого приложения уже есть заявка на проверке",409);
+    try{
+      const ins=await env.DB.prepare("INSERT INTO appnest_creator_reward_submissions(app_id,owner_id,platform,video_url,claimed_views,reward_placement) VALUES(?,?,?,?,?,?)").bind(appId,userId,platform,videoUrl,claimed,placement).run();
+      await audit(env,userId,"creator.reward.request",String(ins.meta.last_row_id),app.title);
+      return json({success:true,id:ins.meta.last_row_id,status:"pending",message:"Заявка отправлена на ручную проверку. Просмотры и срок продвижения подтвердит модератор."},201);
+    }catch(error){if(String(error?.message||"").includes("UNIQUE"))return fail("Это видео уже отправлено на проверку",409);throw error;}
+  }
+
   if(path==="/developer/analytics"&&method==="GET"){
     const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
     if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный Developer Pro",premium_required:true},403);
@@ -869,6 +927,76 @@ async function handle(request, env) {
       await audit(env,userId,"promotion.review",String(id),JSON.stringify(b));
       return json({success:true});
     }
+
+    if(path==="/admin/courses"&&method==="GET"){
+      const [courses,enrollments]=await Promise.all([
+        env.DB.prepare("SELECT c.*, (SELECT COUNT(*) FROM appnest_course_enrollments e WHERE e.course_id=c.id AND e.status='active' AND e.payment_status='paid') enrolled_count FROM appnest_courses c ORDER BY c.id DESC LIMIT 100").all(),
+        env.DB.prepare("SELECT e.id,e.course_id,e.user_id,e.status,e.payment_status,e.created_at,c.title,c.price_usd,u.first_name,u.username FROM appnest_course_enrollments e JOIN appnest_courses c ON c.id=e.course_id LEFT JOIN users u ON u.telegram_id=e.user_id ORDER BY CASE e.status WHEN 'pending' THEN 0 ELSE 1 END,e.id DESC LIMIT 200").all()
+      ]);
+      return json({success:true,courses:courses.results||[],enrollments:enrollments.results||[]});
+    }
+    if(path==="/admin/courses"&&method==="POST"){
+      const b=await readJson(request),title=clean(b.title,140),summary=clean(b.summary,300),description=clean(b.description,5000),category=clean(b.category,60)||"general",level=clean(b.level,20)||"beginner",language=clean(b.language,2)||"ru",price=Number(b.price_usd),cover=clean(b.cover_url,500),content=clean(b.content_url,1000),status=clean(b.status,20)||"draft";
+      if(!title||!summary||!description||!["beginner","intermediate","advanced","all"].includes(level)||!["ru","tj","en"].includes(language)||!Number.isFinite(price)||price<0||price>10000||!["draft","published","archived"].includes(status))return fail("Проверьте название, описание, язык, уровень и цену курса");
+      if(content&&!validHttpUrl(content))return fail("Ссылка на материалы должна использовать HTTPS");
+      if(cover&&!validHttpUrl(cover))return fail("Ссылка на обложку должна использовать HTTPS");
+      const ins=await env.DB.prepare("INSERT INTO appnest_courses(title,summary,description,category,level,language,price_usd,cover_url,content_url,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(title,summary,description,category,level,language,price,cover,content,status,String(userId)).run();
+      await audit(env,userId,"course.create",String(ins.meta.last_row_id),title);
+      return json({success:true,id:ins.meta.last_row_id},201);
+    }
+    if(path.startsWith("/admin/courses/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID курса");
+      const fields={title:140,summary:300,description:5000,category:60,cover_url:500,content_url:1000};
+      const sets=[],values=[];
+      for(const [key,max] of Object.entries(fields))if(b[key]!==undefined){const value=clean(b[key],max);if((key==="content_url"||key==="cover_url")&&value&&!validHttpUrl(value))return fail("Ссылки курса должны использовать HTTPS");sets.push(key+"=?");values.push(value);}
+      if(b.level!==undefined){if(!["beginner","intermediate","advanced","all"].includes(b.level))return fail("Некорректный уровень");sets.push("level=?");values.push(b.level);}
+      if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
+      if(b.status!==undefined){if(!["draft","published","archived"].includes(b.status))return fail("Некорректный статус");sets.push("status=?");values.push(b.status);}
+      if(b.price_usd!==undefined){const price=Number(b.price_usd);if(!Number.isFinite(price)||price<0||price>10000)return fail("Некорректная цена");sets.push("price_usd=?");values.push(price);}
+      if(!sets.length)return fail("Нет изменений");
+      values.push(id);
+      const changed=await env.DB.prepare("UPDATE appnest_courses SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();
+      if(!changed.meta?.changes)return fail("Курс не найден",404);
+      await audit(env,userId,"course.update",String(id),JSON.stringify(b));
+      return json({success:true});
+    }
+    if(path.startsWith("/admin/course-enrollments/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
+      if(b.status==="rejected"){
+        const changed=await env.DB.prepare("UPDATE appnest_course_enrollments SET status='rejected',reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(String(userId),id).run();
+        if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
+      }else if(b.payment_status==="paid"){
+        const changed=await env.DB.prepare("UPDATE appnest_course_enrollments SET status='active',payment_status='paid',reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(String(userId),id).run();
+        if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
+      }else return fail("Неизвестное действие");
+      await audit(env,userId,"course.enrollment.review",String(id),JSON.stringify(b));
+      return json({success:true});
+    }
+    if(path==="/admin/creator-rewards"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT r.*,a.title app_title,u.first_name,u.username FROM appnest_creator_reward_submissions r JOIN appnest_apps a ON a.id=r.app_id LEFT JOIN users u ON u.telegram_id=r.owner_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.id DESC LIMIT 200").all();
+      return json({success:true,submissions:results});
+    }
+    if(path.startsWith("/admin/creator-rewards/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
+      const row=await env.DB.prepare("SELECT id,status FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
+      if(!row)return fail("Заявка не найдена",404);
+      if(row.status!=="pending")return fail("Эта заявка уже обработана",409);
+      const notes=clean(b.admin_notes,1000);
+      if(b.status==="rejected"){
+        await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='rejected',admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(notes,String(userId),id).run();
+      }else if(b.status==="approved"){
+        const views=Math.max(0,Math.min(100000000,Math.floor(Number(b.verified_views)||0)));
+        const days=views>=25000?60:views>=10000?30:views>=5000?14:views>=2000?7:views>=500?3:0;
+        if(!days)return fail("Для награды нужно подтвердить не менее 500 просмотров");
+        await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='approved',verified_views=?,reward_days=?,starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' days'),admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(views,days,days,notes,String(userId),id).run();
+      }else return fail("Неизвестное действие");
+      await audit(env,userId,"creator.reward.review",String(id),JSON.stringify({status:b.status,verified_views:b.verified_views||0}));
+      return json({success:true});
+    }
+
     if(path==="/admin/developer-plans"&&method==="GET"){
       const {results=[]}=await env.DB.prepare("SELECT p.*,u.username,u.first_name FROM appnest_developer_plan_requests p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
       return json({success:true,plans:results});

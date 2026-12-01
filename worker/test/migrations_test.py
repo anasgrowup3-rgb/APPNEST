@@ -17,6 +17,7 @@ EXPECTED_TABLES = {
     "appnest_sponsor_campaigns", "appnest_sponsor_invites", "appnest_sponsor_members",
     "appnest_sponsor_events", "appnest_sponsor_webhook_updates",
     "appnest_app_promotions", "appnest_developer_plan_requests",
+    "appnest_courses", "appnest_course_enrollments", "appnest_creator_reward_submissions",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -62,7 +63,10 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_appnest_auth_sessions_expiry", "idx_sponsor_campaign_active_dates",
             "idx_sponsor_invites_campaign", "idx_sponsor_members_campaign_status",
             "idx_sponsor_events_campaign", "idx_app_promotions_active",
-            "idx_app_promotions_owner", "idx_developer_plans_user", "idx_developer_plans_admin"
+            "idx_app_promotions_owner", "idx_developer_plans_user", "idx_developer_plans_admin",
+            "idx_appnest_courses_public", "idx_course_enrollments_admin",
+            "idx_creator_rewards_active", "idx_creator_rewards_owner",
+            "idx_creator_rewards_one_pending_per_app"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -137,6 +141,50 @@ class MigrationSmokeTest(unittest.TestCase):
             SELECT COUNT(*) FROM appnest_app_promotions
             WHERE app_id=? AND status='approved' AND payment_status='paid'
         """, (app_id,)).fetchone()[0], 1)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_courses_and_creator_rewards_schema_constraints(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('301','Course user')")
+        app = self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,version,apk_key,apk_sha256,status,created_by)
+            VALUES('Creator app','Description','tools','1.0','apk/creator.apk',?,'published','301')
+        """, ("c" * 64,))
+        app_id = app.lastrowid
+        course = self.db.execute("""
+            INSERT INTO appnest_courses(title,summary,description,language,price_usd,content_url,status,created_by)
+            VALUES('Free course','Intro','Full content','ru',0,'https://example.org/free','published','admin')
+        """)
+        course_id = course.lastrowid
+        self.db.execute("""
+            INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status)
+            VALUES(?, '301', 'active', 'paid')
+        """, (course_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""
+                INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status)
+                VALUES(?, '301', 'active', 'paid')
+            """, (course_id,))
+        self.db.execute("""
+            INSERT INTO appnest_creator_reward_submissions(app_id,owner_id,platform,video_url,claimed_views)
+            VALUES(?,?,?,?,?)
+        """, (app_id, "301", "youtube", "https://youtu.be/example", 25000))
+        reward_id = self.db.execute("SELECT id FROM appnest_creator_reward_submissions").fetchone()[0]
+        self.db.execute("""
+            UPDATE appnest_creator_reward_submissions
+            SET status='approved',verified_views=25000,reward_days=60,
+                starts_at=datetime('now'),ends_at=datetime('now','+60 days')
+            WHERE id=?
+        """, (reward_id,))
+        self.assertEqual(self.db.execute("""
+            SELECT reward_days FROM appnest_creator_reward_submissions
+            WHERE id=? AND status='approved'
+        """, (reward_id,)).fetchone()[0], 60)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""
+                INSERT INTO appnest_creator_reward_submissions(app_id,owner_id,platform,video_url,claimed_views)
+                VALUES(?,?,?,?,?)
+            """, (app_id, "301", "tiktok", "https://youtu.be/example", 500))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_user_app_version_and_upload_relationships(self):

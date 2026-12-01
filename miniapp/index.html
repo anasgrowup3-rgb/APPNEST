@@ -12,10 +12,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./style.css?v=appnest-v5-20261130-monetization">
-  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v2-20261130">
+  <link rel="stylesheet" href="./style.css?v=appnest-v6-courses-rewards">
+  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v3-courses-rewards">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js?v=appnest-v6-20261130-monetization" defer></script>
+  <script src="./script.js?v=appnest-v7-courses-rewards" defer></script>
 </head>
 
 <body>
@@ -257,9 +257,24 @@
           <p>Расширенная статистика скачиваний за последние 30 дней. Стартовые тарифы: $4.99 в месяц или $49 в год.</p>
           <div class="admin-actions"><button type="button" id="requestDeveloperProMonth">Pro на месяц</button><button type="button" id="requestDeveloperProYear">Pro на год</button></div>
           <div id="developerPlanStatus" role="status"></div>
-          <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику</button>
+          <h3>Моя статистика</h3>
+          <div id="developerAnalyticsSummary" class="developer-request-list" aria-live="polite">Загрузка статистики…</div>
+          <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику Pro</button>
           <div id="developerAnalyticsResults"></div>
-          <small>Заявки и оплата пока подтверждаются администратором вручную. Кнопки не списывают деньги.</small>
+          <hr>
+          <h3>Creator Rewards</h3>
+          <p>Публикуй видео о своём приложении. После ручной проверки просмотров можно получить бесплатное продвижение.</p>
+          <form id="creatorRewardForm">
+            <label>Моё опубликованное приложение<select name="app_id" id="creatorRewardAppSelect" required><option value="">Загрузка…</option></select></label>
+            <label>Платформа<select name="platform" required><option value="tiktok">TikTok</option><option value="youtube">YouTube Shorts</option><option value="instagram">Instagram Reels</option></select></label>
+            <label>Ссылка на видео<input name="video_url" type="url" maxlength="500" placeholder="https://…" required></label>
+            <label>Просмотры по статистике платформы<input name="claimed_views" type="number" min="500" max="100000000" step="1" required></label>
+            <label>Бесплатное размещение<select name="reward_placement"><option value="featured">Главная подборка</option><option value="category_top">Топ категории</option></select></label>
+            <button class="primary-button full-button" type="submit">Отправить видео на проверку</button>
+          </form>
+          <div id="creatorRewardHistory" class="developer-request-list"></div>
+          <small>Порог наград: 500 просмотров — 3 дня; 2 000 — 7; 5 000 — 14; 10 000 — 30; 25 000 — 60 дней. Просмотры подтверждаются вручную. Заявка не гарантирует награду до проверки.</small>
+          <small>Заявки на Developer Pro и оплату продвижения администратор подтверждает вручную. Кнопки не списывают деньги.</small>
         </section>
 
         <div class="settings-section">
@@ -276,6 +291,10 @@
               <option value="en">English</option>
             </select>
           </div>
+          <button class="setting-row setting-button" id="coursesButton" data-page="courses">
+            <span><strong>Обучение</strong><small>Бесплатные и платные курсы</small></span>
+            <span>→</span>
+          </button>
           <button class="setting-row setting-button" id="historyButton">
             <span><strong>История скачиваний</strong><small>Твои последние загрузки</small></span>
             <span>→</span>
@@ -301,6 +320,17 @@
           <strong>APPNEST <span>v1.0</span></strong>
           <p>Discover. Download. Experience.</p>
         </div>
+      </section>
+
+      <!-- COURSES -->
+      <section class="page" id="page-courses" data-page="courses">
+        <div class="page-heading">
+          <button class="back-button" data-page="profile">← Назад</button>
+          <span class="eyebrow">APPNEST ACADEMY</span>
+          <h1>Курсы<span>.</span></h1>
+          <p>Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.</p>
+        </div>
+        <div id="courseList" class="developer-request-list" aria-live="polite"><p>Загружаем курсы…</p></div>
       </section>
 
       <!-- DOWNLOAD HISTORY -->

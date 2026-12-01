@@ -62,3 +62,17 @@
 #page-admin .admin-extras hr{border:0;border-top:1px solid rgba(255,255,255,.08);margin:18px 0}
 @media(max-width:480px){#adminStats.admin-stats-grid{gap:7px}#adminStats .stat-card{padding:13px 10px}#adminExtras form{grid-template-columns:1fr}#adminExtras form textarea,#adminExtras form button{grid-column:auto}#adminExtras .admin-data-row{align-items:flex-start;flex-direction:column}#adminExtras .admin-data-row .admin-actions{justify-content:flex-start}#adminAnalytics .admin-metric-grid{gap:6px}#adminAnalytics .admin-metric-grid p{padding:9px 7px}}
 @media(prefers-reduced-motion:reduce){#page-admin *{scroll-behavior:auto!important;transition:none!important}}
+
+/* Learning marketplace and creator rewards */
+.course-card{align-items:flex-start;gap:14px;flex-wrap:wrap}
+.course-card>div:first-child{min-width:0;flex:1}
+.course-card p{margin:6px 0;color:var(--muted);line-height:1.5}
+.course-card .admin-actions{align-items:center;flex-wrap:wrap}
+.course-price,.course-status{font-size:12px;font-weight:800;color:var(--purple-light)}
+.course-card a,.course-card button{white-space:nowrap}
+#courseList{display:grid;gap:12px}
+#courseList .admin-data-row{border:1px solid var(--border);border-radius:16px;padding:16px;background:var(--surface)}
+#creatorRewardForm label,#courseForm label{display:grid;gap:6px;margin:12px 0;color:var(--muted);font-size:12px}
+#creatorRewardForm input,#creatorRewardForm select,#courseForm input,#courseForm select,#courseForm textarea{width:100%;min-width:0;border:1px solid var(--border);border-radius:10px;padding:11px;background:var(--surface-2);color:var(--text);font:inherit}
+#creatorRewardForm small,#developerAnalyticsSummary small{color:var(--muted)}
+@media(max-width:480px){.course-card .admin-actions{width:100%;justify-content:space-between}.course-card .admin-actions button,.course-card .admin-actions a{white-space:normal}}

@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
+WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
 ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
 
@@ -33,6 +34,38 @@ class IntegrationHarnessAcceptanceTest(unittest.TestCase):
         self.assertIn('if (!skipSubscriptionTests)', INTEGRATION)
 
 class MiniAppStaticAcceptanceTest(unittest.TestCase):
+    def test_frontend_api_paths_are_registered_by_worker(self):
+        # This is a static contract check: it catches drift between literal
+        # frontend request paths and the Worker router without touching live data.
+        frontend_paths = re.findall(r"""(?:request|fetch)\(\s*["'\x60]([^"'\x60]+)""", JS)
+        exact_routes = set(re.findall(r"""path\s*===?\s*["'\x60]([^"'\x60]+)""", WORKER))
+        prefix_routes = set(re.findall(r"""path\.startsWith\(["'\x60]([^"'\x60]+)""", WORKER))
+
+        def normalize(path):
+            return re.sub(r"\$\{[^}]+\}", "{id}", path)
+
+        missing = []
+        for raw_path in frontend_paths:
+            path = normalize(raw_path.split("?")[0])
+            if not any(path == route or path.startswith(route if route.endswith("/") else route + "/")
+                       for route in exact_routes | prefix_routes):
+                missing.append(raw_path)
+        self.assertFalse(sorted(set(missing)),
+                         f"Frontend API paths missing from Worker router: {sorted(set(missing))}")
+
+    def test_courses_and_creator_rewards_features_are_wired(self):
+        ids = set(re.findall(r'id="([^"]+)"', HTML))
+        expected = {"page-courses", "courseList", "coursesButton", "creatorRewardForm",
+                    "creatorRewardAppSelect", "creatorRewardHistory", "developerAnalyticsSummary"}
+        self.assertTrue(expected <= ids, f"Missing learning/rewards UI anchors: {sorted(expected - ids)}")
+        for route in ("/courses", "/developer/creator-rewards", "/developer/analytics/summary",
+                      "/admin/courses", "/admin/creator-rewards"):
+            self.assertIn(route, WORKER)
+        for locale in ("Обучение", "Courses"):
+            self.assertIn(locale, JS)
+        self.assertIn('data-extra-tab="courses"', JS)
+        self.assertIn('data-extra-tab="creator-rewards"', JS)
+
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')
         self.assertIn("https://telegram.org/js/telegram-web-app.js", HTML)
@@ -106,9 +139,9 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("adminRetry", JS)
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
-        self.assertIn("./admin.css?v=appnest-admin-v2-20261130", HTML)
-        self.assertIn("script.js?v=appnest-v6-20261130-monetization", HTML)
-        self.assertIn("style.css?v=appnest-v5-20261130-monetization", HTML)
+        self.assertIn("./admin.css?v=appnest-admin-v3-courses-rewards", HTML)
+        self.assertIn("script.js?v=appnest-v7-courses-rewards", HTML)
+        self.assertIn("style.css?v=appnest-v6-courses-rewards", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 

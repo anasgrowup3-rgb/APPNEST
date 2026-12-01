@@ -294,7 +294,7 @@
     ));
 
     const nav = $("#bottomNav");
-    if (nav) nav.hidden = ["details", "admin", "history", "notifications"].includes(page);
+    if (nav) nav.hidden = ["details", "admin", "history", "notifications", "courses"].includes(page);
 
     window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -303,6 +303,7 @@
     if (page === "history") renderHistory();
     if (page === "notifications") renderNotifications();
     if (page === "catalog") renderCatalog();
+    if (page === "courses") loadCourses();
     if (page === "admin" && state.isAdmin) loadAdmin();
   }
 
@@ -694,11 +695,26 @@
     }
   }
 
+  async function loadCourses() {
+    const host=$("#courseList"); if(!host)return;
+    host.innerHTML='<p class="admin-empty">Загружаем курсы…</p>';
+    try{
+      const data=await request("/courses?language="+encodeURIComponent(state.language));
+      host.innerHTML=(data.courses||[]).map(course=>{
+        const paid=Number(course.price_usd)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending";
+        const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";
+        const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
+        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+'</small></div><div class="admin-actions"><span class="course-price">'+(paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'</div></article>';
+      }).join("")||'<p class="admin-empty">Курсы пока не опубликованы. Загляни позже.</p>';
+      applyTranslations(host);
+    }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
+  }
+
   async function loadDeveloperWorkspace() {
     const host=$("#developerWorkspace");
     if(!host)return;
     try {
-      const [apps,promotions,plans]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/developer/plans")]);
+      const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/developer/plans"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
       host.hidden=false;
       const select=$("#developerAppSelect");
       if(select){
@@ -706,6 +722,12 @@
         select.innerHTML='<option value="">Выбери приложение</option>'+eligible.map(a=>'<option value="'+a.id+'">'+escapeHTML(a.title)+'</option>').join("");
         if(!eligible.length)select.innerHTML='<option value="">Пока нет опубликованных приложений</option>';
       }
+      const rewardSelect=$("#creatorRewardAppSelect");
+      if(rewardSelect){const eligible=(apps.apps||[]).filter(a=>a.status==="published");rewardSelect.innerHTML='<option value="">Выбери приложение</option>'+eligible.map(a=>'<option value="'+a.id+'">'+escapeHTML(a.title)+'</option>').join("");if(!eligible.length)rewardSelect.innerHTML='<option value="">Пока нет опубликованных приложений</option>';}
+      const summaryHost=$("#developerAnalyticsSummary");
+      if(summaryHost){summaryHost.innerHTML='<div class="admin-metric-grid"><p>Всего скачиваний: <strong>'+Number(summary.totals?.all||0)+'</strong></p><p>За 7 дней: <strong>'+Number(summary.totals?.week||0)+'</strong></p><p>За 30 дней: <strong>'+Number(summary.totals?.month||0)+'</strong></p></div>'+(summary.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего: '+Number(a.downloads||0)+' · 7 дней: '+Number(a.downloads_7d||0)+' · 30 дней: '+Number(a.downloads_30d||0)+' · пользователей за 30 дней: '+Number(a.users_30d||0)+'</small></article>').join("")||'<p class="admin-empty">Статистика появится после первых скачиваний.</p>';applyTranslations(summaryHost);}
+      const rewardHistory=$("#creatorRewardHistory");
+      if(rewardHistory){rewardHistory.innerHTML=(rewards.submissions||[]).map(r=>'<article class="admin-data-row"><strong>'+escapeHTML(r.title)+' · '+escapeHTML(r.platform)+'</strong><small>'+Number(r.claimed_views||0)+' заявлено · '+Number(r.verified_views||0)+' подтверждено · '+escapeHTML(r.status)+' · '+Number(r.reward_days||0)+' дней</small><a href="'+escapeHTML(r.video_url)+'" target="_blank" rel="noopener noreferrer">Открыть видео</a>'+(r.admin_notes?'<small>'+escapeHTML(r.admin_notes)+'</small>':"")+'</article>').join("")||'<p class="admin-empty">Заявок Creator Rewards пока нет.</p>';applyTranslations(rewardHistory);}
       const history=$("#developerPromotionHistory");
       if(history)history.innerHTML=(promotions.promotions||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.title)+' · '+(p.placement==="featured"?"Главная подборка":"Топ категории")+'</strong><small>'+p.duration_days+' дней · $'+Number(p.price_usd||0).toFixed(2)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.payment_status)+'</small></article>').join("")||'<p class="admin-empty">Заявок на продвижение пока нет.</p>';
       const planStatus=$("#developerPlanStatus");
@@ -777,7 +799,9 @@
       ["subscription", "/admin/subscriptions-enabled"],
       ["sponsors", "/admin/sponsors"],
       ["promotions", "/admin/promotions"],
-      ["developerPlans", "/admin/developer-plans"]
+      ["developerPlans", "/admin/developer-plans"],
+      ["courses", "/admin/courses"],
+      ["creatorRewards", "/admin/creator-rewards"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -801,6 +825,8 @@
     const sponsors = result.sponsors || { campaigns: [], forwarder: {} };
     const promotions = result.promotions || { promotions: [] };
     const developerPlans = result.developerPlans || { plans: [] };
+    const coursesData = result.courses || { courses: [], enrollments: [] };
+    const creatorRewards = result.creatorRewards || { submissions: [] };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -862,7 +888,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -896,6 +922,23 @@
       <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
+    extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
+    const addAdminRow=(host,title,meta,actions=[],href="")=>{
+      const article=document.createElement("article");article.className="admin-data-row";
+      const info=document.createElement("div"),strong=document.createElement("strong"),small=document.createElement("small");
+      strong.textContent=title;small.textContent=meta;info.append(strong,small);
+      if(href){const link=document.createElement("a");link.href=href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Открыть видео";info.append(link);}
+      article.append(info);
+      if(actions.length){const box=document.createElement("div");box.className="admin-actions";actions.forEach(action=>{const button=document.createElement("button");button.type="button";button.textContent=action.label;Object.assign(button.dataset,action.data);box.append(button);});article.append(box);}
+      host.append(article);
+    };
+    const courseList=$("#adminCoursesList");
+    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[{label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}}]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
+    const enrollments=$("#adminCourseEnrollments");
+    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),"$"+Number(x.price_usd||0).toFixed(2)+" · "+x.status+" · "+x.payment_status,x.status==="pending"?[{label:"Подтвердить оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
+    const rewardsList=$("#adminCreatorRewardsList");
+    if(rewardsList){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
+    applyTranslations(extra);
     const modeSelect = $("#subscriptionMode");
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";
     const subscriptionsToggle = $("#subscriptionsEnabled");
@@ -1055,11 +1098,35 @@
       "Язык изменён":"Забон иваз шуд","Не удалось скачать приложение":"Боргирии барнома муяссар нашуд",
       "Приложение загружено и опубликовано":"Барнома бор ва нашр шуд","Сообщение отправлено":"Паём фиристода шуд",
 
-      "Название":"Ном","Описание":"Тавсиф","Разработчик":"Таҳиягар","Категория":"Категория","Версия":"Версия","Размер":"Андоза","Минимальный Android":"Android-и ҳадди ақал","Что нового":"Чӣ нав аст","APK-файл":"Файли APK","Иконка":"Нишона","Баннер":"Баннер","Скриншоты":"Суратҳои экран","Обновить APK":"Нав кардани APK","Загрузить обновление":"Бор кардани навсозӣ","Проверить снова":"Боз санҷидан","Начало":"Оғоз","Окончание":"Анҷом"
+      "Обучение":"Омӯзиш","Курсы.":"Курсҳо.","Бесплатные и платные курсы":"Курсҳои ройгон ва пулакӣ","Моя статистика":"Омори ман","Creator Rewards":"Мукофоти эҷодкорон","Отправить видео на проверку":"Фиристодани видео барои санҷиш","Бесплатно":"Ройгон","Записаться бесплатно":"Номнависии ройгон","Открыть материалы":"Кушодани мавод","Заявка отправлена":"Дархост фиристода шуд","Ожидает подтверждения оплаты":"Интизори тасдиқи пардохт","Подать заявку":"Дархост фиристодан","Подробнее":"Муфассал",
+      "Обучение":"Омӯзиш","Курсы.":"Курсҳо.","Бесплатные и платные курсы":"Курсҳои ройгон ва пулакӣ",
+"Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.":"Омӯзиш барои таҳиягарон ва истифодабарандагон. Курсҳои ройгон ва пулакӣ мавҷуданд.",
+"Курсы: бесплатные и платные":"Курсҳо: ройгон ва пулакӣ","Моя статистика":"Омори ман","Загрузка статистики…":"Омор бор шуда истодааст…",
+"Всего скачиваний:":"Ҳамаи боргириҳо:","За 7 дней:":"Дар 7 рӯз:","За 30 дней:":"Дар 30 рӯз:","Статистика появится после первых скачиваний.":"Омор пас аз боргириҳои аввал пайдо мешавад.",
+"Creator Rewards":"Мукофоти эҷодкорон","Моё опубликованное приложение":"Барномаи нашршудаи ман","Платформа":"Платформа","Ссылка на видео":"Пайванди видео",
+"Просмотры по статистике платформы":"Тамошоҳо аз рӯи омори платформа","Бесплатное размещение":"Ҷойгиркунии ройгон","Главная подборка":"Интихоби асосӣ","Топ категории":"Пешсафони категория",
+"Создать курс":"Эҷоди курс","Каталог курсов":"Феҳристи курсҳо","Заявки на платные курсы":"Дархостҳо барои курсҳои пулакӣ",
+"Подтвердить оплату":"Тасдиқи пардохт","Отклонить":"Рад кардан","Начальный":"Оғозӣ","Средний":"Миёна","Продвинутый":"Пешрафта","Любой":"Ҳама",
+"Черновик":"Лоиҳа","Опубликован":"Нашршуда","Краткое описание":"Тавсифи кӯтоҳ","Полное описание":"Тавсифи пурра","Уровень":"Сатҳ","Язык":"Забон",
+"Цена USD (0 = бесплатно)":"Нарх бо USD (0 = ройгон)","URL обложки (HTTPS)":"Пайванди муқова (HTTPS)","URL материалов (HTTPS)":"Пайванди мавод (HTTPS)",
+"Статус":"Ҳолат","Ожидает подтверждения оплаты":"Интизори тасдиқи пардохт","Подать заявку":"Дархост фиристодан","Подробнее":"Муфассал",
+"Название":"Ном","Описание":"Тавсиф","Разработчик":"Таҳиягар","Категория":"Категория","Версия":"Версия","Размер":"Андоза","Минимальный Android":"Android-и ҳадди ақал","Что нового":"Чӣ нав аст","APK-файл":"Файли APK","Иконка":"Нишона","Баннер":"Баннер","Скриншоты":"Суратҳои экран","Обновить APK":"Нав кардани APK","Загрузить обновление":"Бор кардани навсозӣ","Проверить снова":"Боз санҷидан","Начало":"Оғоз","Окончание":"Анҷом"
     },
     en: {
       "Главная":"Home","Каталог":"Catalog","Избранное":"Favorites","Профиль":"Profile",
-      "Открой что-то":"Discover something","новое.":"new.","Лучшие приложения в одном месте.":"The best apps in one place.",
+      "Обучение":"Courses","Курсы.":"Courses.","Бесплатные и платные курсы":"Free and paid courses","Моя статистика":"My analytics","Creator Rewards":"Creator Rewards","Отправить видео на проверку":"Submit video for review","Бесплатно":"Free","Записаться бесплатно":"Enroll for free","Открыть материалы":"Open materials","Заявка отправлена":"Request submitted","Ожидает подтверждения оплаты":"Awaiting payment confirmation","Подать заявку":"Apply","Подробнее":"Details",
+      "Обучение":"Courses","Курсы.":"Courses.","Бесплатные и платные курсы":"Free and paid courses",
+"Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.":"Learning for developers and users. Free and paid programs are available.",
+"Курсы: бесплатные и платные":"Free and paid courses","Моя статистика":"My analytics","Загрузка статистики…":"Loading analytics…",
+"Всего скачиваний:":"Total downloads:","За 7 дней:":"Last 7 days:","За 30 дней:":"Last 30 days:","Статистика появится после первых скачиваний.":"Analytics will appear after the first downloads.",
+"Creator Rewards":"Creator Rewards","Моё опубликованное приложение":"My published app","Платформа":"Platform","Ссылка на видео":"Video link",
+"Просмотры по статистике платформы":"Views according to platform analytics","Бесплатное размещение":"Free placement","Главная подборка":"Featured placement","Топ категории":"Category top",
+"Создать курс":"Create course","Каталог курсов":"Course catalog","Заявки на платные курсы":"Paid course requests","Подтвердить оплату":"Confirm payment",
+"Отклонить":"Reject","Начальный":"Beginner","Средний":"Intermediate","Продвинутый":"Advanced","Любой":"Any","Черновик":"Draft","Опубликован":"Published",
+"Краткое описание":"Short description","Полное описание":"Full description","Уровень":"Level","Язык":"Language","Цена USD (0 = бесплатно)":"Price USD (0 = free)",
+"URL обложки (HTTPS)":"Cover URL (HTTPS)","URL материалов (HTTPS)":"Materials URL (HTTPS)","Статус":"Status","Ожидает подтверждения оплаты":"Awaiting payment confirmation",
+"Подать заявку":"Apply","Подробнее":"Details",
+"Открой что-то":"Discover something","новое.":"new.","Лучшие приложения в одном месте.":"The best apps in one place.",
       "Найти приложение...":"Search apps...","Найти":"Search","Категории":"Categories",
       "Все":"All","Популярное":"Popular","Недавно добавлены":"Recently added",
       "Продуктивность":"Productivity","Игры":"Games","Инструменты":"Tools","Другое":"Other",
@@ -1249,6 +1316,14 @@
       root.querySelectorAll("[data-extra-tab]").forEach(button=>button.classList.toggle("active",button===extraTab));
       return;
     }
+    const courseEnroll=event.target.closest("[data-course-enroll]");
+    if(courseEnroll){courseEnroll.disabled=true;request("/courses/"+courseEnroll.dataset.courseEnroll+"/enroll",{method:"POST",body:JSON.stringify({})}).then(d=>{toast(d.message||"Заявка отправлена");loadCourses();}).catch(e=>toast(e.message)).finally(()=>{courseEnroll.disabled=false;});return;}
+    const courseStatus=event.target.closest("[data-course-status]");
+    if(courseStatus){request("/admin/courses/"+courseStatus.dataset.courseStatus,{method:"PATCH",body:JSON.stringify({status:courseStatus.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const courseEnrollment=event.target.closest("[data-course-enrollment]");
+    if(courseEnrollment){const body=courseEnrollment.dataset.action==="paid"?{payment_status:"paid"}:{status:"rejected"};if(confirm(body.payment_status?"Подтвердить оплату и открыть курс?":"Отклонить заявку?"))request("/admin/course-enrollments/"+courseEnrollment.dataset.courseEnrollment,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const creatorReview=event.target.closest("[data-creator-review]");
+    if(creatorReview){const status=creatorReview.dataset.status,body={status,admin_notes:prompt("Комментарий модератора (необязательно)","")||""};if(status==="approved"){const views=Number(prompt("Подтверждённые просмотры по статистике платформы","500"));if(!Number.isSafeInteger(views)||views<500){toast("Для награды нужно минимум 500 просмотров");return;}body.verified_views=views;}if(confirm(status==="approved"?"Подтвердить просмотры и выдать бесплатное продвижение?":"Отклонить заявку Creator Rewards?"))request("/admin/creator-rewards/"+creatorReview.dataset.creatorReview,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const sponsorPaid=event.target.closest("[data-sponsor-paid]");
     if(sponsorPaid){const paid=sponsorPaid.dataset.paid;if(confirm(paid==="paid"?"Отметить сумму как оплаченную?":"Снять отметку об оплате?"))request("/admin/sponsors/"+sponsorPaid.dataset.sponsorPaid,{method:"PATCH",body:JSON.stringify({payment_status:paid})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const sponsorDelete=event.target.closest("[data-sponsor-delete]");
@@ -1401,6 +1476,16 @@
         .then(result=>{toast("Заявка создана: $"+Number(result.price_usd||0).toFixed(2));loadDeveloperWorkspace();})
         .catch(e=>toast(e.message||"Не удалось создать заявку"))
         .finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="creatorRewardForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.claimed_views=Number(d.claimed_views);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/creator-rewards",{method:"POST",body:JSON.stringify(d)}).then(result=>{toast(result.message||"Заявка отправлена");form.reset();loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось отправить видео")).finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="courseForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_usd=Number(d.price_usd);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/courses",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Курс создан");form.reset();loadAdmin();}).catch(e=>toast(e.message||"Не удалось создать курс")).finally(()=>{button.disabled=false;});
     }
     if(form.id==="sponsorForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.active=!!form.querySelector('[name="active"]').checked;d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/sponsors",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Спонсорская кампания создана");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="adForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/ads",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}

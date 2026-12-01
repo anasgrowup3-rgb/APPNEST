@@ -184,7 +184,7 @@ class MigrationSmokeTest(unittest.TestCase):
             self.db.execute("""
                 INSERT INTO appnest_creator_reward_submissions(app_id,owner_id,platform,video_url,claimed_views)
                 VALUES(?,?,?,?,?)
-            """, (app_id, "301", "tiktok", "https://tiktok.com/@x/video/1", 500))
+            """, (app_id, "301", "tiktok", "https://youtu.be/example", 500))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_user_app_version_and_upload_relationships(self):

@@ -868,8 +868,8 @@ test("creator reward approval computes tiers server-side and rejects sub-thresho
   const originalPrepare = environment.DB.prepare.bind(environment.DB);
   let approvedUpdate = null;
   environment.DB.prepare = sql => {
-    if (sql.includes("SELECT id,status FROM appnest_creator_reward_submissions")) {
-      return { bind: () => ({ first: async () => ({ id: 5, status: "pending" }) }) };
+    if (sql.includes("SELECT id,status,claimed_views FROM appnest_creator_reward_submissions")) {
+      return { bind: () => ({ first: async () => ({ id: 5, status: "pending", claimed_views: 25000 }) }) };
     }
     if (sql.includes("UPDATE appnest_creator_reward_submissions SET status='approved'")) {
       return { bind: (...args) => ({ run: async () => { approvedUpdate = args; return { meta: { changes: 1 } }; } }) };
@@ -884,5 +884,7 @@ test("creator reward approval computes tiers server-side and rejects sub-thresho
   assert.equal(approvedUpdate[0], 25000);
   assert.equal(approvedUpdate[1], 60);
   assert.equal(approvedUpdate[2], 60);
+  const overClaim = await call("/admin/creator-rewards/5", { method: "PATCH", initData: signedInitData(42), body: { status: "approved", verified_views: 25001 }, environment });
+  assert.equal(overClaim.status, 400);
 });
 

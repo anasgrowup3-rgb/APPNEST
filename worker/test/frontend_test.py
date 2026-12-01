@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
+WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
 ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
 
@@ -33,6 +34,25 @@ class IntegrationHarnessAcceptanceTest(unittest.TestCase):
         self.assertIn('if (!skipSubscriptionTests)', INTEGRATION)
 
 class MiniAppStaticAcceptanceTest(unittest.TestCase):
+    def test_frontend_api_paths_are_registered_by_worker(self):
+        # This is a static contract check: it catches drift between literal
+        # frontend request paths and the Worker router without touching live data.
+        frontend_paths = re.findall(r'(?:request|fetch)\\(\\s*["\x27\\x60]([^"\x27\\x60]+)', JS)
+        exact_routes = set(re.findall(r'path\\s*===?\\s*["\x27\\x60]([^"\x27\\x60]+)', WORKER))
+        prefix_routes = set(re.findall(r'path\\.startsWith\\(["\x27\\x60]([^"\x27\\x60]+)', WORKER))
+
+        def normalize(path):
+            return re.sub(r'\\$\\{[^}]+\\}', '{id}', path)
+
+        missing = []
+        for raw_path in frontend_paths:
+            path = normalize(raw_path)
+            if not any(path == route or path.startswith(route if route.endswith("/") else route + "/")
+                       for route in exact_routes | prefix_routes):
+                missing.append(raw_path)
+        self.assertFalse(sorted(set(missing)),
+                         f"Frontend API paths missing from Worker router: {sorted(set(missing))}")
+
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')
         self.assertIn("https://telegram.org/js/telegram-web-app.js", HTML)

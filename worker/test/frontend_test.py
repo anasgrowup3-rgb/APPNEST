@@ -53,6 +53,19 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertFalse(sorted(set(missing)),
                          f"Frontend API paths missing from Worker router: {sorted(set(missing))}")
 
+    def test_courses_and_creator_rewards_features_are_wired(self):
+        ids = set(re.findall(r'id="([^"]+)"', HTML))
+        expected = {"page-courses", "courseList", "coursesButton", "creatorRewardForm",
+                    "creatorRewardAppSelect", "creatorRewardHistory", "developerAnalyticsSummary"}
+        self.assertTrue(expected <= ids, f"Missing learning/rewards UI anchors: {sorted(expected - ids)}")
+        for route in ("/courses", "/developer/creator-rewards", "/developer/analytics/summary",
+                      "/admin/courses", "/admin/creator-rewards"):
+            self.assertIn(route, WORKER)
+        for locale in ("Обучение", "Courses"):
+            self.assertIn(locale, JS)
+        self.assertIn("data-extra-tab=\\"courses\\"", JS)
+        self.assertIn("data-extra-tab=\\"creator-rewards\\"", JS)
+
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')
         self.assertIn("https://telegram.org/js/telegram-web-app.js", HTML)

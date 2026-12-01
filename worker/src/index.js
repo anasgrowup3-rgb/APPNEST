@@ -981,7 +981,7 @@ async function handle(request, env) {
     if(path.startsWith("/admin/creator-rewards/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
-      const row=await env.DB.prepare("SELECT id,status FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
+      const row=await env.DB.prepare("SELECT id,status,claimed_views FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
       if(!row)return fail("Заявка не найдена",404);
       if(row.status!=="pending")return fail("Эта заявка уже обработана",409);
       const notes=clean(b.admin_notes,1000);
@@ -991,6 +991,7 @@ async function handle(request, env) {
         const views=Math.max(0,Math.min(100000000,Math.floor(Number(b.verified_views)||0)));
         const days=views>=25000?60:views>=10000?30:views>=5000?14:views>=2000?7:views>=500?3:0;
         if(!days)return fail("Для награды нужно подтвердить не менее 500 просмотров");
+        if(views>Number(row.claimed_views||0))return fail("Подтверждённые просмотры не могут превышать заявленное количество");
         await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='approved',verified_views=?,reward_days=?,starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' days'),admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(views,days,days,notes,String(userId),id).run();
       }else return fail("Неизвестное действие");
       await audit(env,userId,"creator.reward.review",String(id),JSON.stringify({status:b.status,verified_views:b.verified_views||0}));

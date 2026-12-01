@@ -37,12 +37,12 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
     def test_frontend_api_paths_are_registered_by_worker(self):
         # This is a static contract check: it catches drift between literal
         # frontend request paths and the Worker router without touching live data.
-        frontend_paths = re.findall(r'(?:request|fetch)\\(\\s*["\x27\\x60]([^"\x27\\x60]+)', JS)
-        exact_routes = set(re.findall(r'path\\s*===?\\s*["\x27\\x60]([^"\x27\\x60]+)', WORKER))
-        prefix_routes = set(re.findall(r'path\\.startsWith\\(["\x27\\x60]([^"\x27\\x60]+)', WORKER))
+        frontend_paths = re.findall(r"""(?:request|fetch)\\(\\s*["'\\x60]([^"'\\x60]+)""", JS)
+        exact_routes = set(re.findall(r"""path\\s*===?\\s*["'\\x60]([^"'\\x60]+)""", WORKER))
+        prefix_routes = set(re.findall(r"""path\\.startsWith\\(["'\\x60]([^"'\\x60]+)""", WORKER))
 
         def normalize(path):
-            return re.sub(r'\\$\\{[^}]+\\}', '{id}', path)
+            return re.sub(r"\\$\\{[^}]+\\}", "{id}", path)
 
         missing = []
         for raw_path in frontend_paths:

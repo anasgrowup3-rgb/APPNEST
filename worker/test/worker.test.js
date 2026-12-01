@@ -779,3 +779,110 @@ test("missing admin categories and channels return 404 instead of success", asyn
   const versions = await call("/admin/apps/999/versions", { initData: signedInitData(42), environment });
   assert.equal(versions.status, 404);
 });
+
+
+test("developer basic analytics are available without Developer Pro", async () => {
+  const response = await call("/developer/analytics/summary", { initData: signedInitData(7) });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.success, true);
+  assert.deepEqual(data.totals, { all: 0, week: 0, month: 0 });
+  assert.deepEqual(data.apps, []);
+});
+
+test("courses catalogue is authenticated and returns only the public list", async () => {
+  const response = await call("/courses?language=ru", { initData: signedInitData(7) });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.success, true);
+  assert.deepEqual(data.courses, []);
+  const guest = await call("/courses");
+  assert.equal(guest.status, 401);
+});
+
+test("free course enrollment creates an active enrollment while paid enrollment remains pending", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,price_usd,status FROM appnest_courses")) {
+      return { bind: (...args) => ({ first: async () => ({ id: args[0], price_usd: args[0] === 1 ? 0 : 9.99, status: "published" }) }) };
+    }
+    if (sql.includes("SELECT status,payment_status FROM appnest_course_enrollments")) {
+      return { bind: (...args) => ({ first: async () => ({ status: args[0] === 1 ? "active" : "pending", payment_status: args[0] === 1 ? "paid" : "unpaid" }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const free = await call("/courses/1/enroll", { method: "POST", body: {}, initData: signedInitData(7), environment });
+  assert.equal(free.status, 200);
+  assert.deepEqual((await free.json()).enrollment, { status: "active", payment_status: "paid" });
+  const paid = await call("/courses/2/enroll", { method: "POST", body: {}, initData: signedInitData(7), environment });
+  assert.equal(paid.status, 202);
+  assert.deepEqual((await paid.json()).enrollment, { status: "pending", payment_status: "unpaid" });
+});
+
+test("creator rewards reject apps not owned by the submitting developer", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,title,status FROM appnest_apps WHERE id=? AND created_by=?")) {
+      return { bind: () => ({ first: async () => null }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/developer/creator-rewards", {
+    method: "POST", initData: signedInitData(7),
+    body: { app_id: 1, platform: "youtube", video_url: "https://youtu.be/validVideo", claimed_views: 500, reward_placement: "featured" },
+    environment
+  });
+  assert.equal(response.status, 404);
+});
+
+test("creator rewards reject mismatched platform URLs and low view counts", async () => {
+  const low = await call("/developer/creator-rewards", {
+    method: "POST", initData: signedInitData(7),
+    body: { app_id: 1, platform: "youtube", video_url: "https://youtu.be/validVideo", claimed_views: 499, reward_placement: "featured" }
+  });
+  assert.equal(low.status, 400);
+  const mismatch = await call("/developer/creator-rewards", {
+    method: "POST", initData: signedInitData(7),
+    body: { app_id: 1, platform: "youtube", video_url: "https://tiktok.com/@creator/video/1", claimed_views: 500, reward_placement: "featured" }
+  });
+  assert.equal(mismatch.status, 400);
+});
+
+test("new course and creator reward administration endpoints require an admin session", async () => {
+  const user = signedInitData(7);
+  for (const path of ["/admin/courses", "/admin/creator-rewards"]) {
+    const response = await call(path, { initData: user });
+    assert.equal(response.status, 403, path);
+  }
+  for (const path of ["/admin/courses", "/admin/creator-rewards"]) {
+    const response = await call(path, { initData: signedInitData(42) });
+    assert.equal(response.status, 200, path);
+    assert.equal((await response.json()).success, true);
+  }
+});
+
+test("creator reward approval computes tiers server-side and rejects sub-threshold views", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  let approvedUpdate = null;
+  environment.DB.prepare = sql => {
+    if (sql.includes("SELECT id,status FROM appnest_creator_reward_submissions")) {
+      return { bind: () => ({ first: async () => ({ id: 5, status: "pending" }) }) };
+    }
+    if (sql.includes("UPDATE appnest_creator_reward_submissions SET status='approved'")) {
+      return { bind: (...args) => ({ run: async () => { approvedUpdate = args; return { meta: { changes: 1 } }; } }) };
+    }
+    return originalPrepare(sql);
+  };
+  const tooLow = await call("/admin/creator-rewards/5", { method: "PATCH", initData: signedInitData(42), body: { status: "approved", verified_views: 499 }, environment });
+  assert.equal(tooLow.status, 400);
+  assert.equal(approvedUpdate, null);
+  const approved = await call("/admin/creator-rewards/5", { method: "PATCH", initData: signedInitData(42), body: { status: "approved", verified_views: 25000 }, environment });
+  assert.equal(approved.status, 200);
+  assert.equal(approvedUpdate[0], 25000);
+  assert.equal(approvedUpdate[1], 60);
+  assert.equal(approvedUpdate[2], 60);
+});
+

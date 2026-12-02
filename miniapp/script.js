@@ -786,6 +786,7 @@
       const invoice=await request("/payments/create",{method:"POST",body:JSON.stringify({product_key:productKey})});
       tg.openInvoice(invoice.invoice_url,async paymentStatus=>{
         if(paymentStatus==="paid"){
+          try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}
           if(await waitForProActivation())toast("Покупка подтверждена. Добро пожаловать в APPNEST Pro!");
           else toast("Telegram принял оплату. Подтверждение доступа ещё обрабатывается — повторно платить не нужно.");
         }else if(paymentStatus==="cancelled")toast("Покупка отменена. Деньги не списаны.");
@@ -1415,7 +1416,7 @@
     if(trialButton){
       trialButton.disabled=true;
       request("/payments/trial",{method:"POST",body:JSON.stringify({})})
-        .then(async()=>{toast("7 дней APPNEST Pro активированы");await loadProOffers();await loadDeveloperWorkspace();})
+        .then(async()=>{try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}toast("7 дней APPNEST Pro активированы");await loadProOffers();await loadDeveloperWorkspace();})
         .catch(error=>toast(error.message||"Не удалось активировать пробный период"))
         .finally(()=>{trialButton.disabled=false;});
       return;

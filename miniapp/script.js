@@ -724,6 +724,7 @@
       state.favorites = new Set((data.favorites || []).map(String));
       state.history = data.history || [];
       state.notifications = data.notifications || [];
+      loadGrowthDiscovery();
       renderProfile();
       loadDeveloperWorkspace();
     } catch (error) {
@@ -1010,7 +1011,7 @@
     <label class="setting-row"><input name="permission_confirmed" type="checkbox"> У меня есть явное разрешение партнёра на контакт</label>
     <button class="secondary-button">Добавить партнёра</button>
   </form>
-  <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
+  <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted" data-permission="1">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined" data-permission="'+(Number(p.permission_confirmed)===1?'1':'0')+'">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
 </section>`;
 
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
@@ -1405,7 +1406,7 @@
     const growthDelete=event.target.closest("[data-growth-campaign-delete]");
     if(growthDelete){if(confirm("Удалить кампанию и её статистику?"))request("/admin/growth/campaigns/"+growthDelete.dataset.growthCampaignDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const growthPartner=event.target.closest("[data-growth-partner]");
-    if(growthPartner){const status=growthPartner.dataset.status;if(status==="contacted"&&!confirm("Подтверждаешь, что у APPNEST есть разрешение на этот контакт?"))return;request("/admin/growth/partners/"+growthPartner.dataset.growthPartner,{method:"PATCH",body:JSON.stringify({status,permission_confirmed:true})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if(growthPartner){const status=growthPartner.dataset.status;if(status==="contacted"&&!confirm("Подтверждаешь, что у APPNEST есть разрешение на этот контакт?"))return;request("/admin/growth/partners/"+growthPartner.dataset.growthPartner,{method:"PATCH",body:JSON.stringify({status,permission_confirmed:growthPartner.dataset.permission==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const extraTab=event.target.closest("[data-extra-tab]");
     if(extraTab){
       const root=$("#adminExtras");
@@ -1645,6 +1646,8 @@
   translationObserver.observe(document.body,{childList:true,subtree:true});
 
   async function start() {
+    const referralParam=new URLSearchParams(window.location.search).get("ref");
+    if(referralParam){try{localStorage.setItem("appnest-pending-referral",referralParam.toUpperCase());}catch{}}
     await Promise.all([
       loadCategories(),
       loadApps(),

@@ -951,3 +951,35 @@ test("admin resolves uncertain promotion sends only after explicit Telegram revi
   assert.equal((await response.json()).status, "failed");
   assert.match(resolutionSql, /status='uncertain'/);
 });
+
+test("growth endpoints require an authenticated user", async () => {
+  for (const path of ["/growth/referral","/growth/recommendations","/growth/campaigns"]) {
+    assert.equal((await call(path)).status,401,path);
+  }
+  const badCode=await call("/growth/referral/claim",{method:"POST",initData:signedInitData(7),body:{code:"bad"}});
+  assert.equal(badCode.status,400);
+});
+test("growth recommendations return a safe empty list for a new user", async () => {
+  const response=await call("/growth/recommendations",{initData:signedInitData(7)});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.success,true);
+  assert.deepEqual(data.apps,[]);
+});
+test("growth campaign creation validates HTTPS and starts as draft", async () => {
+  const invalid=await call("/admin/growth/campaigns",{method:"POST",initData:signedInitData(42),body:{title:"Test",message:"Hello",target_url:"http://unsafe.example",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-05 00:00:00"}});
+  assert.equal(invalid.status,400);
+  const valid=await call("/admin/growth/campaigns",{method:"POST",initData:signedInitData(42),body:{title:"Test campaign",message:"A factual APPNEST update",cta_label:"Open",target_url:"https://appnest-ekd.pages.dev/",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-05 00:00:00"}});
+  assert.equal(valid.status,201);
+  assert.equal((await valid.json()).status,"draft");
+});
+test("growth partner contact cannot advance without explicit permission", async () => {
+  const response=await call("/admin/growth/partners/5",{method:"PATCH",initData:signedInitData(42),body:{status:"contacted",permission_confirmed:false}});
+  assert.equal(response.status,409);
+});
+test("growth admin endpoints reject non-admin users", async () => {
+  for (const [method,path] of [["GET","/admin/growth/overview"],["POST","/admin/growth/campaigns"],["POST","/admin/growth/partners"]]) {
+    const response=await call(path,{method,initData:signedInitData(7),body:{}});
+    assert.equal(response.status,403,path);
+  }
+});

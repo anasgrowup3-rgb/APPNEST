@@ -144,10 +144,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v19-navigation-fix", HTML)
-        self.assertIn("style.css?v=appnest-v11-studio", HTML)
+        self.assertIn("script.js?v=appnest-v20-tg-navigation", HTML)
+        self.assertIn("style.css?v=appnest-v12-search-icon", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
+
+    def test_telegram_navigation_uses_capture_phase_and_search_icon_is_accessible(self):
+        self.assertIn('event => {\\n    const origin = event.target instanceof Element', JS)
+        self.assertIn('event.stopImmediatePropagation();', JS)
+        self.assertIn('document.addEventListener("click"', JS)
+        self.assertEqual(HTML.count('class="search-icon"'), 2)
+        self.assertIn('.search-box .search-icon', CSS)
 
     def test_navigation_uses_collection_selector_helper(self):
         self.assertIn('$$(".page").forEach', JS)

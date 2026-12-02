@@ -783,6 +783,69 @@ async function handle(request, env) {
   if (path.startsWith("/admin/")) {
     if(!session.isAdmin) return fail("Недостаточно прав",403);
     const admin = session;
+    if(path==="/admin/analytics/overview"&&method==="GET"){
+      const [totals,daily,topApps,payments,proUsers,growth]=await Promise.all([
+        env.DB.prepare("SELECT (SELECT COUNT(*) FROM appnest_apps WHERE status='published') apps,(SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM appnest_downloads) downloads,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-7 days')) downloads_7d,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-30 days')) downloads_30d,(SELECT COALESCE(SUM(amount_stars),0) FROM appnest_pro_payments WHERE status='paid') stars_revenue").first(),
+        env.DB.prepare("SELECT day,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks FROM appnest_analytics_daily WHERE scope_key='all' ORDER BY day DESC LIMIT 30").all(),
+        env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.status='published' GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC LIMIT 10").all(),
+        env.DB.prepare("SELECT COUNT(*) paid_orders,COALESCE(SUM(amount_stars),0) stars FROM appnest_pro_payments WHERE status='paid'").first(),
+        env.DB.prepare("SELECT COUNT(DISTINCT user_id) total FROM appnest_pro_entitlements WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now')").first(),
+        env.DB.prepare("SELECT COUNT(*) referrals,(SELECT COUNT(*) FROM appnest_growth_campaigns) campaigns,(SELECT COALESCE(SUM(impressions),0) FROM appnest_growth_campaigns) impressions,(SELECT COALESCE(SUM(clicks),0) FROM appnest_growth_campaigns) clicks FROM appnest_referral_attributions").first()
+      ]);
+      return json({success:true,totals:totals||{},daily:daily.results||[],top_apps:topApps.results||[],payments:payments||{},active_pro:Number(proUsers&&proUsers.total||0),growth:growth||{}});
+    }
+    if(path==="/admin/autopilot/settings"&&method==="GET"){
+      const row=await env.DB.prepare("SELECT enabled,last_run_day,updated_at FROM appnest_autopilot_settings WHERE id=1").first();
+      return json({success:true,settings:row||{enabled:0,last_run_day:null}});
+    }
+    if(path==="/admin/autopilot/settings"&&method==="PUT"){
+      const b=await readJson(request);if(typeof b.enabled!=="boolean")return fail("Укажите состояние автопилота");
+      await env.DB.prepare("UPDATE appnest_autopilot_settings SET enabled=?,updated_at=datetime('now') WHERE id=1").bind(b.enabled?1:0).run();
+      await audit(env,userId,"autopilot.toggle",b.enabled?"enabled":"disabled");
+      return json({success:true,enabled:b.enabled});
+    }
+    if(path==="/admin/autopilot/recommendations"&&method==="GET"){
+      const rows=await env.DB.prepare("SELECT id,kind,title,description,priority,status,metrics_json,created_at FROM appnest_autopilot_recommendations ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,created_at DESC LIMIT 100").all();
+      return json({success:true,recommendations:rows.results||[]});
+    }
+    if(path.startsWith("/admin/autopilot/recommendations/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["approved","dismissed","applied"].includes(b.status))return fail("Укажите корректный статус рекомендации");
+      const changed=await env.DB.prepare("UPDATE appnest_autopilot_recommendations SET status=?,updated_at=datetime('now') WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta||!changed.meta.changes)return fail("Рекомендация не найдена",404);
+      await audit(env,userId,"autopilot.recommendation",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
+    if(path==="/admin/payments/overview"&&method==="GET"){
+      const [products,payments,totals]=await Promise.all([
+        env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
+        env.DB.prepare("SELECT p.id,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_pro_payments").first()
+      ]);
+      return json({success:true,products:products.results||[],payments:payments.results||[],totals:totals||{}});
+    }
+    if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){
+      const key=clean(path.split("/")[4],24),b=await readJson(request),stars=Number(b.price_stars),active=typeof b.active==="boolean"?b.active:null;
+      if(!["pro_day","pro_30d"].includes(key)||!Number.isInteger(stars)||stars<1||stars>10000||active===null)return fail("Цена должна быть 1–10000 Stars и укажите доступность тарифа");
+      const changed=await env.DB.prepare("UPDATE appnest_pro_products SET price_stars=?,active=?,updated_at=datetime('now') WHERE product_key=?").bind(stars,active?1:0,key).run();
+      if(!changed.meta||!changed.meta.changes)return fail("Тариф не найден",404);
+      await audit(env,userId,"payments.product.update",key,String(stars)+" XTR");
+      return json({success:true,product_key:key,price_stars:stars,active});
+    }
+    if(path.match(/^\/admin\/payments\/\d+\/refund$/)&&method==="POST"){
+      if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+      const id=Number(path.split("/")[3]);
+      const payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(id).first();
+      if(!payment)return fail("Платёж не найден",404);
+      if(payment.status!=="paid"||!payment.telegram_charge_id)return fail("Возврат доступен только для подтверждённого платежа",409);
+      const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/refundStarPayment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user_id:Number(payment.user_id),telegram_payment_charge_id:payment.telegram_charge_id})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.ok)return fail("Telegram не подтвердил возврат. Проверьте платёж и повторите позже.",502);
+      await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+      await rebuildStarEntitlements(env,payment.user_id);
+      await audit(env,userId,"payment.stars.refund",String(id));
+      return json({success:true,refunded:true});
+    }
     if(path==="/admin/growth/overview"&&method==="GET"){
       const [referrals,campaigns,partners]=await Promise.all([
         env.DB.prepare("SELECT COUNT(*) total,COUNT(DISTINCT referrer_id) inviters FROM appnest_referral_attributions").first(),

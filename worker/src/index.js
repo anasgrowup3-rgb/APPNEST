@@ -1088,15 +1088,14 @@ async function handle(request, env) {
     }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
-      const [products,promotionProducts,payments,promotionPayments,totals,promotionTotals]=await Promise.all([
+      const [products,promotionProducts,payments,promotionPayments,totals]=await Promise.all([
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_pro_payments").first(),
-        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_promotion_payments").first()
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments)").first()
       ]);
-      const totalOrders=Number(totals?.orders||0)+Number(promotionTotals?.orders||0),totalStars=Number(totals?.stars||0)+Number(promotionTotals?.stars||0),buyers=new Set([...(payments.results||[]),...(promotionPayments.results||[])].filter(p=>p.status==="paid").map(p=>String(p.user_id))).size;
+      const totalOrders=Number(totals?.orders||0),totalStars=Number(totals?.stars||0),buyers=Number(totals?.buyers||0);
       return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,50),totals:{orders:totalOrders,stars:totalStars,buyers}});
     }
     if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){

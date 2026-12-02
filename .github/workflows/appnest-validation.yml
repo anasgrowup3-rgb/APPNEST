@@ -23,8 +23,19 @@ jobs:
           python -m py_compile main.py
       - name: Isolated integration Worker health
         run: |
-          response="$(curl --fail --silent --show-error --retry 5 --retry-delay 3 https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health)"
-          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("success") is True and d.get("status") == "online" and d.get("checks") == {"d1": True, "r2": True}, d; print("Integration Worker online; read-only D1 query and R2 list succeeded")' "$response"
+          python - <<'PY'
+          import json, time, urllib.request
+          url = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health"
+          for attempt in range(10):
+              with urllib.request.urlopen(url, timeout=15) as response:
+                  data = json.load(response)
+              if data.get("success") is True and data.get("status") == "online" and data.get("checks") == {"d1": True, "r2": True}:
+                  print("Integration Worker online; read-only D1 query and R2 list succeeded")
+                  break
+              if attempt == 9:
+                  raise SystemExit(f"Integration Worker health probes failed: {data}")
+              time.sleep(3)
+          PY
       - name: Worker tests
         working-directory: worker
         run: npm test

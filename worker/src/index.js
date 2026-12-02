@@ -1331,7 +1331,7 @@ export async function runPromotionEngine(env) {
   await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error='Send lease expired; check the channel before retrying',updated_at=datetime('now') WHERE status='sending' AND lease_until<=datetime('now')").run();
 
   if (settings.started_at) {
-    const nextApp = await env.DB.prepare("SELECT a.id FROM appnest_apps a WHERE a.status='published' AND a.created_at>=? AND NOT EXISTS(SELECT 1 FROM appnest_promotion_queue q WHERE q.app_id=a.id) ORDER BY a.created_at ASC,a.id ASC LIMIT 1").bind(settings.started_at).first();
+    const nextApp = await env.DB.prepare("SELECT a.id FROM appnest_apps a WHERE a.status='published' AND (a.created_at>=? OR a.updated_at>=?) AND NOT EXISTS(SELECT 1 FROM appnest_promotion_queue q WHERE q.app_id=a.id) ORDER BY a.created_at ASC,a.id ASC LIMIT 1").bind(settings.started_at,settings.started_at).first();
     if (nextApp) await queuePromotionApp(env, Number(nextApp.id));
   }
 

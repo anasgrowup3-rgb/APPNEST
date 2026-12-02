@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BOT = (ROOT / "main.py").read_text(encoding="utf-8")
 LEGACY = (ROOT / "main_backup.py").read_text(encoding="utf-8")
+WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 
 
 class BotSecurityAcceptanceTest(unittest.TestCase):
@@ -37,8 +38,18 @@ class BotSecurityAcceptanceTest(unittest.TestCase):
         self.assertIn("X-Appnest-Signature", BOT)
         self.assertIn("X-Appnest-Timestamp", BOT)
         self.assertNotIn("SPONSOR_WEBHOOK_SECRET", BOT)
-        self.assertIn("bot.chat_member_handler()", BOT)
-        self.assertIn("skip_pending=False", BOT)
+        self.assertIn('allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member"]', WORKER)
+        self.assertIn("if (update.chat_member)", WORKER)
+        self.assertIn('if __name__ == "__main__":', BOT)
+        self.assertIn("Cloudflare Worker webhook", BOT)
+        self.assertNotIn("bot.infinity_polling(", BOT)
+
+    def test_legacy_python_entrypoint_cannot_compete_with_worker_webhook(self):
+        self.assertIn("Cloudflare Worker webhook", BOT)
+        self.assertNotIn("bot.infinity_polling(", BOT)
+        self.assertIn('if __name__ == "__main__":', BOT)
+        self.assertIn('if (update.message?.successful_payment)', WORKER)
+        self.assertIn('if (update.pre_checkout_query)', WORKER)
 
     def test_bot_uses_only_https_web_app_url(self):
         self.assertIn('parsed_webapp_url.scheme == "https"', BOT)

@@ -889,7 +889,11 @@
       ["creatorRewards", "/admin/creator-rewards"],
       ["promotionSettings", "/admin/promotion/status"],
       ["promotionQueue", "/admin/promotion/queue"],
-      ["growth", "/admin/growth/overview"]
+      ["growth", "/admin/growth/overview"],
+      ["analytics", "/admin/analytics/overview"],
+      ["autopilot", "/admin/autopilot/settings"],
+      ["recommendations", "/admin/autopilot/recommendations"],
+      ["payments", "/admin/payments/overview"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -919,6 +923,10 @@
     const promotionQueue = result.promotionQueue || { jobs: [] };
     const promotionConfig = promotionSettings.settings || { enabled: 0 };
     const growthData = result.growth || { referrals: { total: 0, inviters: 0 }, campaigns: [], partners: [] };
+    const analyticsData = result.analytics || { totals: {}, daily: [], top_apps: [], payments: {}, growth: {} };
+    const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
+    const autopilotRecommendations = result.recommendations || { recommendations: [] };
+    const paymentsData = result.payments || { products: [], payments: [], totals: {} };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -980,7 +988,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -1059,6 +1067,41 @@
     <button class="secondary-button">Добавить партнёра</button>
   </form>
   <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted" data-permission="1">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined" data-permission="'+(Number(p.permission_confirmed)===1?'1':'0')+'">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
+</section>
+<section data-extra-panel="analytics" hidden>
+  <h3>Аналитика APPNEST</h3>
+  <p>Фактические показатели из D1. Суточные снимки создаются автоматически существующим Worker Cron.</p>
+  <div class="admin-metric-grid">
+    <p>Приложений: <strong>\${Number(analyticsData.totals.apps)||0}</strong></p>
+    <p>Пользователей: <strong>\${Number(analyticsData.totals.users)||0}</strong></p>
+    <p>Скачиваний всего: <strong>\${Number(analyticsData.totals.downloads)||0}</strong></p>
+    <p>За 7 дней: <strong>\${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
+    <p>За 30 дней: <strong>\${Number(analyticsData.totals.downloads_30d)||0}</strong></p>
+    <p>Pro-пользователей: <strong>\${Number(analyticsData.active_pro)||0}</strong></p>
+    <p>Выручка Stars: <strong>\${Number(analyticsData.totals.stars_revenue)||0} ⭐</strong></p>
+    <p>Рефералов: <strong>\${Number(analyticsData.growth.referrals)||0}</strong></p>
+  </div>
+  <h4>Тренд по дням (последние снимки)</h4>
+  \${(analyticsData.daily||[]).slice().reverse().map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей · '+Number(d.active_users||0)+' активных · '+Number(d.referrals||0)+' приглашений · '+Number(d.campaign_clicks||0)+' переходов</small></article>').join("")||'<p class="admin-empty">Суточные данные появятся после первого запуска расписания.</p>'}
+  <h4>Популярные приложения</h4>
+  \${(analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней · всего '+Number(a.downloads||0)+'</small></article>').join("")||'<p class="admin-empty">Пока нет опубликованных приложений.</p>'}
+  <button type="button" class="secondary-button" id="refreshAnalytics">Обновить аналитику</button>
+</section>
+<section data-extra-panel="autopilot" hidden>
+  <h3>Analytics & Autopilot</h3>
+  <p>Автопилот анализирует фактические скачивания, кампании и каталог. Он может автоматически приостанавливать только просроченные кампании APPNEST. Цены, контент, публикации и партнёрские сообщения без подтверждения не меняются.</p>
+  <label class="setting-row"><input type="checkbox" id="autopilotEnabled" \${Number(autopilotSettings.settings?.enabled)===1?"checked":""}> Включить безопасный автопилот</label>
+  <p>Последний расчёт: <strong>\${escapeHTML(autopilotSettings.settings?.last_run_day||"ещё не запускался")}</strong></p>
+  <h4>Рекомендации системы</h4>
+  \${(autopilotRecommendations.recommendations||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.title)+'</strong><small>'+escapeHTML(r.priority)+' · '+escapeHTML(r.status)+' · '+escapeHTML(r.kind)+'</small><p>'+escapeHTML(r.description)+'</p></div><div class="admin-actions">'+(r.status==="pending"?'<button data-autopilot-recommendation="'+r.id+'" data-status="approved">Принять</button><button data-autopilot-recommendation="'+r.id+'" data-status="dismissed">Скрыть</button>':'')+'</div></article>').join("")||'<p class="admin-empty">Рекомендаций пока нет. Они появятся после суточного анализа.</p>'}
+</section>
+<section data-extra-panel="payments" hidden>
+  <h3>Telegram Stars — APPNEST Pro</h3>
+  <p>Платёж подтверждается только по событию successful_payment от Telegram. Здесь можно менять цену и доступность тарифов.</p>
+  \${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
+  <div class="admin-metric-grid"><p>Платежей: <strong>\${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>\${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>\${Number(paymentsData.totals.buyers)||0}</strong></p></div>
+  <h4>Последние платежи</h4>
+  \${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+p.id+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
 </section>`;
 
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");

@@ -1571,9 +1571,10 @@
     if(extraTab){
       const root=$("#adminExtras");
       root.querySelectorAll("[data-extra-panel]").forEach(panel=>panel.hidden=panel.dataset.extraPanel!==extraTab.dataset.extraTab);
-      root.querySelectorAll("[data-extra-tab]").forEach(button=>button.classList.toggle("active",button===extraTab));
+      root.querySelectorAll("[data-extra-tab]").forEach(button=>{const active=button===extraTab;button.classList.toggle("active",active);button.setAttribute("aria-selected",active?"true":"false");});
       return;
     }
+    if(event.target.closest("[data-admin-retry]")){loadAdmin();return;}
     const courseEnroll=event.target.closest("[data-course-enroll]");
     if(courseEnroll){
       courseEnroll.disabled=true;
@@ -1671,19 +1672,6 @@
     if(userBlock){request("/admin/users/"+userBlock.dataset.userBlock,{method:"PATCH",body:JSON.stringify({blocked:userBlock.dataset.blocked==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const feedbackResolve=event.target.closest("[data-feedback-resolve]");
     if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:feedbackResolve.dataset.status||"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
-    const extraTab = event.target.closest("[data-extra-tab]");
-    if (extraTab) {
-      const host = $("#adminExtras");
-      if (host) {
-        host.querySelectorAll("[data-extra-tab]").forEach(button => {
-          const active = button === extraTab;
-          button.classList.toggle("active", active);
-          button.setAttribute("aria-selected", active ? "true" : "false");
-        });
-        host.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = panel.dataset.extraPanel !== extraTab.dataset.extraTab; });
-      }
-      return;
-    }
     if (event.target.closest("[data-admin-retry]")) { loadAdmin(); return; }
     const adminTab = event.target.closest("[data-admin-tab]");
     if (adminTab) {

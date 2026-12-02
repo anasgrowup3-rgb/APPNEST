@@ -19,6 +19,8 @@ EXPECTED_TABLES = {
     "appnest_app_promotions", "appnest_developer_plan_requests",
     "appnest_courses", "appnest_course_enrollments", "appnest_creator_reward_submissions",
     "appnest_promotion_settings", "appnest_promotion_queue",
+    "appnest_referral_codes", "appnest_referral_attributions", "appnest_growth_campaigns",
+    "appnest_growth_events", "appnest_growth_partners",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -68,7 +70,9 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_appnest_courses_public", "idx_course_enrollments_admin",
             "idx_creator_rewards_active", "idx_creator_rewards_owner",
             "idx_creator_rewards_one_pending_per_app", "idx_promotion_queue_due",
-            "idx_promotion_queue_sent", "idx_promotion_queue_content"
+            "idx_promotion_queue_sent", "idx_promotion_queue_content",
+            "idx_growth_referrals_referrer", "idx_growth_campaigns_live", "idx_growth_events_campaign",
+            "idx_growth_partners_status"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):

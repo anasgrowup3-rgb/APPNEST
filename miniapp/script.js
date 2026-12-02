@@ -549,7 +549,7 @@
           <span>Размер: ${escapeHTML(app.size || "—")}</span>
         </div>
         ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать для Android</button>` : ""}
-        ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ""}
+        ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ((Array.isArray(app.platforms)?app.platforms:[]).includes("ios") ? `<span class="app-platform-coming-soon">iOS-версия скоро появится</span>` : "")}
         ${app.web_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.web_url)}" target="_blank" rel="noopener noreferrer">Открыть Web-версию ↗</a>` : ""}
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
           ${state.favorites.has(String(app.id ?? app.code)) ? "Убрать из избранного" : "В избранное"}

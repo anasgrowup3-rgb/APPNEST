@@ -33,3 +33,4 @@ CREATE INDEX IF NOT EXISTS idx_promotion_queue_due
   ON appnest_promotion_queue(status, next_attempt_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_promotion_queue_sent
   ON appnest_promotion_queue(status, sent_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_promotion_queue_content\n  ON appnest_promotion_queue(content_sha256);\n

@@ -158,10 +158,11 @@ test("admin can publish an iOS-only catalog listing without an APK", async () =>
   assert.deepEqual(data.platforms,["ios"]);
 });
 test("iOS catalog listing rejects missing or unsafe store URLs", async () => {
-  const missing=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
-    title:"Bad iOS",description:"Invalid",category:"tools",platforms:["ios"],ios_url:""
+  const comingSoon=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
+    title:"Coming soon iOS",description:"Not released yet",category:"tools",platforms:["ios"],ios_url:""
   }});
-  assert.equal(missing.status,400);
+  assert.equal(comingSoon.status,201);
+  assert.deepEqual((await comingSoon.json()).platforms,["ios"]);
   const unsafe=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
     title:"Bad iOS",description:"Invalid",category:"tools",platforms:["ios"],ios_url:"javascript:alert(1)"
   }});

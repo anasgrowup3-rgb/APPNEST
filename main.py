@@ -279,7 +279,7 @@ def receive_stars_payment(message):
          payment.telegram_payment_charge_id],
         separators=(",", ":"),
     )
-    update_id = int.from_bytes(hashlib.sha256(fingerprint.encode()).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
+    update_id = int.from_bytes(hashlib.sha256(fingerprint.encode()).digest()[:8], "big") & 0x1FFFFFFFFFFFFF
     event = {
         "update_id": update_id,
         "message": {

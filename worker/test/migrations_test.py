@@ -24,7 +24,7 @@ EXPECTED_TABLES = {
     "appnest_pro_products", "appnest_pro_payments", "appnest_pro_entitlements",
     "appnest_payment_webhook_updates", "appnest_analytics_daily",
     "appnest_promotion_products", "appnest_promotion_payments",
-    "appnest_autopilot_settings", "appnest_autopilot_recommendations",
+    "appnest_course_payments", "appnest_autopilot_settings", "appnest_autopilot_recommendations",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -79,7 +79,8 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_growth_partners_status", "idx_pro_payments_user", "idx_pro_payments_status",
             "idx_pro_entitlements_user", "idx_pro_one_trial_per_user", "idx_analytics_daily_day",
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
-            "idx_appnest_promotion_payments_user_status"
+            "idx_appnest_promotion_payments_user_status",
+            "idx_course_payments_user_status", "idx_course_payments_enrollment"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):

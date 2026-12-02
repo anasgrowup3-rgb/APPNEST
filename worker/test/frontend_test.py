@@ -150,7 +150,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 
     def test_telegram_navigation_uses_capture_phase_and_search_icon_is_accessible(self):
-        self.assertIn('event => {\\n    const origin = event.target instanceof Element', JS)
+        self.assertIn('event => {\n    const origin = event.target instanceof Element', JS)
         self.assertIn('event.stopImmediatePropagation();', JS)
         self.assertIn('document.addEventListener("click"', JS)
         self.assertEqual(HTML.count('class="search-icon"'), 2)

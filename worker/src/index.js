@@ -906,7 +906,7 @@ async function handle(request, env) {
     const category=clean(url.searchParams.get("category"),60);
     let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.created_at,
       e.status enrollment_status,e.payment_status,
-      CASE WHEN c.price_usd=0 OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
+      CASE WHEN (c.price_stars=0 AND c.price_usd=0) OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
       FROM appnest_courses c LEFT JOIN appnest_course_enrollments e ON e.course_id=c.id AND e.user_id=?
       WHERE c.status='published'`;
     const args=[userId];

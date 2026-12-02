@@ -394,6 +394,50 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path==="/growth/referral"&&method==="GET"){
+    let referral=await env.DB.prepare("SELECT code FROM appnest_referral_codes WHERE user_id=?").bind(userId).first();
+    if(!referral){
+      for(let attempt=0;attempt<4&&!referral;attempt++){
+        const code=hex(crypto.getRandomValues(new Uint8Array(6))).toUpperCase();
+        await env.DB.prepare("INSERT OR IGNORE INTO appnest_referral_codes(user_id,code) VALUES(?,?)").bind(userId,code).run();
+        referral=await env.DB.prepare("SELECT code FROM appnest_referral_codes WHERE user_id=?").bind(userId).first();
+      }
+    }
+    if(!referral)return fail("Не удалось создать реферальный код. Повторите позже.",503);
+    const stats=await env.DB.prepare("SELECT COUNT(*) total,SUM(CASE WHEN status='activated' THEN 1 ELSE 0 END) activated FROM appnest_referral_attributions WHERE referrer_id=?").bind(userId).first();
+    return json({success:true,code:referral.code,share_url:"https://appnest-ekd.pages.dev/?ref="+referral.code,total:Number(stats?.total||0),activated:Number(stats?.activated||0),reward_policy:"Учитывается только приглашение нового аккаунта; денежные или платные награды не обещаются."});
+  }
+  if(path==="/growth/referral/claim"&&method==="POST"){
+    const b=await readJson(request),code=clean(b.code,16).toUpperCase();
+    if(!/^[A-F0-9]{12}$/.test(code))return fail("Реферальный код некорректен");
+    const referrer=await env.DB.prepare("SELECT user_id FROM appnest_referral_codes WHERE code=?").bind(code).first();
+    if(!referrer)return fail("Реферальный код не найден",404);
+    if(String(referrer.user_id)===String(userId))return fail("Нельзя использовать собственный код",409);
+    const already=await env.DB.prepare("SELECT id FROM appnest_referral_attributions WHERE referred_user_id=?").bind(userId).first();
+    if(already)return json({success:true,claimed:false,reason:"already_attributed"});
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO appnest_referral_attributions(referrer_id,referred_user_id,code) VALUES(?,?,?)").bind(String(referrer.user_id),String(userId),code).run();
+    return json({success:true,claimed:!!inserted.meta?.changes});
+  }
+  if(path==="/growth/recommendations"&&method==="GET"){
+    const preferred=await env.DB.prepare("SELECT a.category,COUNT(*) score FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=? AND a.status='published' GROUP BY a.category ORDER BY score DESC LIMIT 1").bind(userId).first()
+      || await env.DB.prepare("SELECT a.category,COUNT(*) score FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=? AND a.status='published' GROUP BY a.category ORDER BY score DESC LIMIT 1").bind(userId).first();
+    const category=preferred?.category||"";
+    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.description,a.category,a.version,a.downloads,a.icon_key FROM appnest_apps a WHERE a.status='published' AND NOT EXISTS(SELECT 1 FROM appnest_favorites f WHERE f.user_id=? AND f.app_id=a.id) ORDER BY CASE WHEN ?<>'' AND a.category=? THEN 0 ELSE 1 END,a.downloads DESC,a.created_at DESC LIMIT 8").bind(userId,category,category).all();
+    return json({success:true,based_on:category?"your_activity":"popular_apps",category:category||null,apps:results.map(a=>({...a,icon_url:a.icon_key?"/api/media/"+encodeURIComponent(a.icon_key):null}))});
+  }
+  if(path==="/growth/campaigns"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId).all();
+    return json({success:true,campaigns:results});
+  }
+  if(path==="/growth/events"&&method==="POST"){
+    const b=await readJson(request),campaignId=Number(b.campaign_id),eventType=clean(b.event_type,16);
+    if(!Number.isSafeInteger(campaignId)||campaignId<1||!["impression","click"].includes(eventType))return fail("Некорректное событие кампании");
+    const campaign=await env.DB.prepare("SELECT id,status,starts_at,ends_at FROM appnest_growth_campaigns WHERE id=?").bind(campaignId).first();
+    if(!campaign||campaign.status!=="active"||campaign.starts_at>new Date().toISOString().replace("T"," ").slice(0,19)||campaign.ends_at<new Date().toISOString().replace("T"," ").slice(0,19))return fail("Кампания сейчас неактивна",404);
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO appnest_growth_events(campaign_id,user_id,event_type) VALUES(?,?,?)").bind(campaignId,userId,eventType).run();
+    if(inserted.meta?.changes)await env.DB.prepare("UPDATE appnest_growth_campaigns SET "+(eventType==="impression"?"impressions=impressions+1":"clicks=clicks+1")+" WHERE id=?").bind(campaignId).run();
+    return json({success:true,recorded:!!inserted.meta?.changes});
+  }
   if(path==="/developer/apps"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,title,category,status FROM appnest_apps WHERE created_by=? ORDER BY created_at DESC LIMIT 100").bind(userId).all();
     return json({success:true,apps:results});
@@ -606,6 +650,56 @@ async function handle(request, env) {
   if (path.startsWith("/admin/")) {
     if(!session.isAdmin) return fail("Недостаточно прав",403);
     const admin = session;
+    if(path==="/admin/growth/overview"&&method==="GET"){
+      const [referrals,campaigns,partners]=await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) total,COUNT(DISTINCT referrer_id) inviters FROM appnest_referral_attributions").first(),
+        env.DB.prepare("SELECT id,title,status,starts_at,ends_at,impressions,clicks FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT id,name,contact_url,notes,status,permission_confirmed,created_at FROM appnest_growth_partners ORDER BY id DESC LIMIT 100").all()
+      ]);
+      return json({success:true,referrals:referrals||{total:0,inviters:0},campaigns:campaigns.results||[],partners:partners.results||[]});
+    }
+    if(path==="/admin/growth/campaigns"&&method==="POST"){
+      const b=await readJson(request),title=clean(b.title,120),message=clean(b.message,1000),cta=clean(b.cta_label,40),target=clean(b.target_url,500),category=clean(b.target_category,80),starts=clean(b.starts_at,32),ends=clean(b.ends_at,32);
+      let parsed;try{parsed=new URL(target);}catch{return fail("Укажите корректную HTTPS-ссылку");}
+      if(!title||!message||parsed.protocol!=="https:"||!starts||!ends||!Number.isFinite(Date.parse(starts))||!Number.isFinite(Date.parse(ends))||Date.parse(ends)<=Date.parse(starts))return fail("Заполните название, текст, HTTPS-ссылку и корректный период кампании");
+      const created=await env.DB.prepare("INSERT INTO appnest_growth_campaigns(title,message,cta_label,target_url,target_category,starts_at,ends_at,created_by) VALUES(?,?,?,?,?,?,?,?)").bind(title,message,cta,target,category,starts,ends,userId).run();
+      await audit(env,userId,"growth.campaign.create",String(created.meta?.last_row_id||""));
+      return json({success:true,id:created.meta?.last_row_id,status:"draft"},201);
+    }
+    if(path.startsWith("/admin/growth/campaigns/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
+      if(!["active","paused","draft","archived"].includes(b.status))return fail("Допустимые статусы: active, paused, draft, archived");
+      const changed=await env.DB.prepare("UPDATE appnest_growth_campaigns SET status=?,updated_at=datetime('now') WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+      await audit(env,userId,"growth.campaign.status",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
+    if(path.startsWith("/admin/growth/campaigns/")&&method==="DELETE"){
+      const id=Number(path.split("/")[4]);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
+      const changed=await env.DB.prepare("DELETE FROM appnest_growth_campaigns WHERE id=?").bind(id).run();
+      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+      await audit(env,userId,"growth.campaign.delete",String(id));
+      return json({success:true});
+    }
+    if(path==="/admin/growth/partners"&&method==="POST"){
+      const b=await readJson(request),name=clean(b.name,120),contact=clean(b.contact_url,500),notes=clean(b.notes,1000);
+      if(!name)return fail("Укажите имя партнёра");
+      if(contact){try{if(new URL(contact).protocol!=="https:")return fail("Контактная ссылка должна использовать HTTPS");}catch{return fail("Некорректная контактная ссылка");}}
+      const created=await env.DB.prepare("INSERT INTO appnest_growth_partners(name,contact_url,notes) VALUES(?,?,?)").bind(name,contact,notes).run();
+      await audit(env,userId,"growth.partner.create",String(created.meta?.last_row_id||""));
+      return json({success:true,id:created.meta?.last_row_id,status:"prospect",permission_confirmed:false},201);
+    }
+    if(path.startsWith("/admin/growth/partners/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["prospect","approved","contacted","replied","active","declined"].includes(b.status)||typeof b.permission_confirmed!=="boolean")return fail("Укажите допустимый статус и подтверждение разрешения на контакт");
+      if(["contacted","active"].includes(b.status)&&!b.permission_confirmed)return fail("Перед контактом или активацией необходимо подтвердить разрешение партнёра",409);
+      const changed=await env.DB.prepare("UPDATE appnest_growth_partners SET status=?,permission_confirmed=?,updated_at=datetime('now') WHERE id=?").bind(b.status,b.permission_confirmed?1:0,id).run();
+      if(!changed.meta?.changes)return fail("Партнёр не найден",404);
+      await audit(env,userId,"growth.partner.status",String(id),b.status);
+      return json({success:true,status:b.status,permission_confirmed:b.permission_confirmed});
+    }
 
     if(path==="/admin/subscriptions-enabled"&&method==="GET"){
       const row=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='subscriptions_enabled'").first();

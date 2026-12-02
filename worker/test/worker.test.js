@@ -120,7 +120,7 @@ test("user routes reject missing or forged Telegram initData", async () => {
   assert.equal((await call("/me", { initData: "user=%7B%7D&hash=bad" })).status, 401);
 });
 test("new admin security routes reject unauthenticated and non-admin callers", async () => {
-  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/promotion/status"],["GET","/admin/promotion/queue"],["POST","/admin/promotion/channel/verify"],["PUT","/admin/promotion/settings"],["POST","/admin/promotion/preview"],["POST","/admin/promotion/queue"],["POST","/admin/promotion/queue/1/retry"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
+  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/promotion/status"],["GET","/admin/promotion/queue"],["POST","/admin/promotion/channel/verify"],["PUT","/admin/promotion/settings"],["POST","/admin/promotion/preview"],["POST","/admin/promotion/queue"],["POST","/admin/promotion/queue/1/retry"],["POST","/admin/promotion/queue/1/resolve"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
     const options=method==="GET"?{method}:{method,body:{}};
     assert.equal((await call(path,options)).status,401);
     assert.equal((await call(path,{...options,initData:signedInitData(7)})).status,403);
@@ -930,4 +930,24 @@ test("promotion scheduler is inert until an admin enables it and configures a ch
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("admin resolves uncertain promotion sends only after explicit Telegram review", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  let resolutionSql = "";
+  environment.DB.prepare = sql => {
+    if (sql.includes("SET status='failed'") && sql.includes("status='uncertain'")) {
+      resolutionSql = sql;
+      return { bind: () => ({ run: async () => ({ meta: { changes: 1 } }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/promotion/queue/3/resolve", {
+    method: "POST", initData: signedInitData(42), body: { sent: false }, environment
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).status, "failed");
+  assert.match(resolutionSql, /status='uncertain'/);
 });

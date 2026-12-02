@@ -277,11 +277,11 @@ class MigrationSmokeTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("""INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at)
                                VALUES('123','pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))""")
-        self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours)
-                           VALUES('123','pro_day','appnest:order-1',15,24)""")
+        self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
+                           VALUES('123','pro_day','appnest:order-1',15,24,'charge-1')""")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours)
-                               VALUES('123','pro_day','appnest:order-2',15,24)""")
+            self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
+                               VALUES('123','pro_day','appnest:order-2',15,24,'charge-1')""")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
 
 if __name__ == "__main__":

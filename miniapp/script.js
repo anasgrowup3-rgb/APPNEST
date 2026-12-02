@@ -1148,7 +1148,7 @@
         <label>Разработчик<input name="developer" maxlength="120"></label>
         <label>Категория<select name="category">${(state.categories?.length?state.categories:[{slug:"productivity",title:"Продуктивность"},{slug:"games",title:"Игры"},{slug:"tools",title:"Инструменты"},{slug:"other",title:"Другое"}]).map(c=>`<option value="${escapeHTML(c.slug)}">${escapeHTML(c.title)}</option>`).join("")}</select></label>
         <label>Версия<input name="version" placeholder="1.0.0" required></label>
-        <label>Version code<input name="version_code" type="number" min="1" required></label>
+        <label>Version code (только для Android)<input name="version_code" type="number" min="1"></label>
         <label>Минимальный Android<input name="min_android" placeholder="8.0"></label>
         <label>Описание обновления<textarea name="release_notes" maxlength="2000"></textarea></label>
         <fieldset class="platform-picker"><legend>Платформы</legend>

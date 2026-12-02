@@ -818,6 +818,22 @@ test("developer basic analytics are available without Developer Pro", async () =
   assert.deepEqual(data.apps, []);
 });
 
+test("paid Stars course materials stay private until verified enrollment", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  let catalogSql = "";
+  environment.DB.prepare = sql => {
+    if (sql.includes("FROM appnest_courses c LEFT JOIN appnest_course_enrollments")) {
+      catalogSql = sql;
+      return { bind: () => ({ all: async () => ({ results: [] }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/courses", { initData: signedInitData(7), environment });
+  assert.equal(response.status, 200);
+  assert.match(catalogSql, /CASE WHEN \(c\.price_stars=0 AND c\.price_usd=0\) OR \(e\.status='active' AND e\.payment_status='paid'\) THEN c\.content_url ELSE '' END content_url/);
+});
+
 test("courses catalogue is authenticated and returns only the public list", async () => {
   const response = await call("/courses?language=ru", { initData: signedInitData(7) });
   assert.equal(response.status, 200);

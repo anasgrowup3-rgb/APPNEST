@@ -1072,36 +1072,36 @@
   <h3>Аналитика APPNEST</h3>
   <p>Фактические показатели из D1. Суточные снимки создаются автоматически существующим Worker Cron.</p>
   <div class="admin-metric-grid">
-    <p>Приложений: <strong>\${Number(analyticsData.totals.apps)||0}</strong></p>
-    <p>Пользователей: <strong>\${Number(analyticsData.totals.users)||0}</strong></p>
-    <p>Скачиваний всего: <strong>\${Number(analyticsData.totals.downloads)||0}</strong></p>
-    <p>За 7 дней: <strong>\${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
-    <p>За 30 дней: <strong>\${Number(analyticsData.totals.downloads_30d)||0}</strong></p>
-    <p>Pro-пользователей: <strong>\${Number(analyticsData.active_pro)||0}</strong></p>
-    <p>Выручка Stars: <strong>\${Number(analyticsData.totals.stars_revenue)||0} ⭐</strong></p>
-    <p>Рефералов: <strong>\${Number(analyticsData.growth.referrals)||0}</strong></p>
+    <p>Приложений: <strong>${Number(analyticsData.totals.apps)||0}</strong></p>
+    <p>Пользователей: <strong>${Number(analyticsData.totals.users)||0}</strong></p>
+    <p>Скачиваний всего: <strong>${Number(analyticsData.totals.downloads)||0}</strong></p>
+    <p>За 7 дней: <strong>${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
+    <p>За 30 дней: <strong>${Number(analyticsData.totals.downloads_30d)||0}</strong></p>
+    <p>Pro-пользователей: <strong>${Number(analyticsData.active_pro)||0}</strong></p>
+    <p>Выручка Stars: <strong>${Number(analyticsData.totals.stars_revenue)||0} ⭐</strong></p>
+    <p>Рефералов: <strong>${Number(analyticsData.growth.referrals)||0}</strong></p>
   </div>
   <h4>Тренд по дням (последние снимки)</h4>
-  \${(analyticsData.daily||[]).slice().reverse().map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей · '+Number(d.active_users||0)+' активных · '+Number(d.referrals||0)+' приглашений · '+Number(d.campaign_clicks||0)+' переходов</small></article>').join("")||'<p class="admin-empty">Суточные данные появятся после первого запуска расписания.</p>'}
+  ${(analyticsData.daily||[]).slice().reverse().map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей · '+Number(d.active_users||0)+' активных · '+Number(d.referrals||0)+' приглашений · '+Number(d.campaign_clicks||0)+' переходов</small></article>').join("")||'<p class="admin-empty">Суточные данные появятся после первого запуска расписания.</p>'}
   <h4>Популярные приложения</h4>
-  \${(analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней · всего '+Number(a.downloads||0)+'</small></article>').join("")||'<p class="admin-empty">Пока нет опубликованных приложений.</p>'}
+  ${(analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней · всего '+Number(a.downloads||0)+'</small></article>').join("")||'<p class="admin-empty">Пока нет опубликованных приложений.</p>'}
   <button type="button" class="secondary-button" id="refreshAnalytics">Обновить аналитику</button>
 </section>
 <section data-extra-panel="autopilot" hidden>
   <h3>Analytics & Autopilot</h3>
   <p>Автопилот анализирует фактические скачивания, кампании и каталог. Он может автоматически приостанавливать только просроченные кампании APPNEST. Цены, контент, публикации и партнёрские сообщения без подтверждения не меняются.</p>
-  <label class="setting-row"><input type="checkbox" id="autopilotEnabled" \${Number(autopilotSettings.settings?.enabled)===1?"checked":""}> Включить безопасный автопилот</label>
-  <p>Последний расчёт: <strong>\${escapeHTML(autopilotSettings.settings?.last_run_day||"ещё не запускался")}</strong></p>
+  <label class="setting-row"><input type="checkbox" id="autopilotEnabled" ${Number(autopilotSettings.settings?.enabled)===1?"checked":""}> Включить безопасный автопилот</label>
+  <p>Последний расчёт: <strong>${escapeHTML(autopilotSettings.settings?.last_run_day||"ещё не запускался")}</strong></p>
   <h4>Рекомендации системы</h4>
-  \${(autopilotRecommendations.recommendations||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.title)+'</strong><small>'+escapeHTML(r.priority)+' · '+escapeHTML(r.status)+' · '+escapeHTML(r.kind)+'</small><p>'+escapeHTML(r.description)+'</p></div><div class="admin-actions">'+(r.status==="pending"?'<button data-autopilot-recommendation="'+r.id+'" data-status="approved">Принять</button><button data-autopilot-recommendation="'+r.id+'" data-status="dismissed">Скрыть</button>':'')+'</div></article>').join("")||'<p class="admin-empty">Рекомендаций пока нет. Они появятся после суточного анализа.</p>'}
+  ${(autopilotRecommendations.recommendations||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.title)+'</strong><small>'+escapeHTML(r.priority)+' · '+escapeHTML(r.status)+' · '+escapeHTML(r.kind)+'</small><p>'+escapeHTML(r.description)+'</p></div><div class="admin-actions">'+(r.status==="pending"?'<button data-autopilot-recommendation="'+r.id+'" data-status="approved">Принять</button><button data-autopilot-recommendation="'+r.id+'" data-status="dismissed">Скрыть</button>':'')+'</div></article>').join("")||'<p class="admin-empty">Рекомендаций пока нет. Они появятся после суточного анализа.</p>'}
 </section>
 <section data-extra-panel="payments" hidden>
   <h3>Telegram Stars — APPNEST Pro</h3>
   <p>Платёж подтверждается только по событию successful_payment от Telegram. Здесь можно менять цену и доступность тарифов.</p>
-  \${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
-  <div class="admin-metric-grid"><p>Платежей: <strong>\${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>\${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>\${Number(paymentsData.totals.buyers)||0}</strong></p></div>
+  ${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
+  <div class="admin-metric-grid"><p>Платежей: <strong>${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>${Number(paymentsData.totals.buyers)||0}</strong></p></div>
   <h4>Последние платежи</h4>
-  \${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+p.id+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
+  ${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+p.id+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
 </section>`;
 
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");

@@ -968,6 +968,7 @@
     setText("#adminAppsCount", result.overview ? (data.apps_count ?? "0") : "—");
     setText("#adminUsersCount", result.overview ? (data.users_count ?? "0") : "—");
     setText("#adminDownloadsCount", result.overview ? (data.downloads_count ?? "0") : "—");
+    setText("#adminVisitsCount", Number(result.analytics?.totals?.visits_total)||0);
 
     const appsList = $("#adminAppsList");
     if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `
@@ -1103,6 +1104,9 @@
   <div class="admin-metric-grid">
     <p>Приложений: <strong>${Number(analyticsData.totals.apps)||0}</strong></p>
     <p>Пользователей: <strong>${Number(analyticsData.totals.users)||0}</strong></p>
+    <p>Посещений: <strong>${Number(analyticsData.totals.visits_total)||0}</strong></p>
+    <p>Уникальных посетителей: <strong>${Number(analyticsData.totals.visitors_total)||0}</strong></p>
+    <p>Посещений за 7 дней: <strong>${Number(analyticsData.totals.visits_7d)||0}</strong></p>
     <p>Скачиваний всего: <strong>${Number(analyticsData.totals.downloads)||0}</strong></p>
     <p>За 7 дней: <strong>${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
     <p>За 30 дней: <strong>${Number(analyticsData.totals.downloads_30d)||0}</strong></p>

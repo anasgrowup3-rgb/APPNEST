@@ -1083,6 +1083,47 @@ test("verified Telegram successful_payment activates Pro once and deduplicates w
   assert.equal(state.entitlements,1);
 });
 
+test("Stars promotion checkout validates the invoice and never creates a Pro entitlement", async () => {
+  const environment=env(),state={paymentStatus:"pending",charge:null,promotionPaymentStatus:"unpaid",seen:false,proEntitlements:0};
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:125}:null;
+      if(sql.includes("SELECT id FROM appnest_pro_payments WHERE invoice_payload"))return null;
+      if(sql.includes("SELECT id FROM appnest_promotion_payments WHERE invoice_payload"))return{id:77};
+      if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return null;
+      if(sql.includes("SELECT id,promotion_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_promotion_payments"))return{id:77,promotion_id:9,user_id:"424242",amount_stars:100,status:state.paymentStatus,telegram_charge_id:state.charge};
+      if(sql.includes("SELECT id,owner_id FROM appnest_app_promotions"))return{id:9,owner_id:"424242"};
+      return null;
+    },
+    run:async()=>{
+      if(sql.startsWith("UPDATE appnest_promotion_payments SET status='paid'")){state.paymentStatus="paid";state.charge=args[0];}
+      if(sql.startsWith("UPDATE appnest_app_promotions SET payment_status='paid'"))state.promotionPaymentStatus="paid";
+      if(sql.startsWith("INSERT OR IGNORE INTO appnest_payment_webhook_updates"))state.seen=true;
+      if(sql.startsWith("INSERT INTO appnest_pro_entitlements"))state.proEntitlements++;
+      return{meta:{changes:1,last_row_id:77}};
+    },
+    all:async()=>({results:[]})
+  })});
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const preBody=JSON.stringify({pre_checkout_query:{id:"promotion-q",from:{id:424242},invoice_payload:"appnest:promo:9:unique",currency:"XTR",total_amount:100}});
+  const preSignature=createHmac("sha256",TOKEN).update(timestamp+"."+preBody).digest("hex");
+  const pre=await call("/telegram/payments-precheckout",{method:"POST",rawBody:preBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":preSignature},environment});
+  assert.equal(pre.status,200);
+  assert.equal((await pre.json()).ok,true);
+  const rawBody=JSON.stringify({update_id:125,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:promo:9:unique",currency:"XTR",total_amount:100,telegram_payment_charge_id:"promotion-charge",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const first=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(first.status,200);
+  const result=await first.json();
+  assert.equal(result.promotion,true);
+  assert.equal(result.awaiting_admin_approval,true);
+  assert.equal(state.paymentStatus,"paid");
+  assert.equal(state.promotionPaymentStatus,"paid");
+  assert.equal(state.proEntitlements,0);
+  const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal((await retry.json()).duplicate,true);
+});
+ 
 test("authenticated users can release an unpaid Stars invoice after cancelling checkout", async () => {
   const response=await call("/payments/cancel",{method:"POST",initData:signedInitData(424242),body:{}});
   assert.equal(response.status,200);

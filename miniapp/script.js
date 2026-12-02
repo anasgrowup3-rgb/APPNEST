@@ -297,7 +297,7 @@
     state.page = page;
     trackPageVisit(page);
 
-    $(".page").forEach(el => el.classList.toggle(
+    $$(".page").forEach(el => el.classList.toggle(
       "active",
       el.id === `page-${page}`
     ));
@@ -785,7 +785,7 @@
       const day=byKey.pro_day,month=byKey.pro_30d;
       if($("#proDayPrice"))$("#proDayPrice").textContent=day?Number(day.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
       if($("#proMonthPrice"))$("#proMonthPrice").textContent=month?Number(month.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
-      $("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product||!catalog.can_pay;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
+      $$("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product||!catalog.can_pay;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
       const trial=$("#proTrialButton");if(trial){trial.hidden=!catalog.trial_available;trial.disabled=!catalog.trial_available;}
       if(statusHost){
         const entitlement=status.entitlement;
@@ -1710,12 +1710,12 @@
     if (adminTab) {
       const panel = $("#adminPanel-" + adminTab.dataset.adminTab);
       if (!panel) return;
-      $("#page-admin [data-admin-tab]").forEach(button => {
+      $$("#page-admin [data-admin-tab]").forEach(button => {
         const active = button === adminTab;
         button.classList.toggle("active",active);
         button.setAttribute("aria-selected",active?"true":"false");
       });
-      $("#page-admin .admin-panel").forEach(item => {
+      $$("#page-admin .admin-panel").forEach(item => {
         const active = item === panel;
         item.classList.toggle("active",active);
         item.hidden = !active;

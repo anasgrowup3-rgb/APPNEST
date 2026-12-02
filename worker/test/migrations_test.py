@@ -18,6 +18,7 @@ EXPECTED_TABLES = {
     "appnest_sponsor_events", "appnest_sponsor_webhook_updates",
     "appnest_app_promotions", "appnest_developer_plan_requests",
     "appnest_courses", "appnest_course_enrollments", "appnest_creator_reward_submissions",
+    "appnest_promotion_settings", "appnest_promotion_queue",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -66,7 +67,8 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_app_promotions_owner", "idx_developer_plans_user", "idx_developer_plans_admin",
             "idx_appnest_courses_public", "idx_course_enrollments_admin",
             "idx_creator_rewards_active", "idx_creator_rewards_owner",
-            "idx_creator_rewards_one_pending_per_app"
+            "idx_creator_rewards_one_pending_per_app", "idx_promotion_queue_due",
+            "idx_promotion_queue_sent"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -218,6 +220,33 @@ class MigrationSmokeTest(unittest.TestCase):
         self.db.execute("INSERT INTO users(telegram_id) VALUES('42')")
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE users SET language='xx' WHERE telegram_id='42'")
+
+    def test_promotion_engine_is_disabled_by_default_and_queue_is_idempotent(self):
+        self.apply_all()
+        self.assertEqual(self.db.execute(
+            "SELECT enabled FROM appnest_promotion_settings WHERE id=1"
+        ).fetchone()[0], 0)
+        self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,version,apk_key,apk_sha256,status)
+            VALUES('Test app','Description','tools','1.0','apk/test.apk','a','published')
+        """)
+        values = (1, "APPNEST promotion draft", "b" * 64)
+        self.db.execute(
+            "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+            values,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+                values,
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE appnest_promotion_queue SET status='auto_sent' WHERE app_id=1"
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT status FROM appnest_promotion_queue WHERE app_id=1"
+        ).fetchone()[0], "queued")
 
 if __name__ == "__main__":
     unittest.main()

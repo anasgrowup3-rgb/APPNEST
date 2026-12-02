@@ -55,7 +55,7 @@ Use an authenticated administrator session.
 - `POST /api/admin/promotion/preview` — preview a post; body: `{ "app_id": 123 }`.
 - `POST /api/admin/promotion/queue` — manually queue a published app; body: `{ "app_id": 123 }`.
 - `GET /api/admin/promotion/queue` — recent jobs and their states.
-- `POST /api/admin/promotion/queue/{id}/retry` — retry only a `failed` job. An `uncertain` job must be checked in Telegram first.
+- `POST /api/admin/promotion/queue/{id}/resolve` — after checking Telegram, send `{ "sent": true }` if the post exists, or `{ "sent": false }` if it does not. This resolves an `uncertain` outcome safely.\n- `POST /api/admin/promotion/queue/{id}/retry` — retry only a `failed` job. An `uncertain` job must be resolved first.
 
 All endpoints require an authenticated APPNEST administrator.
 

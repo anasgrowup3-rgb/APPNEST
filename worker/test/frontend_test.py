@@ -144,7 +144,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v20-tg-navigation", HTML)
+        self.assertIn("script.js?v=appnest-v21-admin-tabs-capture", HTML)
         self.assertIn("style.css?v=appnest-v12-search-icon", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
@@ -155,6 +155,13 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('document.addEventListener("click"', JS)
         self.assertEqual(HTML.count('class="search-icon"'), 2)
         self.assertIn('.search-box .search-icon', CSS)
+
+    def test_admin_tabs_are_handled_in_capture_phase_for_telegram_webviews(self):
+        self.assertIn('origin?.closest("[data-admin-tab]")', JS)
+        self.assertIn('origin?.closest("[data-extra-tab]")', JS)
+        self.assertIn('root.querySelectorAll(".admin-panel")', JS)
+        self.assertIn('root.querySelectorAll("[data-extra-panel]")', JS)
+        self.assertIn(">Обратная связь</button>", HTML)
 
     def test_navigation_uses_collection_selector_helper(self):
         self.assertIn('$$(".page").forEach', JS)

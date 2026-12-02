@@ -1791,10 +1791,10 @@
               toast("Stars получены Telegram. Заявка отправлена администратору на модерацию.");
               await loadDeveloperWorkspace();
             }else if(paymentStatus==="cancelled"){
-              request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
+              request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"promotion"})}).catch(()=>{});
               toast("Оплата отменена — Stars не списаны.");
             }else if(paymentStatus==="failed"){
-              request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
+              request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"promotion"})}).catch(()=>{});
               toast("Telegram не завершил оплату. Попробуйте позже.");
             }
             button.disabled=false;

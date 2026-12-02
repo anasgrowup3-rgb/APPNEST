@@ -801,7 +801,9 @@
       ["promotions", "/admin/promotions"],
       ["developerPlans", "/admin/developer-plans"],
       ["courses", "/admin/courses"],
-      ["creatorRewards", "/admin/creator-rewards"]
+      ["creatorRewards", "/admin/creator-rewards"],
+      ["promotionSettings", "/admin/promotion/status"],
+      ["promotionQueue", "/admin/promotion/queue"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -827,6 +829,9 @@
     const developerPlans = result.developerPlans || { plans: [] };
     const coursesData = result.courses || { courses: [], enrollments: [] };
     const creatorRewards = result.creatorRewards || { submissions: [] };
+    const promotionSettings = result.promotionSettings || { settings: { enabled: 0 }, queue_counts: {} };
+    const promotionQueue = result.promotionQueue || { jobs: [] };
+    const promotionConfig = promotionSettings.settings || { enabled: 0 };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -888,7 +893,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -922,6 +927,22 @@
       <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>`;
+<section data-extra-panel="promotion" hidden>
+  <h3>Автопродвижение APPNEST</h3>
+  <p>Worker автоматически подбирает новые опубликованные приложения и отправляет не более одного поста за 24 часа. Текст формируется только из данных карточки приложения; внешние AI-сервисы не используются.</p>
+  <p><strong>Состояние:</strong> ${Number(promotionConfig.enabled)===1?"включено":"выключено"}</p>
+  <p><strong>Канал:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"не подключён"}</p>
+  <p><strong>Очередь:</strong> ${Object.entries(promotionSettings.queue_counts||{}).map(([key,value])=>escapeHTML(key)+": "+Number(value)).join(" · ")||"пусто"}</p>
+  <form id="promotionChannelForm">
+    <label>Публичный канал APPNEST<input name="channel" placeholder="@username или https://t.me/username" required></label>
+    <button class="secondary-button">Проверить канал и права бота</button>
+  </form>
+  <label class="setting-row"><input id="promotionEnabled" type="checkbox" ${Number(promotionConfig.enabled)===1?"checked":""}> Включить автоматическую публикацию</label>
+  <p class="admin-hint">Включение разрешено только после проверки канала. Для остановки сними галочку. Если результат отправки в Telegram неизвестен, пост помечается «uncertain» и не отправляется повторно автоматически.</p>
+  <div id="promotionResult"></div>
+  <h4>Последние публикации</h4>
+  <div>${(promotionQueue.jobs||[]).slice(0,12).map(job=>`<article class="admin-data-row"><div><strong>App #${Number(job.app_id)||"—"} · ${escapeHTML(job.status)}</strong><small>${escapeHTML(job.last_error||job.sent_at||job.created_at||"")}</small></div></article>`).join("")||'<p class="admin-empty">Публикаций пока нет.</p>'}</div>
+</section>
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
     const addAdminRow=(host,title,meta,actions=[],href="")=>{
       const article=document.createElement("article");article.className="admin-data-row";

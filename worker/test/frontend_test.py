@@ -135,6 +135,11 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('data.downloads_by_day', JS)
 
 
+    def test_analytics_distinguishes_empty_data_from_failed_api(self):
+        self.assertIn('const analyticsMetric = value => failures.analytics ? "—" : (Number(value) || 0);', JS)
+        self.assertIn('analyticsMetric(analyticsData.totals.visits_total)', JS)
+        self.assertIn('analyticsMetric(analyticsData.totals.downloads)', JS)
+
     def test_admin_dashboard_isolated_loads_and_retries_each_section(self):
         self.assertIn("Promise.allSettled(sectionRequests.map", JS)
         self.assertIn("data-admin-retry", JS)

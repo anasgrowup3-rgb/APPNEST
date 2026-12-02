@@ -187,7 +187,7 @@ def forward_sponsor_membership(update):
          getattr(invite, "invite_link", "") if invite else ""],
         separators=(",", ":"),
     )
-    update_id = int.from_bytes(hashlib.sha256(event_fingerprint.encode()).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
+    update_id = int.from_bytes(hashlib.sha256(event_fingerprint.encode()).digest()[:8], "big") & 0x1FFFFFFFFFFFFF
     body = json.dumps({"update_id": update_id, "chat_member": payload}, separators=(",", ":"))
     timestamp = str(int(time.time()))
     signature = hmac.new(

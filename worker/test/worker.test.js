@@ -46,6 +46,21 @@ async function call(path, { method = "GET", initData, body, rawBody, headers = {
   return worker.fetch(new Request("https://api.example/api" + path, { method, headers: h, body }), environment);
 }
 
+test("anonymous page visit endpoint validates and records a session visit", async () => {
+  const environment = env();
+  let inserted = 0;
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare = sql => sql.includes("INSERT OR IGNORE INTO appnest_page_visits")
+    ? { bind: () => ({ run: async () => { inserted++; return { meta: { changes: 1 } }; } }) }
+    : originalPrepare(sql);
+  const accepted = await call("/analytics/visit", { method: "POST", body: { visitor_key: "a".repeat(32), session_key: "b".repeat(32), page_key: "home" }, environment });
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).success, true);
+  assert.equal(inserted, 1);
+  const rejected = await call("/analytics/visit", { method: "POST", body: { visitor_key: "bad", session_key: "b".repeat(32), page_key: "home" }, environment });
+  assert.equal(rejected.status, 400);
+});
+
 test("health endpoint is available without Telegram session", async () => {
   const response = await call("/health");
   assert.equal(response.status, 200);

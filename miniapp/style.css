@@ -1690,3 +1690,5 @@ button.ad-card{width:100%;font:inherit;text-align:left;cursor:pointer;appearance
 .platform-picker legend{padding:0 6px;color:var(--muted);font-size:12px}
 .platform-picker label{display:flex;align-items:center;gap:6px;font-size:13px}
 .platform-picker input{accent-color:var(--purple)}
+
+.app-platform-coming-soon{display:block;margin:10px 0;padding:12px;border:1px dashed rgba(169,156,255,.45);border-radius:12px;color:#c9b8ff;text-align:center;font-weight:700}

@@ -474,6 +474,45 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path==="/payments/products"&&method==="GET"){
+    const [products,entitlement,trial]=await Promise.all([
+      env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE active=1 ORDER BY duration_hours").all(),
+      activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first()
+    ]);
+    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement});
+  }
+  if(path==="/payments/trial"&&method==="POST"){
+    if(!isTelegramUserId(userId))return fail("Бесплатный пробный период доступен после входа через Telegram",403);
+    const active=await activeProEntitlement(env,userId);if(active)return fail("У вас уже активен APPNEST Pro",409);
+    const old=await env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial'").bind(userId).first();
+    if(old)return fail("Пробный период уже использован и повторно недоступен",409);
+    try{
+      await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at) VALUES(?,'pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))").bind(userId).run();
+    }catch(error){if(String(error&&error.message||"").includes("UNIQUE"))return fail("Пробный период уже использован",409);throw error;}
+    await audit(env,userId,"pro.trial.activate","7-days");
+    return json({success:true,ends_at:(await activeProEntitlement(env,userId))?.ends_at});
+  }
+  if(path==="/payments/create"&&method==="POST"){
+    if(!isTelegramUserId(userId))return fail("Для оплаты Stars войдите в APPNEST через Telegram",403);
+    if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+    const b=await readJson(request),key=clean(b.product_key,24);
+    const product=await env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE product_key=? AND active=1").bind(key).first();
+    if(!product)return fail("Тариф временно недоступен",404);
+    const payload="appnest:"+crypto.randomUUID();
+    const inserted=await env.DB.prepare("INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours) VALUES(?,?,?,?,?)").bind(userId,key,payload,product.price_stars,product.duration_hours).run();
+    const invoice=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:product.title.slice(0,32),description:product.description.slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:product.title,amount:Number(product.price_stars)}]})});
+    const invoiceData=await invoice.json().catch(()=>({}));
+    if(!invoice.ok||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
+    return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
+  }
+  if(path==="/payments/status"&&method==="GET"){
+    const [entitlement,payments]=await Promise.all([
+      activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id,product_key,amount_stars,currency,status,created_at,paid_at,refunded_at FROM appnest_pro_payments WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all()
+    ]);
+    return json({success:true,entitlement:entitlement||null,payments:payments.results||[]});
+  }
   if(path==="/growth/referral"&&method==="GET"){
     let referral=await env.DB.prepare("SELECT code FROM appnest_referral_codes WHERE user_id=?").bind(userId).first();
     if(!referral){

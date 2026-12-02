@@ -77,6 +77,11 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('id="adminCampaignList"', JS)
         self.assertIn('aria-pressed', JS)
 
+    def test_preview_defaults_to_same_origin_api_and_never_falls_back_to_production(self):
+        self.assertIn('name="appnest-api-base" content="/api"', HTML)
+        self.assertIn('?.content || "/api"', JS)
+        self.assertNotIn("appnest-api.anas-grow-up-3.workers.dev", HTML + JS)
+
 if __name__ == "__main__":
     unittest.main()
 

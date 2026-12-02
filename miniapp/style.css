@@ -1696,7 +1696,7 @@ button.ad-card{width:100%;font:inherit;text-align:left;cursor:pointer;appearance
 
 /* Promotion ribbon and more breathable cards */
 .app-icon{position:relative}
-.app-promo-ribbon{position:absolute;top:5px;left:-17px;z-index:2;display:block;width:62px;padding:3px 0;text-align:center;transform:rotate(-42deg);transform-origin:center;background:linear-gradient(90deg,#ffbd65,#ff7c57);color:#24120b;font-size:7px;line-height:1.2;font-weight:950;letter-spacing:.55px;box-shadow:0 2px 8px #0005;pointer-events:none}
+.app-promo-ribbon{position:absolute;top:6px;left:-4px;z-index:2;display:block;width:66px;padding:3px 0;text-align:center;transform:rotate(-42deg);transform-origin:center;background:linear-gradient(90deg,#ffbd65,#ff7c57);color:#24120b;font-size:7px;line-height:1.2;font-weight:950;letter-spacing:.55px;box-shadow:0 2px 8px #0005;pointer-events:none}
 .app-promo-badge{display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:7px;background:rgba(255,164,91,.13);color:#ffbd85;font-size:9px;line-height:1.35;font-weight:800;letter-spacing:.1px}
 .app-card{gap:12px;padding:15px}
 .app-card-main{gap:14px}

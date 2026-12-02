@@ -20,7 +20,7 @@ class MockDB {
         all: async () => ({ results: [] }),
         run: async () => ({ meta: { changes: 1, last_row_id: 1 } })
       }),
-      first: async () => null,
+      first: async () => sql.includes("SELECT 1 AS ok") ? { ok: 1 } : null,
       all: async () => ({ results: [] }),
       run: async () => ({ meta: { changes: 1, last_row_id: 1 } })
     };

@@ -366,13 +366,209 @@ async function rebuildStarEntitlements(env,userId){
     cursor=endAt;
   }
 }
+
+const TELEGRAM_WEBHOOK_URL = "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook";
+let telegramWebhookCheckAt = 0;
+
+async function telegramApi(env, method, payload = {}) {
+  const response = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/" + method, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.ok) throw new Error("Telegram " + method + " failed: " + (result.description || response.status));
+  return result.result;
+}
+async function telegramWebhookSecret(env) {
+  return hex(await hmac(encoder.encode(env.BOT_TOKEN), encoder.encode("APPNEST_TELEGRAM_WEBHOOK_V1")));
+}
+async function ensureTelegramWebhook(env) {
+  if (!env.BOT_TOKEN) return { status: "missing_bot_token" };
+  const secret = await telegramWebhookSecret(env);
+  const commands = [
+    { command: "start", description: "Запустить APPNEST" },
+    { command: "open", description: "Открыть каталог" },
+    { command: "catalog", description: "Открыть каталог" },
+    { command: "language", description: "Сменить язык" },
+    { command: "help", description: "Помощь" },
+    { command: "paysupport", description: "Поддержка платежей" },
+    { command: "id", description: "Мой Telegram ID" }
+  ];
+  await telegramApi(env, "setWebhook", {
+    url: TELEGRAM_WEBHOOK_URL,
+    secret_token: secret,
+    allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member"],
+    drop_pending_updates: false,
+    max_connections: 40
+  });
+  await telegramApi(env, "setMyCommands", { commands });
+  return { status: "configured", url: TELEGRAM_WEBHOOK_URL };
+}
+async function telegramSend(env, chatId, text, replyMarkup) {
+  const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return telegramApi(env, "sendMessage", payload);
+}
+const TELEGRAM_BOT_TEXT = {
+  ru: {
+    welcome: "Добро пожаловать в APPNEST!\n\nОткрывай каталог, изучай приложения и скачивай APK через защищённую систему.",
+    open: "📱 Открыть APPNEST",
+    hint: "Нажми кнопку ниже, чтобы открыть каталог APPNEST.",
+    language: "Выбери язык:",
+    help: "APPNEST — каталог Android-приложений.\n\n/open или /catalog — открыть каталог\n/language — сменить язык\n/id — узнать свой Telegram ID\n/paysupport — поддержка платежей",
+    paysupport: "Поддержка платежей APPNEST: откройте мини-приложение → Профиль → Обратная связь и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
+    document: "Загрузка APK через чат отключена. Добавляй приложения и файлы через панель администратора APPNEST.",
+    paid: "Оплата подтверждена. APPNEST Pro активирован. Спасибо за поддержку проекта! ✨",
+    pending: "Платёж получен Telegram, но подтверждение APPNEST ещё обрабатывается. Не оплачивайте повторно; если доступ не появится, используйте /paysupport."
+  },
+  tj: {
+    welcome: "Ба APPNEST хуш омадед!\n\nКаталогро кушоед, барномаҳоро бинед ва APK-ро тавассути низоми муҳофизатшуда зеркашӣ кунед.",
+    open: "📱 Кушодани APPNEST",
+    hint: "Барои кушодани каталоги APPNEST тугмаи поёнро пахш кунед.",
+    language: "Забонро интихоб кунед:",
+    help: "APPNEST — каталоги барномаҳои Android.\n\n/open ё /catalog — кушодани каталог\n/language — иваз кардани забон\n/id — гирифтани Telegram ID\n/paysupport — дастгирии пардохт",
+    paysupport: "Дастгирии пардохтҳои APPNEST: мини-барномаро кушоед → Профил → Алоқа ва сана, маблағи Stars ва мушкилро нависед. Рамз ё парол нафиристед.",
+    document: "Боркунии APK тавассути чат хомӯш аст. Барномаҳо ва файлҳоро аз панели администратори APPNEST илова кунед.",
+    paid: "Пардохт тасдиқ шуд. APPNEST Pro фаъол гардид. Барои дастгирии лоиҳа ташаккур! ✨",
+    pending: "Telegram пардохтро қабул кард, аммо тасдиқи APPNEST ҳоло коркард мешавад. Такроран пардохт накунед; агар дастрасӣ фаъол нашавад, /paysupport-ро истифода баред."
+  },
+  en: {
+    welcome: "Welcome to APPNEST!\n\nExplore the catalog, discover apps, and download APK files through the protected download system.",
+    open: "📱 Open APPNEST",
+    hint: "Tap the button below to open the APPNEST catalog.",
+    language: "Choose your language:",
+    help: "APPNEST is an Android app catalog.\n\n/open or /catalog — open the catalog\n/language — change language\n/id — show your Telegram ID\n/paysupport — payment support",
+    paysupport: "APPNEST payment support: open the Mini App → Profile → Feedback and include the date, Stars amount and issue. Never share login codes or passwords.",
+    document: "APK uploads through chat are disabled. Add apps and files through the APPNEST admin panel.",
+    paid: "Payment confirmed. APPNEST Pro is now active. Thank you for supporting the project! ✨",
+    pending: "Telegram received the payment, but APPNEST confirmation is still processing. Do not pay again; if access does not appear, use /paysupport."
+  }
+};
+function telegramKeyboard(language) {
+  const t = TELEGRAM_BOT_TEXT[language] || TELEGRAM_BOT_TEXT.ru;
+  return { inline_keyboard: [[{ text: t.open, web_app: { url: "https://appnest-ekd.pages.dev" } }]] };
+}
+function telegramLanguageKeyboard() {
+  return { inline_keyboard: [[
+    { text: "🇷🇺 Русский", callback_data: "lang_ru" },
+    { text: "🇹🇯 Тоҷикӣ", callback_data: "lang_tj" },
+    { text: "🇬🇧 English", callback_data: "lang_en" }
+  ]] };
+}
+async function telegramUserLanguage(env, user) {
+  const id = String(user?.id || "");
+  if (!/^\\d{1,20}$/.test(id)) return "ru";
+  await env.DB.prepare("INSERT INTO users(telegram_id,username,first_name,last_name) VALUES(?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name")
+    .bind(id, clean(user.username, 64), clean(user.first_name, 128), clean(user.last_name, 128)).run();
+  const row = await env.DB.prepare("SELECT language FROM users WHERE telegram_id=?").bind(id).first();
+  return ["ru", "tj", "en"].includes(row?.language) ? row.language : "ru";
+}
+async function telegramSaveLanguage(env, userId, language) {
+  if (!["ru", "tj", "en"].includes(language)) return;
+  await env.DB.prepare("UPDATE users SET language=? WHERE telegram_id=?").bind(language, String(userId)).run();
+}
+async function signedInternalTelegramEvent(env, path, event) {
+  const body = JSON.stringify(event);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = hex(await hmac(encoder.encode(env.BOT_TOKEN), encoder.encode(timestamp + "." + body)));
+  const request = new Request("https://appnest-api.anas-grow-up-3.workers.dev/api" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Appnest-Timestamp": timestamp, "X-Appnest-Signature": signature },
+    body
+  });
+  const response = await handle(request, env);
+  return { response, data: await response.json().catch(() => ({})) };
+}
+async function handleTelegramUpdate(request, env) {
+  const expected = await telegramWebhookSecret(env);
+  const supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+  if (!constantTimeEqual(expected, supplied)) return fail("Unauthorized Telegram webhook", 403);
+  const update = await request.json().catch(() => null);
+  if (!update || !Number.isSafeInteger(update.update_id)) return fail("Invalid Telegram update", 400);
+
+  if (update.pre_checkout_query) {
+    const q = update.pre_checkout_query;
+    const forwarded = await signedInternalTelegramEvent(env, "/telegram/payments-precheckout", {
+      pre_checkout_query: { id: q.id, from: { id: q.from?.id }, invoice_payload: q.invoice_payload, currency: q.currency, total_amount: q.total_amount }
+    });
+    const approved = forwarded.response.ok && forwarded.data?.ok === true;
+    await telegramApi(env, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: q.id,
+      ok: approved,
+      ...(!approved ? { error_message: "Счёт APPNEST истёк или не совпадает. Создайте новый заказ." } : {})
+    });
+    return json({ success: true, pre_checkout: approved });
+  }
+
+  if (update.message?.successful_payment) {
+    const forwarded = await signedInternalTelegramEvent(env, "/telegram/payments-webhook", update);
+    const language = await telegramUserLanguage(env, update.message.from);
+    const text = forwarded.response.ok && forwarded.data?.success
+      ? TELEGRAM_BOT_TEXT[language].paid
+      : TELEGRAM_BOT_TEXT[language].pending;
+    await telegramSend(env, update.message.chat.id, text);
+    return json({ success: true, payment_forwarded: !!forwarded.data?.success });
+  }
+
+  if (update.chat_member) {
+    const forwarded = await signedInternalTelegramEvent(env, "/telegram/sponsors-webhook", update);
+    if (!forwarded.response.ok) throw new Error("Could not process Telegram channel membership update");
+    return json({ success: true, membership_forwarded: true });
+  }
+
+  if (update.callback_query) {
+    const call = update.callback_query;
+    if (typeof call.data === "string" && call.data.startsWith("lang_")) {
+      const language = call.data.slice(5);
+      if (!["ru", "tj", "en"].includes(language)) {
+        await telegramApi(env, "answerCallbackQuery", { callback_query_id: call.id, text: "Unknown language" });
+        return json({ success: true });
+      }
+      await telegramSaveLanguage(env, call.from.id, language);
+      await telegramApi(env, "answerCallbackQuery", { callback_query_id: call.id });
+      const t = TELEGRAM_BOT_TEXT[language];
+      await telegramSend(env, call.message.chat.id, t.welcome, telegramKeyboard(language));
+    }
+    return json({ success: true });
+  }
+
+  const message = update.message;
+  if (!message?.chat?.id || !message.from?.id) return json({ success: true, ignored: true });
+  const language = await telegramUserLanguage(env, message.from);
+  const t = TELEGRAM_BOT_TEXT[language];
+  const raw = typeof message.text === "string" ? message.text.trim() : "";
+  const command = raw.split(/\\s+/, 1)[0].split("@", 1)[0].toLowerCase();
+
+  if (command === "/start") {
+    await telegramSend(env, message.chat.id, t.welcome, telegramKeyboard(language));
+  } else if (["/open", "/catalog", "/admin", "/addapp", "/editapp", "/deleteapp", "/apps", "/stats"].includes(command)) {
+    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language));
+  } else if (command === "/language") {
+    await telegramSend(env, message.chat.id, t.language, telegramLanguageKeyboard());
+  } else if (command === "/help") {
+    await telegramSend(env, message.chat.id, t.help, telegramKeyboard(language));
+  } else if (command === "/id") {
+    const idText = language === "tj" ? "Telegram ID-и шумо: " : language === "en" ? "Your Telegram ID: " : "Твой Telegram ID: ";
+    await telegramSend(env, message.chat.id, idText + String(message.from.id));
+  } else if (command === "/paysupport") {
+    await telegramSend(env, message.chat.id, t.paysupport);
+  } else if (message.document) {
+    await telegramSend(env, message.chat.id, t.document);
+  } else if (raw && !raw.startsWith("/")) {
+    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language));
+  }
+  return json({ success: true });
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";
   const method = request.method;
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
-  if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true } });
+  if (path === "/telegram/webhook" && method === "POST") return handleTelegramUpdate(request, env);
+  if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true, telegram_webhook: true } });
   if(path==="/telegram/payments-precheckout"&&method==="POST"){
     if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
     const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
@@ -1714,14 +1910,19 @@ function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.
 export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
 export default {
   async scheduled(_event, env, ctx) {
-    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env)]).then(results => {
+    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env), ensureTelegramWebhook(env)]).then(results => {
       for (const result of results) {
         if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
       }
     });
     ctx.waitUntil(tasks);
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    const requestPath = new URL(request.url).pathname;
+    if (env.BOT_TOKEN && requestPath !== "/api/telegram/webhook" && Date.now() - telegramWebhookCheckAt > 3600000) {
+      telegramWebhookCheckAt = Date.now();
+      ctx.waitUntil(ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); }));
+    }
     const origin = request.headers.get("Origin");
     const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(","), "https://appnest-web.anas-grow-up-3.workers.dev"]
       .map(value => value.trim()).filter(Boolean);

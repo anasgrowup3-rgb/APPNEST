@@ -987,7 +987,7 @@ test("growth admin endpoints reject non-admin users", async () => {
 
 test("signed Stars pre-checkout endpoint rejects forged signatures and validates XTR events", async () => {
   const timestamp=String(Math.floor(Date.now()/1000));
-  const rawBody=JSON.stringify({pre_checkout_query:{id:"q1",from:{id:42},invoice_payload:"appnest:missing",currency:"XTR",total_amount:15}});
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"q1",from:{id:424242},invoice_payload:"appnest:missing",currency:"XTR",total_amount:15}});
   const valid=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
   const accepted=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":valid}});
   assert.equal(accepted.status,200);

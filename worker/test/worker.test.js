@@ -979,7 +979,8 @@ test("growth partner contact cannot advance without explicit permission", async 
 });
 test("growth admin endpoints reject non-admin users", async () => {
   for (const [method,path] of [["GET","/admin/growth/overview"],["POST","/admin/growth/campaigns"],["POST","/admin/growth/partners"]]) {
-    const response=await call(path,{method,initData:signedInitData(7),body:{}});
+    const options=method==="GET"?{method,initData:signedInitData(7)}:{method,initData:signedInitData(7),body:{}};
+    const response=await call(path,options);
     assert.equal(response.status,403,path);
   }
 });

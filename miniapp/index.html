@@ -13,9 +13,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="./style.css?v=appnest-v11-studio">
-  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v6-studio">
+  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v7-admin-tabs">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js?v=appnest-v16-course-stars" defer></script>
+  <script src="./script.js?v=appnest-v17-visits-channel" defer></script>
 </head>
 
 <body>
@@ -406,12 +406,13 @@
           <div class="stat-card"><strong id="adminAppsCount">—</strong><span>Приложения</span></div>
           <div class="stat-card"><strong id="adminUsersCount">—</strong><span>Пользователи</span></div>
           <div class="stat-card"><strong id="adminDownloadsCount">—</strong><span>Скачивания</span></div>
+          <div class="stat-card"><strong id="adminVisitsCount">0</strong><span>Посещения</span></div>
         </div>
 
         <div class="admin-tabs">
-          <button class="admin-tab active" data-admin-tab="apps">Приложения</button>
-          <button class="admin-tab" data-admin-tab="feedback">Отзывы</button>
-          <button class="admin-tab" data-admin-tab="stats">Статистика</button>
+          <button type="button" class="admin-tab active" data-admin-tab="apps" aria-selected="true">Приложения</button>
+          <button type="button" class="admin-tab" data-admin-tab="feedback" aria-selected="false">Отзывы</button>
+          <button type="button" class="admin-tab" data-admin-tab="stats" aria-selected="false">Статистика</button>
         </div>
 
         <div class="admin-panel active" id="adminPanel-apps">
@@ -419,11 +420,11 @@
           <div class="app-list" id="adminAppsList"></div>
         </div>
 
-        <div class="admin-panel" id="adminPanel-feedback">
+        <div class="admin-panel" id="adminPanel-feedback" hidden>
           <div id="adminFeedbackList"></div>
         </div>
 
-        <div class="admin-panel" id="adminPanel-stats">
+        <div class="admin-panel" id="adminPanel-stats" hidden>
           <div id="adminAnalytics"></div>
         </div>
       </section>

@@ -150,10 +150,10 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 
     def test_navigation_uses_collection_selector_helper(self):
-        self.assertIn('$$(".page").forEach', SCRIPT)
-        self.assertIn('$$("[data-pro-product]").forEach', SCRIPT)
-        self.assertIn('$$("#page-admin [data-admin-tab]").forEach', SCRIPT)
-        self.assertIn('$$("#page-admin .admin-panel").forEach', SCRIPT)
+        self.assertIn('$$(".page").forEach', JS)
+        self.assertIn('$$("[data-pro-product]").forEach', JS)
+        self.assertIn('$$("#page-admin [data-admin-tab]").forEach', JS)
+        self.assertIn('$$("#page-admin .admin-panel").forEach', JS)
 
     def test_upload_completion_retry_keeps_http_status(self):
         self.assertIn('error.status = response.status', JS)

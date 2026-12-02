@@ -832,8 +832,8 @@ test("free course enrollment creates an active enrollment while paid enrollment 
   const environment = env();
   const originalPrepare = environment.DB.prepare.bind(environment.DB);
   environment.DB.prepare = sql => {
-    if (sql.includes("SELECT id,price_usd,status FROM appnest_courses")) {
-      return { bind: (...args) => ({ first: async () => ({ id: args[0], price_usd: args[0] === 1 ? 0 : 9.99, status: "published" }) }) };
+    if (sql.includes("SELECT id,price_usd,price_stars,status,title,summary FROM appnest_courses")) {
+      return { bind: (...args) => ({ first: async () => ({ id: args[0], price_usd: args[0] === 1 ? 0 : 9.99, price_stars: 0, title: "Test course", summary: "Test summary", status: "published" }) }) };
     }
     if (sql.includes("SELECT status,payment_status FROM appnest_course_enrollments")) {
       return { bind: (...args) => ({ first: async () => ({ status: args[0] === 1 ? "active" : "pending", payment_status: args[0] === 1 ? "paid" : "unpaid" }) }) };

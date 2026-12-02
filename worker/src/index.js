@@ -263,6 +263,7 @@ async function subscriptionCheck(env, userId) {
 }
 async function logDownload(env, userId, appId) {
   await env.DB.prepare("INSERT INTO appnest_downloads (user_id, app_id) VALUES (?, ?)").bind(userId, appId).run();
+  await env.DB.prepare("UPDATE appnest_referral_attributions SET status='activated',activated_at=COALESCE(activated_at,datetime('now')) WHERE referred_user_id=? AND status='registered'").bind(String(userId)).run();
   await env.DB.prepare("UPDATE appnest_apps SET downloads=downloads+1 WHERE id=?").bind(appId).run();
 }
 
@@ -426,7 +427,7 @@ async function handle(request, env) {
     return json({success:true,based_on:category?"your_activity":"popular_apps",category:category||null,apps:results.map(a=>({...a,icon_url:a.icon_key?"/api/media/"+encodeURIComponent(a.icon_key):null}))});
   }
   if(path==="/growth/campaigns"&&method==="GET"){
-    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId).all();
+    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId,userId).all();
     return json({success:true,campaigns:results});
   }
   if(path==="/growth/events"&&method==="POST"){
@@ -587,6 +588,7 @@ async function handle(request, env) {
     if (!Number.isSafeInteger(appId) || appId < 1) return fail("Некорректное приложение");
     if (method === "POST") {
       await env.DB.prepare("INSERT OR IGNORE INTO appnest_favorites(user_id,app_id) SELECT ?,id FROM appnest_apps WHERE id=? AND status='published'").bind(userId,appId).run();
+      await env.DB.prepare("UPDATE appnest_referral_attributions SET status='activated',activated_at=COALESCE(activated_at,datetime('now')) WHERE referred_user_id=? AND status='registered'").bind(String(userId)).run();
       return json({ success:true });
     }
     if (method === "DELETE") { await env.DB.prepare("DELETE FROM appnest_favorites WHERE user_id=? AND app_id=?").bind(userId,appId).run(); return json({success:true}); }

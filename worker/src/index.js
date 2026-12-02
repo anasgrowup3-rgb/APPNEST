@@ -577,7 +577,14 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/telegram/webhook" && method === "POST") return handleTelegramUpdate(request, env);
-  if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true, telegram_webhook: true } });
+  if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true, telegram_webhook: true, page_analytics: true } });
+  if (path === "/analytics/visit" && method === "POST") {
+    const body = await readJson(request);
+    const visitor = clean(body.visitor_key, 64), session = clean(body.session_key, 64), page = clean(body.page_key, 24);
+    if (!/^[a-f0-9]{32,64}$/i.test(visitor) || !/^[a-f0-9]{32,64}$/i.test(session) || !["home","catalog","details","courses","profile","favorites","admin"].includes(page)) return fail("Некорректное событие посещения", 400);
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_page_visits(visitor_key,session_key,page_key,visit_day) VALUES(?,?,?,date('now'))").bind(visitor.toLowerCase(),session.toLowerCase(),page).run();
+    return json({success:true});
+  }
   if(path==="/telegram/payments-precheckout"&&method==="POST"){
     if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
     const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
@@ -1097,15 +1104,21 @@ async function handle(request, env) {
     if(!session.isAdmin) return fail("Недостаточно прав",403);
     const admin = session;
     if(path==="/admin/analytics/overview"&&method==="GET"){
-      const [totals,daily,topApps,payments,proUsers,growth]=await Promise.all([
-        env.DB.prepare("SELECT (SELECT COUNT(*) FROM appnest_apps WHERE status='published') apps,(SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM appnest_downloads) downloads,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-7 days')) downloads_7d,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-30 days')) downloads_30d,(SELECT COALESCE(SUM(amount_stars),0) FROM appnest_pro_payments WHERE status='paid') stars_revenue").first(),
-        env.DB.prepare("SELECT day,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks FROM appnest_analytics_daily WHERE scope_key='all' ORDER BY day DESC LIMIT 30").all(),
-        env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.status='published' GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC LIMIT 10").all(),
-        env.DB.prepare("SELECT COUNT(*) paid_orders,COALESCE(SUM(amount_stars),0) stars FROM appnest_pro_payments WHERE status='paid'").first(),
-        env.DB.prepare("SELECT COUNT(DISTINCT user_id) total FROM appnest_pro_entitlements WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now')").first(),
-        env.DB.prepare("SELECT COUNT(*) referrals,(SELECT COUNT(*) FROM appnest_growth_campaigns) campaigns,(SELECT COALESCE(SUM(impressions),0) FROM appnest_growth_campaigns) impressions,(SELECT COALESCE(SUM(clicks),0) FROM appnest_growth_campaigns) clicks FROM appnest_referral_attributions").first()
+      const safeFirst=async(sql)=>{try{return await env.DB.prepare(sql).first()||{};}catch{return {};}};
+      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch{return [];}};
+      const [totals,daily,topApps,payments,proUsers,growth,visits,visitsByDay,topPages]=await Promise.all([
+        safeFirst("SELECT (SELECT COUNT(*) FROM appnest_apps WHERE status='published') apps,(SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM appnest_downloads) downloads,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-7 days')) downloads_7d,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-30 days')) downloads_30d,(SELECT COALESCE(SUM(amount_stars),0) FROM appnest_pro_payments WHERE status='paid') stars_revenue"),
+        safeAll("SELECT day,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks FROM appnest_analytics_daily WHERE scope_key='all' ORDER BY day DESC LIMIT 30"),
+        safeAll("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.status='published' GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC LIMIT 10"),
+        safeFirst("SELECT COUNT(*) paid_orders,COALESCE(SUM(amount_stars),0) stars FROM appnest_pro_payments WHERE status='paid'"),
+        safeFirst("SELECT COUNT(DISTINCT user_id) total FROM appnest_pro_entitlements WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now')"),
+        safeFirst("SELECT COUNT(*) referrals,(SELECT COUNT(*) FROM appnest_growth_campaigns) campaigns,(SELECT COALESCE(SUM(impressions),0) FROM appnest_growth_campaigns) impressions,(SELECT COALESCE(SUM(clicks),0) FROM appnest_growth_campaigns) clicks FROM appnest_referral_attributions"),
+        safeFirst("SELECT COUNT(*) visits_total,COUNT(DISTINCT visitor_key) visitors_total,SUM(CASE WHEN visit_day>=date('now','-7 days') THEN 1 ELSE 0 END) visits_7d,SUM(CASE WHEN visit_day>=date('now','-30 days') THEN 1 ELSE 0 END) visits_30d,COUNT(DISTINCT CASE WHEN visit_day>=date('now','-7 days') THEN visitor_key END) visitors_7d,COUNT(DISTINCT CASE WHEN visit_day>=date('now','-30 days') THEN visitor_key END) visitors_30d FROM appnest_page_visits"),
+        safeAll("SELECT visit_day day,COUNT(*) visits,COUNT(DISTINCT visitor_key) visitors FROM appnest_page_visits WHERE visit_day>=date('now','-30 days') GROUP BY visit_day ORDER BY visit_day DESC"),
+        safeAll("SELECT page_key,COUNT(*) visits,COUNT(DISTINCT visitor_key) visitors FROM appnest_page_visits WHERE visit_day>=date('now','-30 days') GROUP BY page_key ORDER BY visits DESC,page_key LIMIT 10")
       ]);
-      return json({success:true,totals:totals||{},daily:daily.results||[],top_apps:topApps.results||[],payments:payments||{},active_pro:Number(proUsers&&proUsers.total||0),growth:growth||{}});
+      const visitTotals={visits_total:Number(visits.visits_total||0),visitors_total:Number(visits.visitors_total||0),visits_7d:Number(visits.visits_7d||0),visits_30d:Number(visits.visits_30d||0),visitors_7d:Number(visits.visitors_7d||0),visitors_30d:Number(visits.visitors_30d||0)};
+      return json({success:true,totals:{...totals,...visitTotals},daily,top_apps:topApps,payments,active_pro:Number(proUsers.total||0),growth,visits_by_day:visitsByDay,top_pages:topPages,has_activity:visitTotals.visits_total>0||Number(totals.downloads||0)>0});
     }
     if(path==="/admin/autopilot/settings"&&method==="GET"){
       const row=await env.DB.prepare("SELECT enabled,last_run_day,updated_at FROM appnest_autopilot_settings WHERE id=1").first();

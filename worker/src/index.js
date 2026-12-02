@@ -353,6 +353,19 @@ async function runAnalyticsAutopilot(env){
   return {status:"recorded",day,apps:(apps.results||[]).length,recommendations:trending.length+low.length+weak.length,enabled:Number(settings&&settings.enabled)===1};
 }
 
+async function rebuildStarEntitlements(env,userId){
+  const payments=(await env.DB.prepare("SELECT id,product_key,paid_at,duration_hours FROM appnest_pro_payments WHERE user_id=? AND status='paid' ORDER BY paid_at,id").bind(userId).all()).results||[];
+  await env.DB.prepare("DELETE FROM appnest_pro_entitlements WHERE user_id=? AND source='stars'").bind(userId).run();
+  let cursor=null;
+  for(const payment of payments){
+    const paidAt=String(payment.paid_at||new Date().toISOString().replace("T"," ").slice(0,19));
+    const startAt=cursor&&cursor>paidAt?cursor:paidAt;
+    const startDate=new Date(startAt.replace(" ","T")+"Z");
+    const endAt=new Date(startDate.getTime()+Number(payment.duration_hours)*3600000).toISOString().replace("T"," ").slice(0,19);
+    await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,?,'stars',?,'active',?,?)").bind(userId,payment.product_key,payment.id,startAt,endAt).run();
+    cursor=endAt;
+  }
+}
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";

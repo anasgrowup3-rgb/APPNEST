@@ -394,6 +394,8 @@ async function handle(request, env) {
     if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized payment event",403);
     const event=safeJson(body,null),message=event&&event.message,payment=message&&message.successful_payment,tgId=String(message&&message.from&&message.from.id||"");
     if(!event||!Number.isSafeInteger(event.update_id)||!payment||!isTelegramUserId(tgId)||payment.currency!=="XTR"||!payment.telegram_payment_charge_id)return fail("Invalid successful payment update",400);
+    const seen=await env.DB.prepare("SELECT update_id FROM appnest_payment_webhook_updates WHERE update_id=?").bind(event.update_id).first();
+    if(seen)return json({success:true,duplicate:true});
     const order=await env.DB.prepare("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
     if(!order||String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
     const prior=await env.DB.prepare("SELECT id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
@@ -402,7 +404,7 @@ async function handle(request, env) {
     if(!prior||(!alreadyPaid&&prior.status!=="pending"))return fail("Payment order is not pending",409);
     if(alreadyPaid){
       const entitlement=await env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE payment_id=?").bind(order.id).first();
-      if(entitlement)return json({success:true,duplicate:true});
+      if(entitlement){await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();return json({success:true,duplicate:true});}
     }else{
       const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
         .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
@@ -416,6 +418,7 @@ async function handle(request, env) {
     const startDate=new Date(startAt.replace(" ","T")+"Z"),endDate=new Date(startDate.getTime()+Number(product.duration_hours)*3600000);
     await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,(SELECT product_key FROM appnest_pro_payments WHERE id=?),'stars',?,'active',?,?)")
       .bind(tgId,order.id,order.id,startAt,endDate.toISOString().replace("T"," ").slice(0,19)).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
     await audit(env,tgId,"payment.stars.success",String(order.id),String(payment.total_amount)+" XTR");
     return json({success:true,activated:true});
   }

@@ -436,6 +436,29 @@
     }catch(error){console.warn("APPNEST ads:",error.message);slot.hidden=true;}
   }
 
+  async function loadGrowthDiscovery(){
+    if(!state.user)return;
+    const recommendationHost=$("#recommendedApps");
+    const campaignHost=$("#growthCampaigns");
+    try{
+      const [recommendations,campaigns]=await Promise.all([request("/growth/recommendations"),request("/growth/campaigns")]);
+      if(recommendationHost)renderList(recommendationHost,recommendations.apps||[]);
+      if(campaignHost){
+        campaignHost.replaceChildren();
+        (campaigns.campaigns||[]).forEach(c=>{
+          const card=document.createElement("article");card.className="admin-data-row";
+          const title=document.createElement("strong");title.textContent=c.title;
+          const body=document.createElement("p");body.textContent=c.message;
+          const link=document.createElement("a");link.href=c.target_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent=c.cta_label||"Подробнее";link.className="secondary-button";
+          link.addEventListener("click",()=>request("/growth/events",{method:"POST",body:JSON.stringify({campaign_id:c.id,event_type:"click"})}).catch(()=>{}));
+          card.append(title,body,link);campaignHost.append(card);
+          request("/growth/events",{method:"POST",body:JSON.stringify({campaign_id:c.id,event_type:"impression"})}).catch(()=>{});
+        });
+        if(!campaignHost.children.length)campaignHost.hidden=true;else campaignHost.hidden=false;
+      }
+    }catch(error){console.warn("Growth discovery unavailable",error?.message||"");}
+  }
+
   function renderHome() {
     const popular = [...state.apps]
       .sort((a, b) => (b.downloads || 0) - (a.downloads || 0))
@@ -447,6 +470,7 @@
 
     renderList($("#popularApps"), popular);
     renderList($("#recentApps"), recent);
+    loadGrowthDiscovery();
   }
 
   function filterApps() {
@@ -640,6 +664,17 @@
       about.append(access);
     }
     if(about && !$("#logoutButton")){const out=document.createElement("button");out.id="logoutButton";out.type="button";out.textContent="Выйти из аккаунта";about.append(out);}
+    if(about && state.user && !$("#profileReferralCard")){
+      const card=document.createElement("section");card.id="profileReferralCard";card.className="about-block";card.style.cssText="margin-top:16px;padding:16px;border:1px solid rgba(169,156,255,.25);border-radius:16px";
+      const heading=document.createElement("h3");heading.textContent="Пригласи друга в APPNEST";
+      const description=document.createElement("p");description.textContent="Поделись личной ссылкой. Приглашения учитываются один раз для нового аккаунта.";
+      const link=document.createElement("input");link.readOnly=true;link.style.width="100%";link.setAttribute("aria-label","Реферальная ссылка");
+      const stats=document.createElement("small");stats.textContent="Загружаем статистику…";
+      const button=document.createElement("button");button.type="button";button.className="secondary-button full-button";button.textContent="Скопировать ссылку";
+      button.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(link.value);toast("Ссылка скопирована");}catch{link.select();toast("Скопируйте ссылку вручную");}});
+      card.append(heading,description,link,button,stats);about.prepend(card);
+      request("/growth/referral").then(data=>{link.value=data.share_url;stats.textContent="Всего приглашено: "+data.total+" · Активировано: "+data.activated;}).catch(()=>{stats.textContent="Ссылка появится после входа в аккаунт.";});
+    }
     if(about && initData && !state.isAdmin && !$("#profileTelegramAdminButton")){
       const adminButton=document.createElement("button");
       adminButton.id="profileTelegramAdminButton";
@@ -673,6 +708,8 @@
       state.language = data.language || state.language || "ru";
       if($("#languageSelect")) $("#languageSelect").value=state.language;
       state.user = data.user || null;
+      const pendingReferral=(()=>{try{return localStorage.getItem("appnest-pending-referral")||"";}catch{return "";}})();
+      if(pendingReferral){request("/growth/referral/claim",{method:"POST",body:JSON.stringify({code:pendingReferral})}).then(()=>{try{localStorage.removeItem("appnest-pending-referral");}catch{}}).catch(()=>{});}
       state.isAdmin = data.is_admin === true;
       // Confirm admin access against the protected API as a fallback.
       // The server remains the authority; this never grants client-side permissions.
@@ -803,7 +840,8 @@
       ["courses", "/admin/courses"],
       ["creatorRewards", "/admin/creator-rewards"],
       ["promotionSettings", "/admin/promotion/status"],
-      ["promotionQueue", "/admin/promotion/queue"]
+      ["promotionQueue", "/admin/promotion/queue"],
+      ["growth", "/admin/growth/overview"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -832,6 +870,7 @@
     const promotionSettings = result.promotionSettings || { settings: { enabled: 0 }, queue_counts: {} };
     const promotionQueue = result.promotionQueue || { jobs: [] };
     const promotionConfig = promotionSettings.settings || { enabled: 0 };
+    const growthData = result.growth || { referrals: { total: 0, inviters: 0 }, campaigns: [], partners: [] };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -893,7 +932,7 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button>
+        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
@@ -934,7 +973,7 @@
   <p><strong>Канал:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"не подключён"}</p>
   <p><strong>Очередь:</strong> ${Object.entries(promotionSettings.queue_counts||{}).map(([key,value])=>escapeHTML(key)+": "+Number(value)).join(" · ")||"пусто"}</p>
   <form id="promotionChannelForm">
-    <label>Публичный канал APPNEST<input name="channel" placeholder="@username или https://t.me/username" required></label>
+    <label>Публичный канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : "")}" placeholder="@username или https://t.me/username" required></label>
     <button class="secondary-button">Проверить канал и права бота</button>
   </form>
   <label class="setting-row"><input id="promotionEnabled" type="checkbox" ${Number(promotionConfig.enabled)===1?"checked":""}> Включить автоматическую публикацию</label>
@@ -942,6 +981,36 @@
   <div id="promotionResult"></div>
   <h4>Последние публикации</h4>
   <div>${(promotionQueue.jobs||[]).slice(0,12).map(job=>'<article class="admin-data-row"><div><strong>App #' + (Number(job.app_id)||"—") + ' · ' + escapeHTML(job.status) + '</strong><small>' + escapeHTML(job.last_error||job.sent_at||job.created_at||"") + '</small></div></article>').join("")||'<p class="admin-empty">Публикаций пока нет.</p>'}</div>
+</section>
+<section data-extra-panel="growth" hidden>
+  <h3>APPNEST Growth System</h3>
+  <p>Реферальные приглашения и рекомендации строятся по реальным действиям пользователей. Партнёрские контакты не отправляются автоматически и требуют явного разрешения.</p>
+  <div class="admin-metric-grid">
+    <p>Приглашено пользователей: <strong>${Number(growthData.referrals?.total)||0}</strong></p>
+    <p>Пригласивших: <strong>${Number(growthData.referrals?.inviters)||0}</strong></p>
+  </div>
+  <h4>Кампании внутри APPNEST</h4>
+  <form id="growthCampaignForm">
+    <label>Название<input name="title" maxlength="120" required></label>
+    <label>Текст кампании<textarea name="message" maxlength="1000" required></textarea></label>
+    <label>Текст кнопки<input name="cta_label" maxlength="40" value="Открыть"></label>
+    <label>HTTPS-ссылка<input name="target_url" type="url" placeholder="https://..." required></label>
+    <label>Категория (необязательно)<input name="target_category" maxlength="80"></label>
+    <label>Начало<input name="starts_at" type="datetime-local" required></label>
+    <label>Окончание<input name="ends_at" type="datetime-local" required></label>
+    <button class="secondary-button">Создать черновик кампании</button>
+  </form>
+  <div>${(growthData.campaigns||[]).map(c=>'<article class="admin-data-row"><div><strong>'+escapeHTML(c.title)+'</strong><small>'+escapeHTML(c.status)+' · '+Number(c.impressions||0)+' показов · '+Number(c.clicks||0)+' переходов</small></div><div class="admin-actions">'+(c.status==="active"?'<button data-growth-campaign="'+c.id+'" data-status="paused">Пауза</button>':'<button data-growth-campaign="'+c.id+'" data-status="active">Активировать</button>')+'<button data-growth-campaign-delete="'+c.id+'">Удалить</button></div></article>').join("")||'<p class="admin-empty">Кампаний пока нет.</p>'}</div>
+  <hr><h4>Партнёрская база</h4>
+  <p>Система хранит контакты и статусы. Она не пишет партнёрам, не публикует сообщения в чужих группах и не рассылает спам.</p>
+  <form id="growthPartnerForm">
+    <label>Имя / организация<input name="name" maxlength="120" required></label>
+    <label>Контактная HTTPS-ссылка<input name="contact_url" type="url" placeholder="https://..."></label>
+    <label>Заметки<textarea name="notes" maxlength="1000"></textarea></label>
+    <label class="setting-row"><input name="permission_confirmed" type="checkbox"> У меня есть явное разрешение партнёра на контакт</label>
+    <button class="secondary-button">Добавить партнёра</button>
+  </form>
+  <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
 </section>`;
 
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
@@ -1331,6 +1400,12 @@
     }
     const adminRetry=event.target.closest("[data-admin-retry]");
     if(adminRetry){adminRetry.disabled=true;adminRetry.textContent="Загружаем...";loadAdmin().finally(()=>{adminRetry.disabled=false;adminRetry.textContent="Повторить";});return;}
+    const growthCampaign=event.target.closest("[data-growth-campaign]");
+    if(growthCampaign){request("/admin/growth/campaigns/"+growthCampaign.dataset.growthCampaign,{method:"PATCH",body:JSON.stringify({status:growthCampaign.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const growthDelete=event.target.closest("[data-growth-campaign-delete]");
+    if(growthDelete){if(confirm("Удалить кампанию и её статистику?"))request("/admin/growth/campaigns/"+growthDelete.dataset.growthCampaignDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const growthPartner=event.target.closest("[data-growth-partner]");
+    if(growthPartner){const status=growthPartner.dataset.status;if(status==="contacted"&&!confirm("Подтверждаешь, что у APPNEST есть разрешение на этот контакт?"))return;request("/admin/growth/partners/"+growthPartner.dataset.growthPartner,{method:"PATCH",body:JSON.stringify({status,permission_confirmed:true})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const extraTab=event.target.closest("[data-extra-tab]");
     if(extraTab){
       const root=$("#adminExtras");
@@ -1487,6 +1562,18 @@
 
   document.addEventListener("submit", event => {
     const form = event.target;
+    if(form.id==="growthCampaignForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/growth/campaigns",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Черновик кампании создан");form.reset();loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="growthPartnerForm"){
+      event.preventDefault();const data=new FormData(form),d=Object.fromEntries(data);d.permission_confirmed=data.get("permission_confirmed")==="on";
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/growth/partners",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Партнёр добавлен");form.reset();loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
     if (form.id !== "promotionChannelForm") return;
     event.preventDefault();
     const button = form.querySelector("button");

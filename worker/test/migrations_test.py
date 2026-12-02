@@ -21,6 +21,9 @@ EXPECTED_TABLES = {
     "appnest_promotion_settings", "appnest_promotion_queue",
     "appnest_referral_codes", "appnest_referral_attributions", "appnest_growth_campaigns",
     "appnest_growth_events", "appnest_growth_partners",
+    "appnest_pro_products", "appnest_pro_payments", "appnest_pro_entitlements",
+    "appnest_payment_webhook_updates", "appnest_analytics_daily",
+    "appnest_autopilot_settings", "appnest_autopilot_recommendations",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -72,7 +75,9 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_creator_rewards_one_pending_per_app", "idx_promotion_queue_due",
             "idx_promotion_queue_sent", "idx_promotion_queue_content",
             "idx_growth_referrals_referrer", "idx_growth_campaigns_live", "idx_growth_events_campaign",
-            "idx_growth_partners_status"
+            "idx_growth_partners_status", "idx_pro_payments_user", "idx_pro_payments_status",
+            "idx_pro_entitlements_user", "idx_pro_one_trial_per_user", "idx_analytics_daily_day",
+            "idx_autopilot_recommendations_status"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -260,6 +265,24 @@ class MigrationSmokeTest(unittest.TestCase):
                 "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
                 (2, "Same draft", "b" * 64),
             )
+
+    def test_stars_products_trial_limits_and_autopilot_defaults(self):
+        self.apply_all()
+        products = self.db.execute("SELECT product_key,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").fetchall()
+        self.assertEqual(products, [("pro_day",15,24,1),("pro_30d",100,720,1)])
+        self.assertEqual(self.db.execute("SELECT enabled,last_run_day FROM appnest_autopilot_settings WHERE id=1").fetchone(),(0,None))
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('123','Buyer')")
+        self.db.execute("""INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at)
+                           VALUES('123','pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at)
+                               VALUES('123','pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))""")
+        self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours)
+                           VALUES('123','pro_day','appnest:order-1',15,24)""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours)
+                               VALUES('123','pro_day','appnest:order-2',15,24)""")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
 
 if __name__ == "__main__":
     unittest.main()

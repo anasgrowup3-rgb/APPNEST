@@ -146,6 +146,19 @@
     return data;
   }
 
+  function trackPageVisit(page) {
+    const allowed = ["home","catalog","details","courses","profile","favorites","admin"];
+    if (!allowed.includes(page)) return;
+    const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,"0")).join("");
+    try {
+      let visitor = localStorage.getItem("appnest-visitor-key");
+      if (!/^[a-f0-9]{32}$/i.test(visitor || "")) { visitor = makeKey(); localStorage.setItem("appnest-visitor-key", visitor); }
+      let session = sessionStorage.getItem("appnest-session-key");
+      if (!/^[a-f0-9]{32}$/i.test(session || "")) { session = makeKey(); sessionStorage.setItem("appnest-session-key", session); }
+      request("/analytics/visit",{method:"POST",body:JSON.stringify({visitor_key:visitor,session_key:session,page_key:page})}).catch(()=>{});
+    } catch {}
+  }
+
   function ensureAuthGate() {
     if($("#appnestAuthGate"))return $("#appnestAuthGate");
     const style=document.createElement("style");
@@ -282,8 +295,9 @@
     if (!target) return;
 
     state.page = page;
+    trackPageVisit(page);
 
-    $$(".page").forEach(el => el.classList.toggle(
+    $(".page").forEach(el => el.classList.toggle(
       "active",
       el.id === `page-${page}`
     ));
@@ -304,7 +318,13 @@
     if (page === "notifications") renderNotifications();
     if (page === "catalog") renderCatalog();
     if (page === "courses") loadCourses();
-    if (page === "admin" && state.isAdmin) loadAdmin();
+    if (page === "admin" && state.isAdmin) loadAdmin().catch(error => {
+      const message = escapeHTML(error?.message || "Не удалось загрузить панель управления");
+      const feedback = $("#adminFeedbackList"), analytics = $("#adminAnalytics");
+      if (feedback) feedback.innerHTML = '<div class="admin-load-error"><strong>Не удалось открыть раздел</strong><span>'+message+'</span><button type="button" data-admin-retry>Повторить</button></div>';
+      if (analytics) analytics.innerHTML = '<div class="admin-empty">Статистика пока недоступна. Попробуй обновить раздел.</div>';
+      toast("Не удалось полностью загрузить админ-панель. Можно повторить загрузку.");
+    });
   }
 
   function appCard(app) {
@@ -986,9 +1006,8 @@
     const planRows=(developerPlans.plans||[]).map(x=>`<article class="admin-data-row"><div><strong>${escapeHTML(x.first_name||x.user_id)} — ${x.plan_key==="pro_year"?"Developer Pro / год":"Developer Pro / месяц"}</strong><small>$${Number(x.price_usd||0).toFixed(2)} · ${escapeHTML(x.status)} · ${escapeHTML(x.payment_status)}</small></div><div class="admin-actions">${x.status==="pending"?`<button data-plan-action="${x.id}" data-status="rejected">Отклонить</button>`:""}${x.payment_status==="unpaid"&&x.status==="pending"?`<button data-plan-payment="${x.id}" data-payment="paid">Подтвердить оплату</button>`:""}</div></article>`).join("") || '<p class="admin-empty">Заявок Developer Pro пока нет.</p>';
     const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
     const analytics = $("#adminAnalytics");
-    if (analytics) analytics.innerHTML = notice("analytics") + (result.analytics ? (
-      '<div class="admin-metric-grid"><p>Пользователи: <strong>' + (Number(analyticsData.totals.users)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(analyticsData.totals.apps)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(analyticsData.totals.downloads)||0) + '</strong></p><p>За 7 дней: <strong>' + (Number(analyticsData.totals.downloads_7d)||0) + '</strong></p><p>За 30 дней: <strong>' + (Number(analyticsData.totals.downloads_30d)||0) + '</strong></p><p>Выручка: <strong>' + (Number(analyticsData.totals.stars_revenue)||0) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + (analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") + '<h3>Скачивания по дням</h3>' + (analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("")
-    ) : "") + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+    if (analytics) analytics.innerHTML = notice("analytics") +
+      '<div class="admin-metric-grid"><p>Посещения: <strong>' + (Number(analyticsData.totals.visits_total)||0) + '</strong></p><p>Уникальные посетители: <strong>' + (Number(analyticsData.totals.visitors_total)||0) + '</strong></p><p>Посещения за 7 дней: <strong>' + (Number(analyticsData.totals.visits_7d)||0) + '</strong></p><p>Посещения за 30 дней: <strong>' + (Number(analyticsData.totals.visits_30d)||0) + '</strong></p><p>Пользователи: <strong>' + (Number(analyticsData.totals.users)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(analyticsData.totals.apps)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(analyticsData.totals.downloads)||0) + '</strong></p><p>За 7 дней: <strong>' + (Number(analyticsData.totals.downloads_7d)||0) + '</strong></p><p>За 30 дней: <strong>' + (Number(analyticsData.totals.downloads_30d)||0) + '</strong></p><p>Выручка: <strong>' + (Number(analyticsData.totals.stars_revenue)||0) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') + '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет посещений. Статистика появится после первых открытий APPNEST.</p>') + '<h3>Скачивания по дням</h3>' + ((analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("") || '<p class="admin-empty">Пока нет ежедневных данных о скачиваниях.</p>') + '<h3>Посещения по дням</h3>' + ((analyticsData.visits_by_day||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.visits||0)+' посещений · '+Number(d.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет истории посещений.</p>') + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
 
     let extra = $("#adminExtras");
     if (!extra) {
@@ -999,12 +1018,12 @@
     }
     const activeExtraTab = extra.querySelector("[data-extra-tab].active")?.dataset.extraTab || "courses";
     extra.innerHTML = `
-      <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
+      <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо. Если данных ещё нет, здесь будет показан ноль или пустое состояние.</p><p id="adminLoadStatus" class="admin-hint" aria-live="polite"></p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button data-extra-tab="categories">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button>
+        <button type="button" data-extra-tab="categories">Категории</button><button type="button" data-extra-tab="channels">Каналы и публикация</button><button type="button" data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button>
       </div>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
-      <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
+      <section data-extra-panel="channels" hidden><h3>Канал публикации APPNEST</h3><p>Здесь можно заменить @app_1m на любой публичный канал, которым управляет бот. Изменение не требует правки кода.</p><p><strong>Сейчас:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"канал ещё не подключён"}</p><form id="promotionChannelForm"><label>Новый канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : "@app_1m")}" placeholder="@username или https://t.me/username" required></label><button type="submit" class="secondary-button">Проверить и сохранить канал</button></form><p class="admin-hint">Бот должен быть администратором выбранного канала. После смены канала автопубликация выключается до повторного включения.</p><hr><h3>Обязательные каналы для скачивания</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
       <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p>${notice("overview")}</section>
       <section data-extra-panel="sponsors" hidden>
         <h3>Спонсорские кампании</h3>
@@ -1041,10 +1060,7 @@
   <p><strong>Состояние:</strong> ${Number(promotionConfig.enabled)===1?"включено":"выключено"}</p>
   <p><strong>Канал:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"не подключён"}</p>
   <p><strong>Очередь:</strong> ${Object.entries(promotionSettings.queue_counts||{}).map(([key,value])=>escapeHTML(key)+": "+Number(value)).join(" · ")||"пусто"}</p>
-  <form id="promotionChannelForm">
-    <label>Публичный канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : "@app_1m")}" placeholder="@username или https://t.me/username" required></label>
-    <button class="secondary-button">Проверить канал и права бота</button>
-  </form>
+  <p class="admin-hint">Канал публикации меняется во вкладке «Каналы и публикация».</p>
   <label class="setting-row"><input id="promotionEnabled" type="checkbox" ${Number(promotionConfig.enabled)===1?"checked":""}> Включить автоматическую публикацию</label>
   <p class="admin-hint">Включение разрешено только после проверки канала. Для остановки сними галочку. Если результат отправки в Telegram неизвестен, пост помечается «uncertain» и не отправляется повторно автоматически.</p>
   <div id="promotionResult"></div>
@@ -1154,8 +1170,9 @@
     if (subscriptionsToggle) subscriptionsToggle.checked = subscriptionSetting.enabled === true;
     $("#adminAppsList")?.querySelectorAll(".admin-actions button").forEach(button => button.classList.add("secondary-button"));
     if (Object.keys(failures).length) {
-      const count = Object.keys(failures).length;
-      toast("Админка открыта. Не загрузилось разделов: " + count);
+      console.warn("APPNEST admin sections unavailable:", Object.keys(failures));
+      const status = $("#adminLoadStatus");
+      if(status) status.textContent = "Не удалось загрузить отдельных разделов: " + Object.keys(failures).join(", ");
     }
   }
 
@@ -1570,11 +1587,11 @@
     const extraTab=event.target.closest("[data-extra-tab]");
     if(extraTab){
       const root=$("#adminExtras");
-      root.querySelectorAll("[data-extra-panel]").forEach(panel=>panel.hidden=panel.dataset.extraPanel!==extraTab.dataset.extraTab);
+      if(!root)return;
+      root.querySelectorAll("[data-extra-panel]").forEach(panel=>{const active=panel.dataset.extraPanel===extraTab.dataset.extraTab;panel.hidden=!active;});
       root.querySelectorAll("[data-extra-tab]").forEach(button=>{const active=button===extraTab;button.classList.toggle("active",active);button.setAttribute("aria-selected",active?"true":"false");});
       return;
     }
-    if(event.target.closest("[data-admin-retry]")){loadAdmin();return;}
     const courseEnroll=event.target.closest("[data-course-enroll]");
     if(courseEnroll){
       courseEnroll.disabled=true;
@@ -1675,11 +1692,19 @@
     if (event.target.closest("[data-admin-retry]")) { loadAdmin(); return; }
     const adminTab = event.target.closest("[data-admin-tab]");
     if (adminTab) {
-      $$(".admin-tab").forEach(el => el.classList.toggle("active", el === adminTab));
-      $$(".admin-panel").forEach(el => el.classList.toggle(
-        "active",
-        el.id === `adminPanel-${adminTab.dataset.adminTab}`
-      ));
+      const panel = $("#adminPanel-" + adminTab.dataset.adminTab);
+      if (!panel) return;
+      $("#page-admin [data-admin-tab]").forEach(button => {
+        const active = button === adminTab;
+        button.classList.toggle("active",active);
+        button.setAttribute("aria-selected",active?"true":"false");
+      });
+      $("#page-admin .admin-panel").forEach(item => {
+        const active = item === panel;
+        item.classList.toggle("active",active);
+        item.hidden = !active;
+      });
+      panel.scrollIntoView?.({behavior:"smooth",block:"nearest"});
     }
   });
 
@@ -1799,7 +1824,7 @@
     }).then(data => {
       if (result) result.textContent = data.message || "Канал проверен. Публикация выключена.";
       toast("Канал APPNEST проверен");
-      return loadAdmin().then(() => document.querySelector('[data-extra-tab="promotion"]')?.click());
+      return loadAdmin().then(() => document.querySelector('[data-extra-tab="channels"]')?.click());
     }).catch(error => {
       if (result) result.textContent = error.message || "Не удалось проверить канал";
       toast(error.message || "Ошибка проверки канала");
@@ -1889,6 +1914,7 @@
       loadProfileData(),
       loadAds()
     ]);
+    trackPageVisit(state.page || "home");
 
     renderProfile();
     applyTranslations();

@@ -789,8 +789,8 @@
           try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}
           if(await waitForProActivation())toast("Покупка подтверждена. Добро пожаловать в APPNEST Pro!");
           else toast("Telegram принял оплату. Подтверждение доступа ещё обрабатывается — повторно платить не нужно.");
-        }else if(paymentStatus==="cancelled")toast("Покупка отменена. Деньги не списаны.");
-        else if(paymentStatus==="failed")toast("Telegram не завершил оплату. Попробуйте ещё раз.");
+        }else if(paymentStatus==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Покупка отменена. Деньги не списаны.");}
+        else if(paymentStatus==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Telegram не завершил оплату. Попробуйте ещё раз.");}
         button.disabled=false;
       });
     }catch(error){toast(error.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;}

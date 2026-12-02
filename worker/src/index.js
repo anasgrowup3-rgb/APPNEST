@@ -1949,13 +1949,14 @@ export default {
         if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
       }
     });
-    ctx.waitUntil(tasks);
+    if (ctx?.waitUntil) ctx.waitUntil(tasks); else await tasks;
   },
   async fetch(request, env, ctx) {
     const requestPath = new URL(request.url).pathname;
     if (env.BOT_TOKEN && requestPath !== "/api/telegram/webhook" && Date.now() - telegramWebhookCheckAt > 3600000) {
       telegramWebhookCheckAt = Date.now();
-      ctx.waitUntil(ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); }));
+      const setup=ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); });
+      if (ctx?.waitUntil) ctx.waitUntil(setup); else await setup;
     }
     const origin = request.headers.get("Origin");
     const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(","), "https://appnest-web.anas-grow-up-3.workers.dev"]

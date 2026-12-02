@@ -764,7 +764,9 @@ async function handle(request, env) {
     return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
   }
   if(path==="/payments/cancel"&&method==="POST"){
-    await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(userId).run();
+    const b=await readJson(request);
+    if(b.kind==="promotion")await env.DB.prepare("UPDATE appnest_promotion_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(userId).run();
+    else await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(userId).run();
     return json({success:true,cancelled:true});
   }
   if(path==="/payments/status"&&method==="GET"){
@@ -850,7 +852,7 @@ async function handle(request, env) {
       invoiceData=await response.json().catch(()=>({}));
       if(!response.ok||!invoiceData.ok||!invoiceData.result)throw new Error("invoice");
     }catch{
-      await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(payment.meta.last_row_id).run();
+      await env.DB.prepare("UPDATE appnest_promotion_payments SET status='failed' WHERE id=? AND status='pending'").bind(payment.meta.last_row_id).run();
       await env.DB.prepare("UPDATE appnest_app_promotions SET status='rejected' WHERE id=?").bind(promotionId).run();
       return fail("Telegram не смог создать счёт. Попробуйте позже.",502);
     }

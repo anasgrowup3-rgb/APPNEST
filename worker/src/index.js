@@ -515,6 +515,10 @@ async function handle(request, env) {
   if(path==="/payments/create"&&method==="POST"){
     if(!isTelegramUserId(userId))return fail("Для оплаты Stars войдите в APPNEST через Telegram",403);
     if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+    if(await rateLimit(env,"stars-order:"+userId,4,60))return fail("Слишком много попыток оплаты. Подождите минуту.",429);
+    await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at<datetime('now','-30 minutes')").bind(userId).run();
+    const pending=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes') LIMIT 1").bind(userId).first();
+    if(pending)return fail("У вас уже есть неоплаченный счёт. Завершите или отмените его в Telegram.",409);
     const b=await readJson(request),key=clean(b.product_key,24);
     const product=await env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE product_key=? AND active=1").bind(key).first();
     if(!product)return fail("Тариф временно недоступен",404);
@@ -601,14 +605,7 @@ async function handle(request, env) {
     return json({success:true,plans:results,active:!!active,offers:{pro_month:4.99,pro_year:49}});
   }
   if(path==="/developer/plans/request"&&method==="POST"){
-    const b=await readJson(request),plan=clean(b.plan_key,20);
-    if(!["pro_month","pro_year"].includes(plan))return fail("Неизвестный тариф",400);
-    const pending=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='pending'").bind(userId).first();
-    if(pending)return fail("У вас уже есть заявка на Premium. Дождитесь ответа администратора.",409);
-    const price=plan==="pro_month"?4.99:49;
-    const ins=await env.DB.prepare("INSERT INTO appnest_developer_plan_requests(user_id,plan_key,price_usd) VALUES(?,?,?)").bind(userId,plan,price).run();
-    await audit(env,userId,"developer.pro.request",String(ins.meta.last_row_id),plan);
-    return json({success:true,id:ins.meta.last_row_id,price_usd:price,currency:"USD",status:"pending",message:"Заявка отправлена. Оплата пока согласуется вручную."},201);
+    return fail("Ручные заявки на Developer Pro отключены. Используйте оплату APPNEST Pro через Telegram Stars.",410);
   }
 
   if(path==="/developer/analytics/summary"&&method==="GET"){

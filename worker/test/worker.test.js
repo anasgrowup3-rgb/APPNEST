@@ -1022,3 +1022,35 @@ test("daily analytics autopilot is safe when disabled and can run without extern
   assert.equal(result.enabled,false);
   assert.equal(result.recommendations,0);
 });
+
+test("verified Telegram successful_payment activates Pro once and deduplicates webhook retries", async () => {
+  const environment=env(),state={paid:false,seen:false,entitlements:0};
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:124}:null;
+      if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return{id:1,user_id:"424242",amount_stars:15,status:state.paid?"paid":"pending"};
+      if(sql.includes("SELECT id,status,telegram_charge_id FROM appnest_pro_payments"))return{id:1,status:state.paid?"paid":"pending",telegram_charge_id:state.paid?"charge-ok":null};
+      if(sql.includes("SELECT duration_hours FROM appnest_pro_products"))return{duration_hours:24};
+      if(sql.includes("SELECT MAX(ends_at) ends_at"))return{ends_at:null};
+      if(sql.includes("SELECT id FROM appnest_pro_entitlements"))return state.entitlements?{id:1}:null;
+      return null;
+    },
+    run:async()=>{
+      if(sql.startsWith("UPDATE appnest_pro_payments SET status='paid'"))state.paid=true;
+      if(sql.startsWith("INSERT INTO appnest_pro_entitlements"))state.entitlements++;
+      if(sql.startsWith("INSERT OR IGNORE INTO appnest_payment_webhook_updates"))state.seen=true;
+      return{meta:{changes:1,last_row_id:1}};
+    },
+    all:async()=>({results:[]})
+  })});
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:124,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:valid-order",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-ok",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const first=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(first.status,200);
+  assert.equal((await first.json()).activated,true);
+  const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(retry.status,200);
+  assert.equal((await retry.json()).duplicate,true);
+  assert.equal(state.entitlements,1);
+});

@@ -1696,7 +1696,7 @@ async function handle(request, env) {
         env.DB.prepare("SELECT COUNT(*) n FROM users").first(),
         env.DB.prepare("SELECT COUNT(*) n FROM appnest_downloads").first(),
         env.DB.prepare("SELECT id,user_id,message,created_at FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT id,title,description,category,version,downloads,status FROM appnest_apps ORDER BY created_at DESC LIMIT 100").all(),
+        env.DB.prepare("SELECT id,title,description,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version FROM appnest_apps ORDER BY created_at DESC LIMIT 100").all(),
         env.DB.prepare("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id").all(),
         env.DB.prepare("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14").all(),

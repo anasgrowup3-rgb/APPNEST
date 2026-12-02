@@ -1093,7 +1093,15 @@ async function handle(request, env) {
     if(path==="/admin/promotion/channel/verify"&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
       const b=await readJson(request);
-      let username=clean(b.channel,120);\n      if(/^https:\/\/t\\.me\//i.test(username)||/^https:\/\/telegram\\.me\//i.test(username))username=username.slice(username.indexOf("//")+2).split("/").slice(1).join("/");\n      username=username.replace(/^@/,"").replace(/\/$/,"");
+      let username=clean(b.channel,120);
+      if(username.startsWith("https://")||username.startsWith("http://")){
+        try{
+          const parsed=new URL(username);
+          if(!["t.me","telegram.me","www.t.me","www.telegram.me"].includes(parsed.hostname))return fail("Допустима только публичная ссылка t.me");
+          username=parsed.pathname.split("/").filter(Boolean)[0]||"";
+        }catch{return fail("Некорректная ссылка канала");}
+      }
+      username=username.replace(/^@/,"").replace(/\/$/,"");
       if(!/^[A-Za-z0-9_]{5,32}$/.test(username))return fail("Укажите публичный канал в формате @username или https://t.me/username");
       const [chatResponse,meResponse]=await Promise.all([
         fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:"@"+username})}),

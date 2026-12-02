@@ -149,7 +149,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v21-admin-tabs-capture", HTML)
+        self.assertIn("script.js?v=appnest-v22-admin-analytics", HTML)
         self.assertIn("style.css?v=appnest-v12-search-icon", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)

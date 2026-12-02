@@ -41,6 +41,27 @@ jobs:
                   raise SystemExit(f"Integration Worker health probes failed: {data}")
               time.sleep(3)
           PY
+      - name: Public Mini App API smoke tests
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          base = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api"
+          origin = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"
+          for route, key in (("/categories", "categories"), ("/apps", "apps")):
+              request = urllib.request.Request(
+                  base + route,
+                  headers={"Origin": origin, "User-Agent": "APPNEST-Public-API-Smoke/1.0"},
+              )
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  assert response.status == 200, (route, response.status)
+                  assert response.headers.get("Access-Control-Allow-Origin") == origin, route
+                  payload = json.load(response)
+              assert payload.get("success") is True, (route, payload)
+              assert isinstance(payload.get(key), list), (route, payload)
+              print(f"{route}: OK ({len(payload[key])} records)")
+          PY
       - name: Worker tests
         working-directory: worker
         run: npm test

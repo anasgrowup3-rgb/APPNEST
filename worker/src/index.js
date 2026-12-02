@@ -538,6 +538,10 @@ async function handle(request, env) {
     if(!invoiceOk||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
     return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
   }
+  if(path==="/payments/cancel"&&method==="POST"){
+    await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(userId).run();
+    return json({success:true,cancelled:true});
+  }
   if(path==="/payments/status"&&method==="GET"){
     const [entitlement,payments]=await Promise.all([
       activeProEntitlement(env,userId),

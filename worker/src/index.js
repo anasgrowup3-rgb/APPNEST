@@ -1158,6 +1158,17 @@ async function handle(request, env) {
       const {results=[]}=await env.DB.prepare("SELECT id,app_id,message,status,attempts,next_attempt_at,telegram_message_id,last_error,created_at,sent_at FROM appnest_promotion_queue ORDER BY created_at DESC LIMIT 50").all();
       return json({success:true,jobs:results});
     }
+    if(path.startsWith("/admin/promotion/queue/")&&path.endsWith("/resolve")&&method==="POST"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||typeof b.sent!=="boolean")return fail("Укажите корректный ID и результат проверки Telegram");
+      const messageId=clean(String(b.telegram_message_id||""),50);
+      const changed=b.sent
+        ? await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sent',sent_at=COALESCE(sent_at,datetime('now')),telegram_message_id=CASE WHEN ?='' THEN telegram_message_id ELSE ? END,lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='uncertain'").bind(messageId,messageId,id).run()
+        : await env.DB.prepare("UPDATE appnest_promotion_queue SET status='failed',lease_until=NULL,last_error='Administrator confirmed the message was not sent',updated_at=datetime('now') WHERE id=? AND status='uncertain'").bind(id).run();
+      if(!changed.meta?.changes)return fail("Разрешить можно только публикацию со статусом uncertain",409);
+      await audit(env,userId,"promotion.resolve",String(id),b.sent?"confirmed_sent":"confirmed_not_sent");
+      return json({success:true,status:b.sent?"sent":"failed"});
+    }
     if(path.startsWith("/admin/promotion/queue/")&&path.endsWith("/retry")&&method==="POST"){
       const id=Number(path.split("/")[4]);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID публикации");
@@ -1324,7 +1335,7 @@ export async function runPromotionEngine(env) {
     if (nextApp) await queuePromotionApp(env, Number(nextApp.id));
   }
 
-  const recent = await env.DB.prepare("SELECT id FROM appnest_promotion_queue WHERE status='sent' AND sent_at>=datetime('now','-1 day') LIMIT 1").first();
+  const recent = await env.DB.prepare("SELECT id FROM appnest_promotion_queue WHERE (status='sent' AND sent_at>=datetime('now','-1 day')) OR (status='uncertain' AND updated_at>=datetime('now','-1 day')) LIMIT 1").first();
   if (recent) return { status: "daily_limit" };
 
   const job = await env.DB.prepare("SELECT id,message,attempts FROM appnest_promotion_queue WHERE status IN ('queued','retry') AND next_attempt_at<=datetime('now') ORDER BY created_at,id LIMIT 1").first();

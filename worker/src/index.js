@@ -1909,8 +1909,13 @@ async function cleanupExpired(env) {
 function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.isArray(x)?x:[]; } catch { return []; } }
 export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
 export default {
-  async scheduled(_event, env, ctx) {
-    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env), ensureTelegramWebhook(env)]).then(results => {
+  async scheduled(event, env, ctx) {
+    const scheduledAt = new Date(Number(event?.scheduledTime) || Date.now());
+    const tasksToRun = [ensureTelegramWebhook(env)];
+    if (scheduledAt.getUTCMinutes() === 0) {
+      tasksToRun.push(cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env));
+    }
+    const tasks = Promise.allSettled(tasksToRun).then(results => {
       for (const result of results) {
         if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
       }

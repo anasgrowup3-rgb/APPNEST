@@ -578,7 +578,7 @@ async function handle(request, env) {
   }
   if(path==="/developer/plans"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,plan_key,price_usd,status,payment_status,starts_at,ends_at,created_at FROM appnest_developer_plan_requests WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
-    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
+    const active=await activeProEntitlement(env,userId);
     return json({success:true,plans:results,active:!!active,offers:{pro_month:4.99,pro_year:49}});
   }
   if(path==="/developer/plans/request"&&method==="POST"){
@@ -1619,7 +1619,7 @@ function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.
 export { sha256Readable, cleanupExpired, mediaObject };
 export default {
   async scheduled(_event, env, ctx) {
-    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env)]).then(results => {
+    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env)]).then(results => {
       for (const result of results) {
         if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
       }

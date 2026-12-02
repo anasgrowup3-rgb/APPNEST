@@ -1178,7 +1178,7 @@
       const platforms=data.getAll("platforms");
       const iosUrl=String(data.get("ios_url")||"").trim(),webUrl=String(data.get("web_url")||"").trim();
       if(!platforms.length)throw new Error("Выберите хотя бы одну платформу");
-      if(platforms.includes("ios")&&!iosUrl.toLowerCase().startsWith("https://"))throw new Error("Для iOS укажите ссылку App Store или TestFlight");
+      if(platforms.includes("ios")&&iosUrl&&!iosUrl.toLowerCase().startsWith("https://"))throw new Error("Ссылка iOS должна начинаться с HTTPS");
       if(platforms.includes("web")&&!webUrl.toLowerCase().startsWith("https://"))throw new Error("Для Web укажите HTTPS-ссылку");
       if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size))throw new Error("Для Android выберите APK-файл");
       if(!form.dataset.appId){

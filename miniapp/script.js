@@ -948,7 +948,7 @@
         <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
         <div class="admin-actions">
           <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
-          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button>
+          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}" data-platforms="${escapeHTML(app.platforms_json||'["android"]')}" data-ios-url="${escapeHTML(app.ios_url||"")}" data-ios-version="${escapeHTML(app.ios_version||"")}" data-web-url="${escapeHTML(app.web_url||"")}" data-web-version="${escapeHTML(app.web_version||"")}">Изменить</button>
           <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
       </article>`).join("") || '<div class="admin-empty">Приложений пока нет. Добавьте первое приложение.</div>';

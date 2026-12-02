@@ -147,6 +147,33 @@ test("public catalog uses parameterized D1 query", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).apps, []);
 });
+test("admin can publish an iOS-only catalog listing without an APK", async () => {
+  const response=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
+    title:"iOS listing",description:"An iPhone app",developer:"APPNEST",category:"tools",version:"1.0",
+    platforms:["ios"],ios_url:"https://apps.apple.com/app/id123456789",ios_version:"1.0"
+  }});
+  assert.equal(response.status,201);
+  const data=await response.json();
+  assert.equal(data.success,true);
+  assert.deepEqual(data.platforms,["ios"]);
+});
+test("iOS catalog listing rejects missing or unsafe store URLs", async () => {
+  const missing=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
+    title:"Bad iOS",description:"Invalid",category:"tools",platforms:["ios"],ios_url:""
+  }});
+  assert.equal(missing.status,400);
+  const unsafe=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
+    title:"Bad iOS",description:"Invalid",category:"tools",platforms:["ios"],ios_url:"javascript:alert(1)"
+  }});
+  assert.equal(unsafe.status,400);
+});
+test("catalog-only endpoint rejects Android without a verified APK upload", async () => {
+  const response=await call("/admin/apps/catalog",{method:"POST",initData:signedInitData(42),body:{
+    title:"Android without APK",description:"Invalid",category:"tools",platforms:["android"]
+  }});
+  assert.equal(response.status,400);
+});
+
 test("media route does not expose arbitrary R2 keys", async () => {
   const response = await call("/media/private.apk");
   assert.equal(response.status, 404);

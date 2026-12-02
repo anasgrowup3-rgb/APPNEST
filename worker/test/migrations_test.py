@@ -259,3 +259,31 @@ class MigrationSmokeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_growth_system_schema_and_referral_safety(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('referrer','Referrer')")
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('new-user','New user')")
+        self.db.execute("INSERT INTO appnest_referral_codes(user_id,code) VALUES('referrer','A1B2C3D4E5F6')")
+        self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                           VALUES('referrer','new-user','A1B2C3D4E5F6')""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                               VALUES('referrer','new-user','A1B2C3D4E5F6')""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                               VALUES('referrer','referrer','A1B2C3D4E5F6')""")
+        campaign=self.db.execute("""INSERT INTO appnest_growth_campaigns
+          (title,message,target_url,starts_at,ends_at,created_by)
+          VALUES('Launch','Factual message','https://appnest-ekd.pages.dev/','2026-12-01','2026-12-10','admin')""")
+        campaign_id=campaign.lastrowid
+        self.db.execute("UPDATE appnest_growth_campaigns SET status='active' WHERE id=?",(campaign_id,))
+        self.db.execute("""INSERT INTO appnest_growth_events(campaign_id,user_id,event_type)
+                           VALUES(?,'new-user','impression')""",(campaign_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_growth_events(campaign_id,user_id,event_type)
+                               VALUES(?,'new-user','impression')""",(campaign_id,))
+        partner=self.db.execute("INSERT INTO appnest_growth_partners(name) VALUES('Potential partner')")
+        partner_id=partner.lastrowid
+        self.assertEqual(self.db.execute("SELECT permission_confirmed FROM appnest_growth_partners WHERE id=?",(partner_id,)).fetchone()[0],0)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])

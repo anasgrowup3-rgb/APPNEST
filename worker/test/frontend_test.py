@@ -165,7 +165,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
             self.assertIn('id="' + anchor + '"', HTML)
         self.assertIn('data-pro-product="pro_day"', HTML)
         self.assertIn('data-pro-product="pro_30d"', HTML)
-        for route in ("/payments/products", "/payments/trial", "/payments/create", "/payments/status",
+        for route in ("/payments/products", "/payments/trial", "/payments/create", "/payments/status", "/payments/cancel",
                       "/telegram/payments-precheckout", "/telegram/payments-webhook"):
             self.assertIn(route, WORKER)
         self.assertIn("openInvoice", JS)

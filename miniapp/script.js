@@ -304,6 +304,46 @@
     navigate(page);
   }, true);
 
+  // Handle admin tabs in capture phase: Telegram WebViews can swallow
+  // delegated bubble-phase clicks on nested SVG/text elements.
+  document.addEventListener("click", event => {
+    const origin = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const adminTab = origin?.closest("[data-admin-tab]");
+    if (adminTab) {
+      const root = $("#page-admin");
+      const panel = $("#adminPanel-" + adminTab.dataset.adminTab);
+      if (!root || !panel) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      root.querySelectorAll("[data-admin-tab]").forEach(button => {
+        const active = button === adminTab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      root.querySelectorAll(".admin-panel").forEach(item => {
+        const active = item === panel;
+        item.classList.toggle("active", active);
+        item.hidden = !active;
+      });
+      return;
+    }
+    const extraTab = origin?.closest("[data-extra-tab]");
+    if (extraTab) {
+      const root = $("#adminExtras");
+      const key = extraTab.dataset.extraTab;
+      const panel = root?.querySelector('[data-extra-panel="' + CSS.escape(key) + '"]');
+      if (!root || !panel) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      root.querySelectorAll("[data-extra-tab]").forEach(button => {
+        const active = button === extraTab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      root.querySelectorAll("[data-extra-panel]").forEach(item => { item.hidden = item !== panel; });
+    }
+  }, true);
+
   function navigate(page) {
     const target = $(`#page-${page}`);
     if (!target) return;

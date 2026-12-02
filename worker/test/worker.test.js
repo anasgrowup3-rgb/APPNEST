@@ -9,6 +9,7 @@ class MockDB {
     return {
       bind: (...args) => ({
         first: async () => {
+          if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
           if (sql.includes("SELECT is_blocked")) return { is_blocked: 0 };
           if (sql.includes("SELECT count FROM appnest_rate_limits")) return { count: 1 };
           if (sql.includes("SELECT language FROM users")) return { language: "ru" };
@@ -25,7 +26,7 @@ class MockDB {
     };
   }
 }
-const env = () => ({ DB: new MockDB(), FILES: { get: async () => null }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://mini.example", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
+const env = () => ({ DB: new MockDB(), FILES: { get: async () => null, list: async () => ({ objects: [], truncated: false }) }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://mini.example", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
 function signedInitData(userId = 42, ageSeconds = 0) {
   const authDate = Math.floor(Date.now() / 1000) - ageSeconds;
   const params = new URLSearchParams({
@@ -61,10 +62,13 @@ test("anonymous page visit endpoint validates and records a session visit", asyn
   assert.equal(rejected.status, 400);
 });
 
-test("health endpoint is available without Telegram session", async () => {
+test("health endpoint performs read-only D1 and R2 binding probes without Telegram session", async () => {
   const response = await call("/health");
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).status, "online");
+  const body = await response.json();
+  assert.equal(body.success, true);
+  assert.equal(body.status, "online");
+  assert.deepEqual(body.checks, { d1: true, r2: true });
 });
 
 test("sponsor membership forwarder requires a fresh BOT_TOKEN HMAC signature", async () => {

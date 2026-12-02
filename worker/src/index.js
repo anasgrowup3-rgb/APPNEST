@@ -838,7 +838,7 @@ async function handle(request, env) {
       await audit(env,userId,"payments.product.update",key,String(stars)+" XTR");
       return json({success:true,product_key:key,price_stars:stars,active});
     }
-    if(path.match(/^\/admin\/payments\/\d+\/refund$/)&&method==="POST"){
+    if(path.startsWith("/admin/payments/")&&path.endsWith("/refund")&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
       const id=Number(path.split("/")[3]);
       const payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(id).first();

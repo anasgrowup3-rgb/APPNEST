@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "appnest_growth_events", "appnest_growth_partners",
     "appnest_pro_products", "appnest_pro_payments", "appnest_pro_entitlements",
     "appnest_payment_webhook_updates", "appnest_analytics_daily",
+    "appnest_promotion_products", "appnest_promotion_payments",
     "appnest_autopilot_settings", "appnest_autopilot_recommendations",
 }
 

@@ -65,6 +65,10 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
             self.assertIn(locale, JS)
         self.assertIn('data-extra-tab="courses"', JS)
         self.assertIn('data-extra-tab="creator-rewards"', JS)
+        self.assertIn('event.target.closest("[data-extra-tab]")', JS)
+        self.assertIn('price_stars', JS)
+        self.assertIn('appnest_course_payments', WORKER)
+        self.assertIn('invoice_url:invoiceData.result', WORKER)
 
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')

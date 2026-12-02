@@ -1738,18 +1738,20 @@ async function handle(request, env) {
     if(path==="/admin/promotion/channel/verify"&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
       const b=await readJson(request);
-      let username=clean(b.channel,120);
-      if(username.startsWith("https://")){
+      let channelInput=clean(b.channel,120),chatId="";
+      if(channelInput.startsWith("https://")||channelInput.startsWith("http://")){
         try{
-          const parsed=new URL(username);
-          if(!["t.me","telegram.me","www.t.me","www.telegram.me"].includes(parsed.hostname))return fail("Допустима только публичная ссылка t.me");
-          username=parsed.pathname.split("/").filter(Boolean)[0]||"";
+          const parsed=new URL(channelInput);
+          if(!["t.me","telegram.me","www.t.me","www.telegram.me"].includes(parsed.hostname))return fail("Допустима только ссылка t.me");
+          channelInput=parsed.pathname.split("/").filter(Boolean)[0]||"";
         }catch{return fail("Некорректная ссылка канала");}
       }
-      username=username.replace(/^@/,"").replace(/\/$/,"");
-      if(!/^[A-Za-z0-9_]{5,32}$/.test(username))return fail("Укажите публичный канал в формате @username или https://t.me/username");
+      channelInput=channelInput.replace(/^@/,"").replace(/\/$/,"");
+      if(/^-100\d{5,16}$/.test(channelInput))chatId=channelInput;
+      else if(/^[A-Za-z0-9_]{5,32}$/.test(channelInput))chatId="@"+channelInput;
+      else return fail("Укажите @username, ссылку https://t.me/username или ID приватного канала вида -100…");
       const [chatResponse,meResponse]=await Promise.all([
-        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:"@"+username})}),
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId})}),
         fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
       ]);
       const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
@@ -1757,9 +1759,9 @@ async function handle(request, env) {
       const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatData.result.id,user_id:meData.result.id})});
       const memberData=await memberResponse.json();
       if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return json({success:false,bot_is_admin:false,error:"Бот найден, но не является администратором канала. Публикация не включена."},409);
-      await env.DB.prepare("UPDATE appnest_promotion_settings SET channel_id=?,channel_title=?,channel_username=?,channel_verified_at=datetime('now'),enabled=0,started_at=NULL,updated_at=datetime('now') WHERE id=1").bind(String(chatData.result.id),promotionText(chatData.result.title,120),chatData.result.username||username).run();
+      await env.DB.prepare("UPDATE appnest_promotion_settings SET channel_id=?,channel_title=?,channel_username=?,channel_verified_at=datetime('now'),enabled=0,started_at=NULL,updated_at=datetime('now') WHERE id=1").bind(String(chatData.result.id),promotionText(chatData.result.title,120),chatData.result.username||"").run();
       await audit(env,userId,"promotion.channel.verify",String(chatData.result.id),"bot administrator verified; publishing remains disabled");
-      return json({success:true,bot_is_admin:true,enabled:false,channel:{title:promotionText(chatData.result.title,120),username:chatData.result.username||username},message:"Канал проверен и сохранён. Автопубликация пока выключена."});
+      return json({success:true,bot_is_admin:true,enabled:false,channel:{id:String(chatData.result.id),title:promotionText(chatData.result.title,120),username:chatData.result.username||""},message:"Канал проверен и сохранён. Автопубликация выключена — включи её отдельно после проверки."});
     }
     if(path==="/admin/promotion/settings"&&method==="PUT"){
       const b=await readJson(request);
@@ -1828,18 +1830,20 @@ async function handle(request, env) {
       return json({success:true,users:results});
     }
     if (path === "/admin/overview" && method === "GET") {
+      const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));return fallback;}};
+      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin overview query failed",String(error));return [];}};
       const [apps,users,downloads,feedback,allApps,ads,channels,frequency,mode] = await Promise.all([
-        env.DB.prepare("SELECT COUNT(*) n FROM appnest_apps WHERE status='published'").first(),
-        env.DB.prepare("SELECT COUNT(*) n FROM users").first(),
-        env.DB.prepare("SELECT COUNT(*) n FROM appnest_downloads").first(),
-        env.DB.prepare("SELECT id,user_id,message,created_at FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT id,title,description,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version FROM appnest_apps ORDER BY created_at DESC LIMIT 100").all(),
-        env.DB.prepare("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id").all(),
-        env.DB.prepare("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14").all(),
-        env.DB.prepare("SELECT value FROM appnest_settings WHERE key='subscription_mode'").first()
+        safeFirst("SELECT COUNT(*) n FROM appnest_apps WHERE status='published'",{n:0}),
+        safeFirst("SELECT COUNT(*) n FROM users",{n:0}),
+        safeFirst("SELECT COUNT(*) n FROM appnest_downloads",{n:0}),
+        safeAll("SELECT id,user_id,message,created_at,status FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50"),
+        safeAll("SELECT id,title,description,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version FROM appnest_apps ORDER BY created_at DESC LIMIT 100"),
+        safeAll("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50"),
+        safeAll("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id"),
+        safeAll("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14"),
+        safeFirst("SELECT value FROM appnest_settings WHERE key='subscription_mode'",{value:"all"})
       ]);
-      return json({success:true,apps_count:apps.n,users_count:users.n,downloads_count:downloads.n,feedback:feedback.results,apps:allApps.results,ads:ads.results,channels:channels.results,downloads_by_day:frequency.results,subscription_mode:mode?.value||"all"});
+      return json({success:true,apps_count:Number(apps.n)||0,users_count:Number(users.n)||0,downloads_count:Number(downloads.n)||0,feedback,apps:allApps,ads,channels,downloads_by_day:frequency,subscription_mode:mode?.value||"all"});
     }
     if (path === "/admin/apps/catalog" && method === "POST") {
       const b=await readJson(request),title=clean(b.title,100),description=clean(b.description,5000),developer=clean(b.developer,120),category=clean(b.category,80),version=clean(b.version,40);

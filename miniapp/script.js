@@ -756,7 +756,7 @@
       const day=byKey.pro_day,month=byKey.pro_30d;
       if($("#proDayPrice"))$("#proDayPrice").textContent=day?Number(day.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
       if($("#proMonthPrice"))$("#proMonthPrice").textContent=month?Number(month.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
-      $("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
+      $("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product||!catalog.can_pay;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
       const trial=$("#proTrialButton");if(trial){trial.hidden=!catalog.trial_available;trial.disabled=!catalog.trial_available;}
       if(statusHost){
         const entitlement=status.entitlement;

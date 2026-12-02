@@ -1005,12 +1005,16 @@ test("Stars payment webhook never activates an order that is absent or mismatche
   assert.equal(forged.status,403);
 });
 test("Stars trial and checkout require a Telegram identity, not a guest account", async () => {
-  const guest=await call("/auth/guest",{method:"POST",body:{}});
-  const cookie=guest.headers.get("set-cookie");
-  const token=decodeURIComponent(cookie.split(";")[0].split("=")[1]);
-  const trial=await call("/payments/trial",{method:"POST",headers:{Authorization:"Bearer "+token},body:{}});
+  const environment=env(),token="a".repeat(64),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT user_id,expires_at FROM appnest_auth_sessions"))return{bind:()=>({first:async()=>({user_id:"guest_test",expires_at:Math.floor(Date.now()/1000)+3600})})};
+    if(sql.includes("SELECT u.telegram_id,u.username"))return{bind:()=>({first:async()=>({telegram_id:"guest_test",username:"",first_name:"Guest",last_name:"",photo_url:"",email:""})})};
+    return original(sql);
+  };
+  const headers={Authorization:"Bearer "+token};
+  const trial=await call("/payments/trial",{method:"POST",headers,body:{},environment});
   assert.equal(trial.status,403);
-  const checkout=await call("/payments/create",{method:"POST",headers:{Authorization:"Bearer "+token},body:{product_key:"pro_day"}});
+  const checkout=await call("/payments/create",{method:"POST",headers,body:{product_key:"pro_day"},environment});
   assert.equal(checkout.status,403);
 });
 test("stage 3 admin analytics, autopilot and payment panels are admin-only", async () => {

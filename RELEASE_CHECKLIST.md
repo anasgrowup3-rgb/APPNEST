@@ -5,7 +5,8 @@ This checklist is a release gate, not a statement that production is currently a
 ## Repository and CI
 
 - [ ] The reviewed source is the latest `feat/appnest-stable-api` commit.
-- [ ] Existing PR #1 is open and Draft while work is under review.
+- [x] PR #1 was merged into `main` on 2026-11-24. Follow-up work remains on the existing `feat/appnest-stable-api` branch until separately reviewed.
+- [ ] Review and explicitly authorize promotion of follow-up branch commits before merging them into `main`.
 - [ ] GitHub Actions passes JavaScript/Python syntax checks, Worker tests and SQLite migration/frontend acceptance tests.
 - [ ] No secrets, local Wrangler files, test credentials or integration environment files are committed.
 
@@ -51,9 +52,11 @@ This checklist is a release gate, not a statement that production is currently a
 
 - [ ] Back up production D1 and document a rollback plan before any migration.
 - [ ] Review the exact production bindings, Worker variables/secrets, allowed origin, Telegram bot and R2 privacy configuration.
-- [ ] Obtain explicit user authorization before merging PR #1 or deploying Worker/Pages.
-- [ ] Keep production unchanged until the explicit authorization is received.
+- [ ] Obtain explicit user authorization before merging follow-up commits into `main` or deploying the Worker/production Pages site.
+- [ ] Keep production Worker, D1, R2 and user data unchanged until that authorization is received.
 
 ## Current known limits
+
+The feature-branch Pages preview intentionally uses the same-origin `/api` path and does not fall back to the production Worker. Until an isolated integration Worker is configured and explicitly supplied as the API base, API-backed actions in that preview cannot be treated as live integration tests.
 
 The repository CI runs local Worker handler tests and SQLite migration tests; it does not prove Cloudflare service integration. The real-service script requires a configured isolated Worker, D1, private R2 bucket, Telegram bot token and disposable Telegram channel/member fixtures. Android Chrome and Telegram WebView acceptance require a real device/client. No malware scanning service is included.

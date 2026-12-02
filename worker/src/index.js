@@ -1926,6 +1926,14 @@ async function handle(request, env) {
     if (path === "/admin/feedback" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT * FROM appnest_feedback ORDER BY created_at DESC LIMIT 200").all(); return json({success:true,feedback:results});
     }
+    if(path.startsWith("/admin/feedback/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["open","resolved"].includes(b.status))return fail("Укажите корректный статус обращения");
+      const changed=await env.DB.prepare("UPDATE appnest_feedback SET status=? WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta?.changes)return fail("Обращение не найдено",404);
+      await audit(env,userId,"feedback.status",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
     if (path === "/admin/audit" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT actor_id,action,target,details,created_at FROM appnest_admin_audit ORDER BY id DESC LIMIT 200").all(); return json({success:true,events:results});
     }

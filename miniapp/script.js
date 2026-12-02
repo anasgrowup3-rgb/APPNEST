@@ -545,8 +545,10 @@
         <p>${escapeHTML(app.category || "Приложение")}</p>
         <p>${escapeHTML(app.description || "")}</p>
         <div class="details-meta">
-          <span>Версия: ${escapeHTML(app.version || "—")}</span>
-          <span>Размер: ${escapeHTML(app.size || "—")}</span>
+          ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<span>Android: v${escapeHTML(app.version || "—")}</span>` : ""}
+          ${app.ios_version ? `<span>iOS: v${escapeHTML(app.ios_version)}</span>` : ""}
+          ${app.web_version ? `<span>Web: v${escapeHTML(app.web_version)}</span>` : ""}
+          ${app.size ? `<span>Размер APK: ${escapeHTML(app.size)}</span>` : ""}
         </div>
         ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать для Android</button>` : ""}
         ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ((Array.isArray(app.platforms)?app.platforms:[]).includes("ios") ? `<span class="app-platform-coming-soon">iOS-версия скоро появится</span>` : "")}

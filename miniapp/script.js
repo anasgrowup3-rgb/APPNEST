@@ -290,6 +290,20 @@
     setTimeout(() => item.remove(), 3200);
   }
 
+  // Telegram WebViews can be inconsistent with bubbling click handlers.
+  // Handle section navigation in the capture phase so taps on nested SVG/text
+  // elements cannot be swallowed by other page handlers.
+  document.addEventListener("click", event => {
+    const origin = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const button = origin?.closest("[data-page]");
+    if (!button) return;
+    const page = button.dataset.page;
+    if (!page || !$("#page-" + page)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    navigate(page);
+  }, true);
+
   function navigate(page) {
     const target = $(`#page-${page}`);
     if (!target) return;

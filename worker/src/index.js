@@ -1321,7 +1321,7 @@ async function handle(request, env) {
           else {
             const platforms=[...new Set(Array.isArray(data.platforms)?data.platforms:["android"])].filter(p=>["android","ios","web"].includes(p));
             const iosUrl=clean(data.ios_url,1000),webUrl=clean(data.web_url,1000);
-            if(platforms.includes("ios")&&!validHttpUrl(iosUrl))return fail("Для iOS укажите ссылку App Store или TestFlight");
+            if(platforms.includes("ios")&&iosUrl&&!validHttpUrl(iosUrl))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
             if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите HTTPS-ссылку");
             const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40)).run();
             session.app_id=ins.meta.last_row_id;
@@ -1710,7 +1710,7 @@ async function handle(request, env) {
       const iosUrl=clean(b.ios_url,1000),webUrl=clean(b.web_url,1000);
       if(!title||!description||!category||!platforms.length)return fail("Заполните название, описание, категорию и платформы");
       if(platforms.includes("android"))return fail("Для Android-загрузки используйте форму APK. iOS/Web можно добавить отдельно.");
-      if(platforms.includes("ios")&&!validHttpUrl(iosUrl))return fail("Для iOS укажите корректную ссылку App Store или TestFlight");
+      if(platforms.includes("ios")&&iosUrl&&!validHttpUrl(iosUrl))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
       if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите корректную HTTPS-ссылку");
       const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?)")
         .bind(title,description,developer,category,version,"published",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40)).run();
@@ -1759,7 +1759,7 @@ async function handle(request, env) {
       if(body.platforms!==undefined){
         const platforms=[...new Set(Array.isArray(body.platforms)?body.platforms:[])].filter(p=>["android","ios","web"].includes(p));
         if(!platforms.length)return fail("Выберите хотя бы одну платформу");
-        if(platforms.includes("ios")&&!validHttpUrl(body.ios_url||""))return fail("Для iOS укажите ссылку App Store или TestFlight");
+        if(platforms.includes("ios")&&body.ios_url&&!validHttpUrl(body.ios_url))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
         if(platforms.includes("web")&&!validHttpUrl(body.web_url||""))return fail("Для Web укажите HTTPS-ссылку");
         if(platforms.includes("android")){
           const existing=await env.DB.prepare("SELECT apk_key FROM appnest_apps WHERE id=?").bind(id).first();

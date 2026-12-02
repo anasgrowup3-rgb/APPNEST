@@ -1473,6 +1473,37 @@
   $("#addAppButton")?.addEventListener("click", adminAddAppForm);
 
   document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});
+
+  document.addEventListener("change", event => {
+    if (event.target.id !== "promotionEnabled") return;
+    const toggle = event.target;
+    toggle.disabled = true;
+    request("/admin/promotion/settings", { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) })
+      .then(() => toast(toggle.checked ? "Автопубликация включена" : "Автопубликация остановлена"))
+      .catch(error => { toggle.checked = !toggle.checked; toast(error.message || "Не удалось изменить настройку"); })
+      .finally(() => { toggle.disabled = false; });
+  });
+
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    if (form.id !== "promotionChannelForm") return;
+    event.preventDefault();
+    const button = form.querySelector("button");
+    const result = $("#promotionResult");
+    button.disabled = true;
+    request("/admin/promotion/channel/verify", {
+      method: "POST",
+      body: JSON.stringify({ channel: new FormData(form).get("channel") })
+    }).then(data => {
+      if (result) result.textContent = data.message || "Канал проверен. Публикация выключена.";
+      toast("Канал APPNEST проверен");
+      return loadAdmin().then(() => document.querySelector('[data-extra-tab="promotion"]')?.click());
+    }).catch(error => {
+      if (result) result.textContent = error.message || "Не удалось проверить канал";
+      toast(error.message || "Ошибка проверки канала");
+    }).finally(() => { button.disabled = false; });
+  });
+
   $("#languageSelect")?.addEventListener("change", event => {
     setLanguage(event.target.value);
   });

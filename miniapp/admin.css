@@ -76,3 +76,34 @@
 #creatorRewardForm input,#creatorRewardForm select,#courseForm input,#courseForm select,#courseForm textarea{width:100%;min-width:0;border:1px solid var(--border);border-radius:10px;padding:11px;background:var(--surface-2);color:var(--text);font:inherit}
 #creatorRewardForm small,#developerAnalyticsSummary small{color:var(--muted)}
 @media(max-width:480px){.course-card .admin-actions{width:100%;justify-content:space-between}.course-card .admin-actions button,.course-card .admin-actions a{white-space:normal}}
+
+
+/* Admin comfort pass: clearer hierarchy, roomier touch targets and mobile navigation */
+#page-admin{padding-left:2px;padding-right:2px}
+#page-admin .admin-tabs,#adminExtras .admin-tabs{position:sticky;top:8px;z-index:12;gap:8px;padding:7px;margin:0 0 18px;background:rgba(16,15,25,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 22px #0003}
+#page-admin .admin-tab,#adminExtras .admin-tabs button{min-height:42px;padding:0 15px;font-size:12px}
+#page-admin .admin-panel{padding:4px 0 22px}
+#page-admin .admin-app-row,#adminExtras [data-extra-panel],#adminAnalytics{padding:18px;margin-bottom:15px;border-radius:20px}
+#adminExtras [data-extra-panel] h3,#adminAnalytics h3{font-size:16px;line-height:1.35;margin:7px 0 15px}
+#adminExtras [data-extra-panel] p{font-size:12px;line-height:1.7;margin:8px 0 14px}
+#adminExtras form{gap:12px;margin:16px 0 20px}
+#adminExtras form input,#adminExtras form select,#adminExtras form textarea,#adminExtras [data-extra-panel] select{min-height:48px;padding:12px 14px;font-size:13px;border-radius:13px}
+#adminExtras form textarea{min-height:110px;line-height:1.55}
+#adminExtras [data-extra-panel] label{font-size:12px;line-height:1.5;margin:13px 0}
+#adminExtras .admin-data-row{gap:14px;padding:15px 0}
+#adminExtras .admin-data-row strong{font-size:12px;line-height:1.45}
+#adminExtras .admin-data-row small{font-size:10px;line-height:1.6}
+#adminExtras .admin-data-row button,#page-admin .admin-actions button{min-height:40px;padding:9px 13px;font-size:11px}
+#adminExtras .admin-section-heading{padding:8px 2px 12px}
+#adminExtras .admin-section-heading h2{font-size:25px;line-height:1.25;margin:8px 0}
+#adminExtras .admin-section-heading p{font-size:12px;line-height:1.65;max-width:58ch}
+#page-admin .full-button{min-height:52px;font-size:13px;margin-bottom:18px}
+#adminExtras [data-extra-panel] hr{margin:22px 0}
+#adminExtras [data-extra-panel][hidden]{display:none!important}
+@media(max-width:480px){
+  #page-admin>.admin-tabs,#adminExtras .admin-tabs{top:4px;margin-left:-2px;margin-right:-2px}
+  #adminExtras [data-extra-panel]{padding:15px}
+  #adminExtras .admin-data-row{gap:10px}
+  #adminExtras .admin-data-row .admin-actions{width:100%;gap:8px}
+  #adminExtras .admin-data-row button{flex:1 1 auto}
+}

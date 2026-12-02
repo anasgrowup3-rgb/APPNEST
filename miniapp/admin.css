@@ -130,3 +130,17 @@
 #page-admin .admin-feedback p{font-size:13px;line-height:1.65}
 #page-admin .admin-feedback button{min-height:40px;padding:9px 13px;border-radius:11px;background:#252541;color:#d7d0ff}
 @media(max-width:480px){#adminExtras{padding:12px}#adminExtras [data-extra-panel]{padding:14px}#adminExtras .admin-extra-tabs{flex-wrap:nowrap}#adminExtras .admin-data-row .admin-actions{width:100%}#adminExtras .admin-data-row button{flex:1 1 100px}}
+
+/* Admin tabs: enforce hidden state and provide a readable empty-data view. */
+#page-admin .admin-panel[hidden],#adminExtras [data-extra-panel][hidden]{display:none!important}
+#page-admin>.admin-tabs{position:sticky;top:68px;z-index:20;scroll-snap-type:x proximity}
+#page-admin .admin-tab,#adminExtras [data-extra-tab]{scroll-snap-align:start;touch-action:pan-x}
+#page-admin #adminStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#page-admin #adminStats .stat-card{min-width:0;border:1px solid rgba(183,164,255,.13);border-radius:15px;background:linear-gradient(145deg,#1a1b2b,#111522)}
+#page-admin #adminAnalytics .admin-metric-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+#page-admin #adminAnalytics .admin-metric-grid p{margin:0;padding:13px;border:1px solid rgba(183,164,255,.12);border-radius:13px;background:#141827;font-size:11px;color:#aeb8cc}
+#page-admin #adminAnalytics .admin-metric-grid strong{display:block;margin-top:5px;color:#f4f2ff;font-size:21px}
+#page-admin .admin-empty{padding:15px;border:1px dashed rgba(183,164,255,.2);border-radius:13px;color:#9ea9bf;line-height:1.6}
+#page-admin .admin-load-error{display:grid;gap:8px;padding:15px;border:1px solid rgba(255,177,120,.22);border-radius:14px;background:rgba(130,75,40,.1);color:#e7c4a8}
+#page-admin .admin-load-error button{min-height:40px;border-radius:10px;padding:8px 12px;background:#29243a;color:#e7dcff}
+@media(max-width:480px){#page-admin #adminStats{grid-template-columns:repeat(2,minmax(0,1fr))}#page-admin>.admin-tabs{top:60px}#page-admin #adminAnalytics .admin-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -1135,7 +1135,11 @@
       host.append(article);
     };
     const courseList=$("#adminCoursesList");
-    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[{label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}}]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
+    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
+      {label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}},
+      {label:"Изменить",data:{courseEdit:String(x.id),title:x.title,summary:x.summary||"",description:x.description||"",category:x.category||"general",level:x.level||"beginner",language:x.language||"ru",priceStars:String(x.price_stars||0),coverUrl:x.cover_url||"",contentUrl:x.content_url||""}},
+      {label:"Удалить",data:{courseDelete:String(x.id)}}
+    ]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
     const enrollments=$("#adminCourseEnrollments");
     if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?[{label:"Подтвердить оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
     const rewardsList=$("#adminCreatorRewardsList");
@@ -1584,6 +1588,14 @@
         .catch(e=>{toast(e.message);courseEnroll.disabled=false;});
       return;
     }
+    const courseEdit=event.target.closest("[data-course-edit]");
+    if(courseEdit){
+      openModal('<h2>Изменить курс</h2><form id="courseEditForm"><input type="hidden" name="id" value="'+escapeHTML(courseEdit.dataset.courseEdit)+'"><label>Название<input name="title" maxlength="140" required value="'+escapeHTML(courseEdit.dataset.title||"")+'"></label><label>Краткое описание<input name="summary" maxlength="300" required value="'+escapeHTML(courseEdit.dataset.summary||"")+'"></label><label>Описание<textarea name="description" maxlength="5000" required>'+escapeHTML(courseEdit.dataset.description||"")+'</textarea></label><label>Категория<input name="category" maxlength="60" value="'+escapeHTML(courseEdit.dataset.category||"general")+'"></label><label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label><label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label><label>Цена в Stars<input name="price_stars" type="number" min="0" max="10000" step="1" value="'+Number(courseEdit.dataset.priceStars||0)+'" required></label><label>Обложка HTTPS<input name="cover_url" type="url" value="'+escapeHTML(courseEdit.dataset.coverUrl||"")+'"></label><label>Материалы HTTPS<input name="content_url" type="url" value="'+escapeHTML(courseEdit.dataset.contentUrl||"")+'" required></label><button class="primary-button full-button">Сохранить курс</button></form>');
+      const form=$("#courseEditForm");if(form){form.elements.level.value=courseEdit.dataset.level||"beginner";form.elements.language.value=courseEdit.dataset.language||"ru";}
+      return;
+    }
+    const courseDelete=event.target.closest("[data-course-delete]");
+    if(courseDelete){if(confirm("Удалить курс и связанные записи? Доступ к материалам будет закрыт."))request("/admin/courses/"+courseDelete.dataset.courseDelete,{method:"DELETE"}).then(()=>{toast("Курс удалён");loadAdmin();}).catch(e=>toast(e.message));return;}
     const courseStatus=event.target.closest("[data-course-status]");
     if(courseStatus){request("/admin/courses/"+courseStatus.dataset.courseStatus,{method:"PATCH",body:JSON.stringify({status:courseStatus.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const courseEnrollment=event.target.closest("[data-course-enrollment]");
@@ -1847,6 +1859,12 @@
       event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.claimed_views=Number(d.claimed_views);
       const button=form.querySelector("button");button.disabled=true;
       request("/developer/creator-rewards",{method:"POST",body:JSON.stringify(d)}).then(result=>{toast(result.message||"Заявка отправлена");form.reset();loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось отправить видео")).finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="courseEditForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));const id=Number(d.id);delete d.id;d.price_stars=Number(d.price_stars);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/courses/"+id,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();toast("Курс обновлён");loadAdmin();}).catch(e=>toast(e.message||"Не удалось сохранить курс")).finally(()=>{button.disabled=false;});
+      return;
     }
     if(form.id==="courseForm"){
       event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_stars=Number(d.price_stars||0);d.price_usd=0;

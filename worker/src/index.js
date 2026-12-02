@@ -684,10 +684,10 @@ async function handle(request, env) {
       return json({success:true});
     }
     if(path==="/admin/growth/partners"&&method==="POST"){
-      const b=await readJson(request),name=clean(b.name,120),contact=clean(b.contact_url,500),notes=clean(b.notes,1000);
+      const b=await readJson(request),name=clean(b.name,120),contact=clean(b.contact_url,500),notes=clean(b.notes,1000),permission= b.permission_confirmed===true;
       if(!name)return fail("Укажите имя партнёра");
       if(contact){try{if(new URL(contact).protocol!=="https:")return fail("Контактная ссылка должна использовать HTTPS");}catch{return fail("Некорректная контактная ссылка");}}
-      const created=await env.DB.prepare("INSERT INTO appnest_growth_partners(name,contact_url,notes) VALUES(?,?,?)").bind(name,contact,notes).run();
+      const created=await env.DB.prepare("INSERT INTO appnest_growth_partners(name,contact_url,notes,permission_confirmed) VALUES(?,?,?,?)").bind(name,contact,notes,permission?1:0).run();
       await audit(env,userId,"growth.partner.create",String(created.meta?.last_row_id||""));
       return json({success:true,id:created.meta?.last_row_id,status:"prospect",permission_confirmed:false},201);
     }

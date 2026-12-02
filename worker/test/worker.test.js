@@ -1054,3 +1054,9 @@ test("verified Telegram successful_payment activates Pro once and deduplicates w
   assert.equal((await retry.json()).duplicate,true);
   assert.equal(state.entitlements,1);
 });
+
+test("authenticated users can release an unpaid Stars invoice after cancelling checkout", async () => {
+  const response=await call("/payments/cancel",{method:"POST",initData:signedInitData(424242),body:{}});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).cancelled,true);
+});

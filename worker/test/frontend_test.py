@@ -139,7 +139,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("adminRetry", JS)
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
-        self.assertIn("./admin.css?v=appnest-admin-v4-multiplatform", HTML)
+        self.assertIn("./admin.css?v=appnest-admin-v5-comfort", HTML)
         self.assertIn("script.js?v=appnest-v12-multiplatform", HTML)
         self.assertIn("style.css?v=appnest-v9-multiplatform", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)

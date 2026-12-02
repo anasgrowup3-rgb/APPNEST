@@ -745,10 +745,10 @@
     try{
       const data=await request("/courses?language="+encodeURIComponent(state.language));
       host.innerHTML=(data.courses||[]).map(course=>{
-        const paid=Number(course.price_usd)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending";
+        const paid=Number(course.price_usd)>0, stars=Number(course.price_stars)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending"&&course.payment_status!=="paid"&&!stars;
         const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";
-        const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
-        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+'</small></div><div class="admin-actions"><span class="course-price">'+(paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'</div></article>';
+        const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(stars?"Купить · "+Number(course.price_stars)+" ⭐":paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
+        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+'</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'</div></article>';
       }).join("")||'<p class="admin-empty">Курсы пока не опубликованы. Загляни позже.</p>';
       applyTranslations(host);
     }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
@@ -994,6 +994,7 @@
       extra.className = "admin-extras";
       $("#page-admin").append(extra);
     }
+    const activeExtraTab = extra.querySelector("[data-extra-tab].active")?.dataset.extraTab || "courses";
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо — сбой одного не блокирует остальные.</p></div>
       <div class="admin-tabs admin-extra-tabs">
@@ -1113,7 +1114,17 @@
   ${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+escapeHTML(p.payment_ref||p.id)+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
 </section>`;
 
-    extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена USD (0 = бесплатно)<input name=\"price_usd\" type=\"number\" min=\"0\" max=\"10000\" step=\"0.01\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
+    extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена в Telegram Stars (0 = бесплатно)<input name=\"price_stars\" type=\"number\" min=\"0\" max=\"10000\" step=\"1\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
+    const selectAdminExtraTab = key => {
+      const selected = extra.querySelector('[data-extra-tab="' + key + '"]') ? key : "courses";
+      extra.querySelectorAll("[data-extra-tab]").forEach(button => {
+        const active = button.dataset.extraTab === selected;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      extra.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = panel.dataset.extraPanel !== selected; });
+    };
+    selectAdminExtraTab(activeExtraTab);
     const addAdminRow=(host,title,meta,actions=[],href="")=>{
       const article=document.createElement("article");article.className="admin-data-row";
       const info=document.createElement("div"),strong=document.createElement("strong"),small=document.createElement("small");
@@ -1124,9 +1135,9 @@
       host.append(article);
     };
     const courseList=$("#adminCoursesList");
-    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[{label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}}]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
+    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[{label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}}]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
     const enrollments=$("#adminCourseEnrollments");
-    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),"$"+Number(x.price_usd||0).toFixed(2)+" · "+x.status+" · "+x.payment_status,x.status==="pending"?[{label:"Подтвердить оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
+    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?[{label:"Подтвердить оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
     const rewardsList=$("#adminCreatorRewardsList");
     if(rewardsList){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
     applyTranslations(extra);
@@ -1556,11 +1567,27 @@
       return;
     }
     const courseEnroll=event.target.closest("[data-course-enroll]");
-    if(courseEnroll){courseEnroll.disabled=true;request("/courses/"+courseEnroll.dataset.courseEnroll+"/enroll",{method:"POST",body:JSON.stringify({})}).then(d=>{toast(d.message||"Заявка отправлена");loadCourses();}).catch(e=>toast(e.message)).finally(()=>{courseEnroll.disabled=false;});return;}
+    if(courseEnroll){
+      courseEnroll.disabled=true;
+      request("/courses/"+courseEnroll.dataset.courseEnroll+"/enroll",{method:"POST",body:JSON.stringify({})})
+        .then(async d=>{
+          if(d.invoice_url){
+            if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST внутри Telegram, чтобы оплатить курс Stars.");courseEnroll.disabled=false;return;}
+            tg.openInvoice(d.invoice_url,async status=>{
+              if(status==="paid"){toast("Оплата подтверждена. Курс открыт!");await loadCourses();}
+              else if(status==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Оплата отменена.");await loadCourses();}
+              else if(status==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Не удалось завершить оплату.");await loadCourses();}
+              courseEnroll.disabled=false;
+            });
+          }else{toast(d.message||"Вы записаны на курс");await loadCourses();courseEnroll.disabled=false;}
+        })
+        .catch(e=>{toast(e.message);courseEnroll.disabled=false;});
+      return;
+    }
     const courseStatus=event.target.closest("[data-course-status]");
     if(courseStatus){request("/admin/courses/"+courseStatus.dataset.courseStatus,{method:"PATCH",body:JSON.stringify({status:courseStatus.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const courseEnrollment=event.target.closest("[data-course-enrollment]");
-    if(courseEnrollment){const body=courseEnrollment.dataset.action==="paid"?{payment_status:"paid"}:{status:"rejected"};if(confirm(body.payment_status?"Подтвердить оплату и открыть курс?":"Отклонить заявку?"))request("/admin/course-enrollments/"+courseEnrollment.dataset.courseEnrollment,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if(courseEnrollment){const body=courseEnrollment.dataset.action==="paid"?{payment_status:"paid"}:{status:"rejected"};if(confirm(body.payment_status?"Подтвердить вручную проверенную оплату?":"Отклонить заявку?"))request("/admin/course-enrollments/"+courseEnrollment.dataset.courseEnrollment,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const creatorReview=event.target.closest("[data-creator-review]");
     if(creatorReview){const status=creatorReview.dataset.status,body={status,admin_notes:prompt("Комментарий модератора (необязательно)","")||""};if(status==="approved"){const views=Number(prompt("Подтверждённые просмотры по статистике платформы","500"));if(!Number.isSafeInteger(views)||views<500){toast("Для награды нужно минимум 500 просмотров");return;}body.verified_views=views;}if(confirm(status==="approved"?"Подтвердить просмотры и выдать бесплатное продвижение?":"Отклонить заявку Creator Rewards?"))request("/admin/creator-rewards/"+creatorReview.dataset.creatorReview,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const sponsorPaid=event.target.closest("[data-sponsor-paid]");
@@ -1628,6 +1655,20 @@
     if(userBlock){request("/admin/users/"+userBlock.dataset.userBlock,{method:"PATCH",body:JSON.stringify({blocked:userBlock.dataset.blocked==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const feedbackResolve=event.target.closest("[data-feedback-resolve]");
     if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const extraTab = event.target.closest("[data-extra-tab]");
+    if (extraTab) {
+      const host = $("#adminExtras");
+      if (host) {
+        host.querySelectorAll("[data-extra-tab]").forEach(button => {
+          const active = button === extraTab;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        host.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = panel.dataset.extraPanel !== extraTab.dataset.extraTab; });
+      }
+      return;
+    }
+    if (event.target.closest("[data-admin-retry]")) { loadAdmin(); return; }
     const adminTab = event.target.closest("[data-admin-tab]");
     if (adminTab) {
       $$(".admin-tab").forEach(el => el.classList.toggle("active", el === adminTab));
@@ -1808,7 +1849,7 @@
       request("/developer/creator-rewards",{method:"POST",body:JSON.stringify(d)}).then(result=>{toast(result.message||"Заявка отправлена");form.reset();loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось отправить видео")).finally(()=>{button.disabled=false;});
     }
     if(form.id==="courseForm"){
-      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_usd=Number(d.price_usd);
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_stars=Number(d.price_stars||0);d.price_usd=0;
       const button=form.querySelector("button");button.disabled=true;
       request("/admin/courses",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Курс создан");form.reset();loadAdmin();}).catch(e=>toast(e.message||"Не удалось создать курс")).finally(()=>{button.disabled=false;});
     }

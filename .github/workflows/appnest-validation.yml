@@ -24,7 +24,7 @@ jobs:
       - name: Isolated integration Worker health
         run: |
           response="$(curl --fail --silent --show-error --retry 5 --retry-delay 3 https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health)"
-          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("success") is True and d.get("status") == "online" and d.get("storage") is True, d; print("Integration Worker online; D1 and R2 bindings detected")' "$response"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("success") is True and d.get("status") == "online" and d.get("checks") == {"d1": True, "r2": True}, d; print("Integration Worker online; read-only D1 query and R2 list succeeded")' "$response"
       - name: Worker tests
         working-directory: worker
         run: npm test

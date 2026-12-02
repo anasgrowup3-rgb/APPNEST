@@ -316,6 +316,9 @@
       : `<span>${escapeHTML((app.title || "A").charAt(0).toUpperCase())}</span>`;
 
     const favorite = state.favorites.has(String(id));
+    const platforms=Array.isArray(app.platforms)&&app.platforms.length?app.platforms:["android"];
+    const platformLabels={android:"Android",ios:"iPhone",web:"Web"};
+    const platformBadges=platforms.map(p=>'<span class="app-platform-badge">'+platformLabels[p]+'</span>').join("");
 
     return `
       <article class="app-card" data-app-id="${id}">
@@ -328,6 +331,7 @@
               ${escapeHTML(app.category || "Приложение")}
               ${app.version ? " · v" + escapeHTML(app.version) : ""}
             </span>
+            <span class="app-platforms">${platformBadges}</span>
           </div>
         </button>
         <button class="favorite-button ${favorite ? "active" : ""}"
@@ -544,9 +548,9 @@
           <span>Версия: ${escapeHTML(app.version || "—")}</span>
           <span>Размер: ${escapeHTML(app.size || "—")}</span>
         </div>
-        <button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">
-          Скачать приложение
-        </button>
+        ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") && app.apk_key!=="" ? `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать для Android</button>` : ""}
+        ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ""}
+        ${app.web_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.web_url)}" target="_blank" rel="noopener noreferrer">Открыть Web-версию ↗</a>` : ""}
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
           ${state.favorites.has(String(app.id ?? app.code)) ? "Убрать из избранного" : "В избранное"}
         </button>
@@ -1147,7 +1151,16 @@
         <label>Version code<input name="version_code" type="number" min="1" required></label>
         <label>Минимальный Android<input name="min_android" placeholder="8.0"></label>
         <label>Описание обновления<textarea name="release_notes" maxlength="2000"></textarea></label>
-        <label>APK-файл<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive" required></label>
+        <fieldset class="platform-picker"><legend>Платформы</legend>
+          <label><input type="checkbox" name="platforms" value="android" checked> Android</label>
+          <label><input type="checkbox" name="platforms" value="ios"> iPhone / iOS</label>
+          <label><input type="checkbox" name="platforms" value="web"> Web</label>
+        </fieldset>
+        <label>Ссылка App Store / TestFlight<input name="ios_url" type="url" placeholder="https://apps.apple.com/… или https://testflight.apple.com/…"></label>
+        <label>Версия iOS<input name="ios_version" maxlength="40" placeholder="1.0.0"></label>
+        <label>Ссылка Web<input name="web_url" type="url" placeholder="https://example.com"></label>
+        <label>Версия Web<input name="web_version" maxlength="40"></label>
+        <label>APK-файл (нужен, если выбрана Android)<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
         <label>Иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
@@ -1162,10 +1175,20 @@
     const button=form.querySelector('button[type="submit"]');if(button)button.disabled=true;
     const status=$("#uploadStatus");if(status)status.hidden=false;
     try{
+      const platforms=data.getAll("platforms");
+      const iosUrl=String(data.get("ios_url")||"").trim(),webUrl=String(data.get("web_url")||"").trim();
+      if(!platforms.length)throw new Error("Выберите хотя бы одну платформу");
+      if(platforms.includes("ios")&&!/^https?:\\/\\//i.test(iosUrl))throw new Error("Для iOS укажите ссылку App Store или TestFlight");
+      if(platforms.includes("web")&&!/^https?:\\/\\//i.test(webUrl))throw new Error("Для Web укажите HTTPS-ссылку");
+      if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size))throw new Error("Для Android выберите APK-файл");
       if(!form.dataset.appId){
-        if(!(apk instanceof File)||!apk.size)throw new Error("Выберите APK-файл");
-        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category")}},setUploadProgress);
-        form.dataset.appId=String(result.app_id);
+        if(platforms.includes("android")){
+          const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")}},setUploadProgress);
+          form.dataset.appId=String(result.app_id);
+        }else{
+          const result=await request("/admin/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")})});
+          form.dataset.appId=String(result.id);
+        }
       }
       const appId=Number(form.dataset.appId);
       const media=[[icon,"icon"],[banner,"banner"],...screens.map(file=>[file,"screenshot"])];
@@ -1550,6 +1573,15 @@
       <label>Описание<textarea name="description" maxlength="5000">${escapeHTML(editApp.dataset.description)}</textarea></label>
       <label>Категория<select name="category">${(state.categories||[]).map(c=>`<option value="${escapeHTML(c.slug)}" ${c.slug===editApp.dataset.category?"selected":""}>${escapeHTML(c.title)}</option>`).join("")}</select></label>
       <label>Разработчик<input name="developer" value="${escapeHTML(editApp.dataset.developer)}" maxlength="120"></label>
+      <fieldset class="platform-picker"><legend>Платформы</legend>
+        <label><input type="checkbox" name="platforms" value="android" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("android")?"checked":""}> Android</label>
+        <label><input type="checkbox" name="platforms" value="ios" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("ios")?"checked":""}> iPhone / iOS</label>
+        <label><input type="checkbox" name="platforms" value="web" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("web")?"checked":""}> Web</label>
+      </fieldset>
+      <label>Ссылка App Store / TestFlight<input name="ios_url" type="url" value="${escapeHTML(editApp.dataset.iosUrl||"")}"></label>
+      <label>Версия iOS<input name="ios_version" value="${escapeHTML(editApp.dataset.iosVersion||"")}"></label>
+      <label>Ссылка Web<input name="web_url" type="url" value="${escapeHTML(editApp.dataset.webUrl||"")}"></label>
+      <label>Версия Web<input name="web_version" value="${escapeHTML(editApp.dataset.webVersion||"")}"></label>
       <p>Версия APK изменяется через «Обновить APK».</p>
       <label>Новая иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Новый баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -1736,7 +1768,7 @@
     }
 
     const form=event.target;
-    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
+    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),platforms:data.getAll("platforms"),ios_url:data.get("ios_url"),ios_version:data.get("ios_version"),web_url:data.get("web_url"),web_version:data.get("web_version")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
     if(form.id==="updateApkForm"){event.preventDefault();const d=new FormData(form),file=d.get("apk"),button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");status.hidden=false;uploadFileMultipart(file,"apk",{app_id:Number(form.dataset.appId),version:d.get("version"),version_code:Number(d.get("version_code")),min_android:d.get("min_android"),release_notes:d.get("release_notes")},setUploadProgress).then(()=>{closeModal();toast("Обновление загружено");loadAdmin();loadApps();}).catch(e=>{status.textContent="Ошибка: "+e.message+" · Нажмите повторить";button.disabled=false;button.textContent="Повторить загрузку";toast(e.message);});}
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}

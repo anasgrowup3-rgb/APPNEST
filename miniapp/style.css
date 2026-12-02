@@ -1692,3 +1692,16 @@ button.ad-card{width:100%;font:inherit;text-align:left;cursor:pointer;appearance
 .platform-picker input{accent-color:var(--purple)}
 
 .app-platform-coming-soon{display:block;margin:10px 0;padding:12px;border:1px dashed rgba(169,156,255,.45);border-radius:12px;color:#c9b8ff;text-align:center;font-weight:700}
+
+
+/* Promotion ribbon and more breathable cards */
+.app-icon{position:relative}
+.app-promo-ribbon{position:absolute;top:5px;left:-17px;z-index:2;display:block;width:62px;padding:3px 0;text-align:center;transform:rotate(-42deg);transform-origin:center;background:linear-gradient(90deg,#ffbd65,#ff7c57);color:#24120b;font-size:7px;line-height:1.2;font-weight:950;letter-spacing:.55px;box-shadow:0 2px 8px #0005;pointer-events:none}
+.app-promo-badge{display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:7px;background:rgba(255,164,91,.13);color:#ffbd85;font-size:9px;line-height:1.35;font-weight:800;letter-spacing:.1px}
+.app-card{gap:12px;padding:15px}
+.app-card-main{gap:14px}
+.app-card-info h3{line-height:1.4;margin-bottom:7px}
+.app-card-info p{line-height:1.6;font-size:12px}
+.app-meta{margin-top:9px;line-height:1.45}
+.app-platforms{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+@media(max-width:360px){.app-card{padding:12px;gap:8px}.app-card-main{gap:10px}.app-icon{width:52px;height:52px;flex-basis:52px}}

@@ -317,12 +317,12 @@ async function mediaObject(env,key) {
 function isTelegramUserId(value){return /^\d{5,15}$/.test(String(value||""));}
 async function ensurePromotionProducts(env){
   const products=[
-    ["promo_featured_7","Продвижение · Главная · 7 дней","Поднять приложение в главной подборке APPNEST на 7 дней",100,168],
-    ["promo_featured_30","Продвижение · Главная · 30 дней","Поднять приложение в главной подборке APPNEST на 30 дней",300,720],
-    ["promo_category_7","Продвижение · Категория · 7 дней","Поднять приложение в категории APPNEST на 7 дней",50,168],
-    ["promo_category_30","Продвижение · Категория · 30 дней","Поднять приложение в категории APPNEST на 30 дней",150,720]
+    ["promo_featured_7","Продвижение · Главная · 7 дней","Поднять приложение в главной подборке APPNEST на 7 дней",100,7],
+    ["promo_featured_30","Продвижение · Главная · 30 дней","Поднять приложение в главной подборке APPNEST на 30 дней",300,30],
+    ["promo_category_7","Продвижение · Категория · 7 дней","Поднять приложение в категории APPNEST на 7 дней",50,7],
+    ["promo_category_30","Продвижение · Категория · 30 дней","Поднять приложение в категории APPNEST на 30 дней",150,30]
   ];
-  for(const p of products)await env.DB.prepare("INSERT OR IGNORE INTO appnest_pro_products(product_key,title,description,price_stars,duration_hours,active,updated_at) VALUES(?,?,?,?,?,1,datetime('now'))").bind(...p).run();
+  for(const p of products)await env.DB.prepare("INSERT OR IGNORE INTO appnest_promotion_products(product_key,title,description,price_stars,duration_days,active,updated_at) VALUES(?,?,?,?,?,1,datetime('now'))").bind(...p).run();
 }
 async function activeProEntitlement(env,userId){
   return await env.DB.prepare("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
@@ -588,7 +588,9 @@ async function handle(request, env) {
     const event=safeJson(body,null),q=event&&event.pre_checkout_query,payload=clean(q&&q.invoice_payload,128),tgId=String(q&&q.from&&q.from.id||"");
     if(!q||!q.id||!isTelegramUserId(tgId)||q.currency!=="XTR")return json({ok:false,reason:"invalid_checkout"});
     const order=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
-    return json({ok:!!order,reason:order?"ready":"order_not_found_or_expired"});
+    const promotionOrder=order?null:await env.DB.prepare("SELECT id FROM appnest_promotion_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    const valid=!!(order||promotionOrder);
+    return json({ok:valid,reason:valid?"ready":"order_not_found_or_expired"});
   }
   if(path==="/telegram/payments-webhook"&&method==="POST"){
     if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
@@ -602,7 +604,25 @@ async function handle(request, env) {
     const seen=await env.DB.prepare("SELECT update_id FROM appnest_payment_webhook_updates WHERE update_id=?").bind(event.update_id).first();
     if(seen)return json({success:true,duplicate:true});
     const order=await env.DB.prepare("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
-    if(!order||String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
+    if(!order){
+      const promoOrder=await env.DB.prepare("SELECT id,promotion_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_promotion_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
+      if(!promoOrder||String(promoOrder.user_id)!==tgId||Number(promoOrder.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
+      const alreadyPaid=promoOrder.status==="paid"&&promoOrder.telegram_charge_id===String(payment.telegram_payment_charge_id);
+      if(promoOrder.status==="paid"&&!alreadyPaid)return fail("Payment charge ID does not match the stored receipt",409);
+      if(promoOrder.status!=="pending"&&!alreadyPaid)return fail("Promotion payment order is not pending",409);
+      if(!alreadyPaid){
+        const claimed=await env.DB.prepare("UPDATE appnest_promotion_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
+          .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),promoOrder.id,tgId,Number(payment.total_amount)).run();
+        if(!claimed.meta?.changes)return fail("Promotion payment was already processed or does not match",409);
+      }
+      const promotion=await env.DB.prepare("SELECT id,owner_id FROM appnest_app_promotions WHERE id=?").bind(promoOrder.promotion_id).first();
+      if(!promotion||String(promotion.owner_id)!==tgId)return fail("Promotion order does not belong to this user",409);
+      await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='paid',updated_at=datetime('now') WHERE id=? AND owner_id=?").bind(promoOrder.promotion_id,tgId).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+      await audit(env,tgId,"promotion.stars.success",String(promoOrder.promotion_id),String(payment.total_amount)+" XTR");
+      return json({success:true,activated:true,promotion:true,awaiting_admin_approval:true});
+    }
+    if(String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
     const prior=await env.DB.prepare("SELECT id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
     const alreadyPaid=prior&&prior.status==="paid"&&prior.telegram_charge_id===String(payment.telegram_payment_charge_id);
     if(prior&&prior.status==="paid"&&!alreadyPaid)return fail("Payment charge ID does not match the stored receipt",409);
@@ -614,17 +634,6 @@ async function handle(request, env) {
       const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
         .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
       if(!claimed.meta||!claimed.meta.changes)return fail("Payment was already processed or does not match",409);
-    }
-    const paymentProduct=await env.DB.prepare("SELECT product_key,duration_hours FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
-    if(paymentProduct?.product_key?.startsWith("promo_")){
-      const promotionId=Number(String(payment.invoice_payload||"").split(":")[2]);
-      if(!Number.isSafeInteger(promotionId)||promotionId<1)return fail("Promotion payment reference is invalid",409);
-      const promotion=await env.DB.prepare("SELECT id,owner_id,duration_days FROM appnest_app_promotions WHERE id=?").bind(promotionId).first();
-      if(!promotion||String(promotion.owner_id)!==tgId)return fail("Promotion order does not belong to this user",409);
-      await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='paid',updated_at=datetime('now') WHERE id=? AND owner_id=?").bind(promotionId,tgId).run();
-      await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
-      await audit(env,tgId,"promotion.stars.success",String(promotionId),String(payment.total_amount)+" XTR");
-      return json({success:true,activated:true,promotion:true,awaiting_admin_approval:true});
     }
     const product=await env.DB.prepare("SELECT duration_hours FROM appnest_pro_products WHERE product_key=(SELECT product_key FROM appnest_pro_payments WHERE id=?)").bind(order.id).first();
     if(!product)return fail("Payment product is unavailable",409);
@@ -815,8 +824,8 @@ async function handle(request, env) {
   }
   if(path==="/developer/promotions"&&method==="GET"){
     await ensurePromotionProducts(env);
-    const {results=[]}=await env.DB.prepare("SELECT p.id,p.app_id,a.title,p.placement,p.duration_days,p.price_usd,p.status,p.payment_status,p.starts_at,p.ends_at,p.created_at,(SELECT amount_stars FROM appnest_pro_payments sp WHERE sp.invoice_payload LIKE 'appnest:promo:'||p.id||':%' ORDER BY sp.id DESC LIMIT 1) price_stars FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id WHERE p.owner_id=? ORDER BY p.id DESC LIMIT 50").bind(userId).all();
-    const prices=await env.DB.prepare("SELECT product_key,price_stars,active FROM appnest_pro_products WHERE product_key LIKE 'promo_%'").all();
+    const {results=[]}=await env.DB.prepare("SELECT p.id,p.app_id,a.title,p.placement,p.duration_days,p.price_usd,p.status,p.payment_status,p.starts_at,p.ends_at,p.created_at,(SELECT amount_stars FROM appnest_promotion_payments sp WHERE sp.promotion_id=p.id ORDER BY sp.id DESC LIMIT 1) price_stars FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id WHERE p.owner_id=? ORDER BY p.id DESC LIMIT 50").bind(userId).all();
+    const prices=await env.DB.prepare("SELECT product_key,price_stars,active FROM appnest_promotion_products").all();
     return json({success:true,promotions:results,prices:Object.fromEntries((prices.results||[]).map(p=>[p.product_key,{stars:Number(p.price_stars),active:!!p.active}]))});
   }
   if(path==="/developer/promotions"&&method==="POST"){
@@ -829,12 +838,12 @@ async function handle(request, env) {
     if(!app)return fail("Приложение не найдено среди ваших приложений",404);
     if(app.status!=="published")return fail("Продвигать можно только опубликованное приложение",409);
     const productKey="promo_"+(placement==="featured"?"featured":"category")+"_"+days;
-    const product=await env.DB.prepare("SELECT price_stars,active FROM appnest_pro_products WHERE product_key=?").bind(productKey).first();
+    const product=await env.DB.prepare("SELECT price_stars,active FROM appnest_promotion_products WHERE product_key=?").bind(productKey).first();
     if(!product||!product.active||!Number.isSafeInteger(Number(product.price_stars))||Number(product.price_stars)<1)return fail("Этот тариф продвижения временно недоступен",409);
     const priceStars=Number(product.price_stars);
     const ins=await env.DB.prepare("INSERT INTO appnest_app_promotions(app_id,owner_id,placement,duration_days,price_usd) VALUES(?,?,?,?,0)").bind(appId,userId,placement,days).run();
     const promotionId=Number(ins.meta.last_row_id),payload="appnest:promo:"+promotionId+":"+crypto.randomUUID();
-    const payment=await env.DB.prepare("INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours) VALUES(?,?,?,?,?)").bind(userId,productKey,payload,priceStars,days*24).run();
+    const payment=await env.DB.prepare("INSERT INTO appnest_promotion_payments(promotion_id,user_id,product_key,invoice_payload,amount_stars) VALUES(?,?,?,?,?)").bind(promotionId,userId,productKey,payload,priceStars).run();
     let invoiceData={};
     try{
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Продвижение приложения · "+(placement==="featured"?"главная подборка":"топ категории")+" · "+days+" дней").slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:"Продвижение APPNEST",amount:priceStars}]})});
@@ -1072,17 +1081,24 @@ async function handle(request, env) {
     }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
-      const [products,payments,totals]=await Promise.all([
+      const [products,promotionProducts,payments,promotionPayments,totals,promotionTotals]=await Promise.all([
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
+        env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_pro_payments").first()
+        env.DB.prepare("SELECT p.id,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_pro_payments").first(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_promotion_payments").first()
       ]);
-      return json({success:true,products:products.results||[],payments:payments.results||[],totals:totals||{}});
+      const totalOrders=Number(totals?.orders||0)+Number(promotionTotals?.orders||0),totalStars=Number(totals?.stars||0)+Number(promotionTotals?.stars||0),buyers=new Set([...(payments.results||[]),...(promotionPayments.results||[])].filter(p=>p.status==="paid").map(p=>String(p.user_id))).size;
+      return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,50),totals:{orders:totalOrders,stars:totalStars,buyers}});
     }
     if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){
       const key=clean(path.split("/")[4],24),b=await readJson(request),stars=Number(b.price_stars),active=typeof b.active==="boolean"?b.active:null;
-      if(!["pro_day","pro_30d","promo_featured_7","promo_featured_30","promo_category_7","promo_category_30"].includes(key)||!Number.isInteger(stars)||stars<1||stars>10000||active===null)return fail("Цена должна быть 1–10000 Stars и укажите доступность тарифа");
-      const changed=await env.DB.prepare("UPDATE appnest_pro_products SET price_stars=?,active=?,updated_at=datetime('now') WHERE product_key=?").bind(stars,active?1:0,key).run();
+      const promotionKeys=["promo_featured_7","promo_featured_30","promo_category_7","promo_category_30"];
+      if(!["pro_day","pro_30d",...promotionKeys].includes(key)||!Number.isInteger(stars)||stars<1||stars>10000||active===null)return fail("Цена должна быть 1–10000 Stars и укажите доступность тарифа");
+      const changed=promotionKeys.includes(key)
+        ? await env.DB.prepare("UPDATE appnest_promotion_products SET price_stars=?,active=?,updated_at=datetime('now') WHERE product_key=?").bind(stars,active?1:0,key).run()
+        : await env.DB.prepare("UPDATE appnest_pro_products SET price_stars=?,active=?,updated_at=datetime('now') WHERE product_key=?").bind(stars,active?1:0,key).run();
       if(!changed.meta||!changed.meta.changes)return fail("Тариф не найден",404);
       await audit(env,userId,"payments.product.update",key,String(stars)+" XTR");
       return json({success:true,product_key:key,price_stars:stars,active});
@@ -1090,18 +1106,22 @@ async function handle(request, env) {
     if(path.startsWith("/admin/payments/")&&path.endsWith("/refund")&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
       const id=Number(path.split("/")[3]);
-      const payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key,invoice_payload FROM appnest_pro_payments WHERE id=?").bind(id).first();
+      let payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key FROM appnest_pro_payments WHERE id=?").bind(id).first();
+      let promotionPayment=false;
+      if(!payment){payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key,promotion_id FROM appnest_promotion_payments WHERE id=?").bind(id).first();promotionPayment=!!payment;}
       if(!payment)return fail("Платёж не найден",404);
       if(payment.status!=="paid"||!payment.telegram_charge_id)return fail("Возврат доступен только для подтверждённого платежа",409);
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/refundStarPayment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user_id:Number(payment.user_id),telegram_payment_charge_id:payment.telegram_charge_id})});
       const data=await response.json().catch(()=>({}));
       if(!response.ok||!data.ok)return fail("Telegram не подтвердил возврат. Проверьте платёж и повторите позже.",502);
-      await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
-      if(String(payment.product_key||"").startsWith("promo_")){
-        const promotionId=Number(String(payment.invoice_payload||"").split(":")[2]);
-        if(Number.isSafeInteger(promotionId)&&promotionId>0)await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='refunded',status='rejected',ends_at=datetime('now'),updated_at=datetime('now') WHERE id=?").bind(promotionId).run();
-      }else await rebuildStarEntitlements(env,payment.user_id);
-      await audit(env,userId,"payment.stars.refund",String(id));
+      if(promotionPayment){
+        await env.DB.prepare("UPDATE appnest_promotion_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='refunded',status='rejected',ends_at=datetime('now'),updated_at=datetime('now') WHERE id=?").bind(payment.promotion_id).run();
+      }else{
+        await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+        await rebuildStarEntitlements(env,payment.user_id);
+      }
+      await audit(env,userId,"payment.stars.refund",String(id),promotionPayment?"promotion":"pro");
       return json({success:true,refunded:true});
     }
     if(path==="/admin/growth/overview"&&method==="GET"){
@@ -1461,7 +1481,7 @@ async function handle(request, env) {
       await audit(env,userId,"ad.delete",String(id)); return json({success:true});
     }
     if(path==="/admin/promotions"&&method==="GET"){
-      const {results=[]}=await env.DB.prepare("SELECT p.*,a.title app_title,a.category,u.username,u.first_name,(SELECT amount_stars FROM appnest_pro_payments sp WHERE sp.invoice_payload LIKE 'appnest:promo:'||p.id||':%' ORDER BY sp.id DESC LIMIT 1) price_stars FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.owner_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
+      const {results=[]}=await env.DB.prepare("SELECT p.*,a.title app_title,a.category,u.username,u.first_name,(SELECT amount_stars FROM appnest_promotion_payments sp WHERE sp.promotion_id=p.id ORDER BY sp.id DESC LIMIT 1) price_stars FROM appnest_app_promotions p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.owner_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 100").all();
       return json({success:true,promotions:results});
     }
     if(path.startsWith("/admin/promotions/")&&method==="PATCH"){

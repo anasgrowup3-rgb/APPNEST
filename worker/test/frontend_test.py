@@ -193,8 +193,9 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
                       "/telegram/payments-precheckout", "/telegram/payments-webhook"):
             self.assertIn(route, WORKER)
         self.assertIn("openInvoice", JS)
-        self.assertIn("successful_payment", (ROOT / "main.py").read_text(encoding="utf-8"))
-        self.assertIn("pre_checkout_query_handler", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("successful_payment", WORKER)
+        self.assertIn("pre_checkout_query", WORKER)
+        self.assertNotIn("bot.infinity_polling(", (ROOT / "main.py").read_text(encoding="utf-8"))
         self.assertIn("currency:\"XTR\"", WORKER)
         self.assertIn("refundStarPayment", WORKER)
 

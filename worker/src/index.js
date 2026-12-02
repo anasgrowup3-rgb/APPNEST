@@ -1584,6 +1584,15 @@ async function handle(request, env) {
       await audit(env,userId,"course.update",String(id),JSON.stringify(b));
       return json({success:true});
     }
+    if(path.startsWith("/admin/courses/")&&method==="DELETE"){
+      const id=Number(path.split("/")[3]);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID курса");
+      const course=await env.DB.prepare("SELECT id,title FROM appnest_courses WHERE id=?").bind(id).first();
+      if(!course)return fail("Курс не найден",404);
+      await env.DB.prepare("DELETE FROM appnest_courses WHERE id=?").bind(id).run();
+      await audit(env,userId,"course.delete",String(id),course.title);
+      return json({success:true});
+    }
     if(path.startsWith("/admin/course-enrollments/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");

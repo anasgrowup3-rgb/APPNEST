@@ -1094,7 +1094,7 @@ async function handle(request, env) {
       if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
       const b=await readJson(request);
       let username=clean(b.channel,120);
-      if(username.startsWith("https://")||username.startsWith("http://")){
+      if(username.startsWith("https://")){
         try{
           const parsed=new URL(username);
           if(!["t.me","telegram.me","www.t.me","www.telegram.me"].includes(parsed.hostname))return fail("Допустима только публичная ссылка t.me");
@@ -1332,6 +1332,11 @@ export async function runPromotionEngine(env) {
   const claim = await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sending',attempts=attempts+1,lease_until=datetime('now','+15 minutes'),updated_at=datetime('now') WHERE id=? AND status IN ('queued','retry') AND next_attempt_at<=datetime('now')").bind(job.id).run();
   if (!claim.meta?.changes) return { status: "busy" };
 
+  const currentSettings = await env.DB.prepare("SELECT enabled,channel_id FROM appnest_promotion_settings WHERE id=1").first();
+  if (!currentSettings?.enabled || currentSettings.channel_id !== settings.channel_id) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='queued',lease_until=NULL,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(job.id).run();
+    return { status: "disabled" };
+  }
   const attempts = Number(job.attempts || 0) + 1;
   let response, payload;
   try {
@@ -1389,7 +1394,12 @@ function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.
 export { sha256Readable, cleanupExpired, mediaObject };
 export default {
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(Promise.allSettled([cleanupExpired(env), runPromotionEngine(env)]));
+    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env)]).then(results => {
+      for (const result of results) {
+        if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
+      }
+    });
+    ctx.waitUntil(tasks);
   },
   async fetch(request, env) {
     const origin = request.headers.get("Origin");

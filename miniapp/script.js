@@ -974,7 +974,7 @@
   <p><strong>Канал:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"не подключён"}</p>
   <p><strong>Очередь:</strong> ${Object.entries(promotionSettings.queue_counts||{}).map(([key,value])=>escapeHTML(key)+": "+Number(value)).join(" · ")||"пусто"}</p>
   <form id="promotionChannelForm">
-    <label>Публичный канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : "")}" placeholder="@username или https://t.me/username" required></label>
+    <label>Публичный канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : "@app_1m")}" placeholder="@username или https://t.me/username" required></label>
     <button class="secondary-button">Проверить канал и права бота</button>
   </form>
   <label class="setting-row"><input id="promotionEnabled" type="checkbox" ${Number(promotionConfig.enabled)===1?"checked":""}> Включить автоматическую публикацию</label>

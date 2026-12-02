@@ -1032,6 +1032,42 @@ test("Stars payment webhook never activates an order that is absent or mismatche
   const forged=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"0".repeat(64)}});
   assert.equal(forged.status,403);
 });
+test("Stars pre-checkout accepts a matching pending course order only", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("FROM appnest_pro_payments WHERE invoice_payload=?"))return {bind:()=>({first:async()=>null})};
+    if(sql.includes("FROM appnest_promotion_payments WHERE invoice_payload=?"))return {bind:()=>({first:async()=>null})};
+    if(sql.includes("FROM appnest_course_payments WHERE invoice_payload=?"))return {bind:()=>({first:async()=>({id:9})})};
+    return original(sql);
+  };
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"course-checkout",from:{id:424242},invoice_payload:"appnest-course:pending",currency:"XTR",total_amount:40}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ok,true);
+});
+
+test("verified Telegram Stars payment automatically unlocks the paid course", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  const writes=[];
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return {bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return {bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return {bind:()=>({first:async()=>({id:9,enrollment_id:4,course_id:12,user_id:"424242",amount_stars:40,status:"pending",telegram_charge_id:null})})};
+    return {bind:(...args)=>({first:async()=>null,all:async()=>({results:[]}),run:async()=>{writes.push({sql,args});return {meta:{changes:1,last_row_id:1}};}})};
+  };
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:9001,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest-course:pending",currency:"XTR",total_amount:40,telegram_payment_charge_id:"course-charge-1",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.course,true);
+  assert.equal(result.activated,true);
+  assert.ok(writes.some(x=>x.sql.includes("UPDATE appnest_course_enrollments SET status='active',payment_status='paid'")));
+});
+
 test("Telegram user can activate the one-time APPNEST Pro trial", async () => {
   const response=await call("/payments/trial",{method:"POST",initData:signedInitData(424242),body:{}});
   assert.equal(response.status,200);

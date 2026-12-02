@@ -200,8 +200,6 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
     def test_preview_uses_isolated_integration_worker(self):
         self.assertIn('name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api"', HTML)
         self.assertNotIn("https://appnest-api.anas-grow-up-3.workers.dev/api", HTML + JS)
-if __name__ == "__main__":
-    unittest.main()
 
     def test_growth_system_admin_and_user_controls_are_wired(self):
         self.assertIn('data-extra-tab="growth"', JS)
@@ -216,3 +214,5 @@ if __name__ == "__main__":
 if __name__ == "__main__":
     unittest.main()
 
+if __name__ == "__main__":
+    unittest.main()

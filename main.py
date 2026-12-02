@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import json
 import hashlib
@@ -25,6 +26,16 @@ if not TOKEN:
     raise ValueError("BOT_TOKEN не найден в .env")
 
 parsed_webapp_url = urlsplit(WEBAPP_URL)
+# A hash-specific Pages deployment URL is immutable. Keep old Termux .env files
+# working by routing this bot to the moving preview alias for the active branch.
+if (
+    parsed_webapp_url.scheme == "https"
+    and parsed_webapp_url.hostname
+    and re.fullmatch(r"[a-f0-9]{8}\\.appnest-ekd\\.pages\\.dev", parsed_webapp_url.hostname, re.IGNORECASE)
+):
+    WEBAPP_URL = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"
+    parsed_webapp_url = urlsplit(WEBAPP_URL)
+
 WEBAPP_READY = (
     parsed_webapp_url.scheme == "https"
     and bool(parsed_webapp_url.hostname)

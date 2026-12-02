@@ -314,6 +314,45 @@ async function mediaObject(env,key) {
   return await env.FILES.get(key);
 }
 
+function isTelegramUserId(value){return /^\d{5,15}$/.test(String(value||""));}
+async function activeProEntitlement(env,userId){
+  return await env.DB.prepare("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
+}
+async function runAnalyticsAutopilot(env){
+  if(!env||!env.DB)return {status:"unconfigured"};
+  const settings=await env.DB.prepare("SELECT enabled,last_run_day FROM appnest_autopilot_settings WHERE id=1").first();
+  const day=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  if(settings&&settings.last_run_day===day)return {status:"already_recorded",day};
+  const [downloads,users,active,referrals,campaigns,apps]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(*) total FROM users WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(DISTINCT user_id) total FROM appnest_downloads WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(*) total FROM appnest_referral_attributions WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT SUM(CASE WHEN event_type='impression' THEN 1 ELSE 0 END) impressions,SUM(CASE WHEN event_type='click' THEN 1 ELSE 0 END) clicks FROM appnest_growth_events WHERE event_day=?").bind(day).first(),
+    env.DB.prepare("SELECT a.id,a.title,COUNT(d.id) downloads FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND date(d.created_at)=? WHERE a.status='published' GROUP BY a.id,a.title ORDER BY downloads DESC,a.id LIMIT 100").bind(day).all()
+  ]);
+  await env.DB.prepare("INSERT OR REPLACE INTO appnest_analytics_daily(day,scope_key,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks) VALUES(?,?,?,?,?,?,?,?)").bind(day,"all",Number(downloads&&downloads.total||0),Number(users&&users.total||0),Number(active&&active.total||0),Number(referrals&&referrals.total||0),Number(campaigns&&campaigns.impressions||0),Number(campaigns&&campaigns.clicks||0)).run();
+  for(const app of (apps.results||[]))await env.DB.prepare("INSERT OR REPLACE INTO appnest_analytics_daily(day,scope_key,app_id,downloads) VALUES(?,?,?,?)").bind(day,"app:"+app.id,app.id,Number(app.downloads||0)).run();
+  const trending=(apps.results||[]).filter(x=>Number(x.downloads)>=3).slice(0,3);
+  for(const app of trending){
+    const key="trending_app:"+day+":"+app.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'trending_app',?,?, 'high',?)").bind(key,"Растёт интерес к приложению «"+clean(app.title,100)+"»","За "+day+" приложение скачали "+Number(app.downloads)+" раз. Проверьте карточку и рассмотрите размещение в подборке.",JSON.stringify({app_id:app.id,downloads:Number(app.downloads),day})).run();
+  }
+  const low=(await env.DB.prepare("SELECT a.id,a.title,COUNT(d.id) downloads FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-7 days') WHERE a.status='published' AND a.created_at<=datetime('now','-7 days') GROUP BY a.id,a.title HAVING COUNT(d.id)=0 ORDER BY a.created_at ASC LIMIT 10").all()).results||[];
+  for(const app of low){
+    const key="low_downloads:"+day+":"+app.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'low_downloads',?,?, 'normal',?)").bind(key,"Мало скачиваний: «"+clean(app.title,100)+"»","У приложения не было скачиваний за последние 7 дней. Проверьте описание, иконку и категорию.",JSON.stringify({app_id:app.id,downloads_7d:0,day})).run();
+  }
+  const weak=(await env.DB.prepare("SELECT id,title,impressions,clicks FROM appnest_growth_campaigns WHERE status='active' AND impressions>=100 AND clicks*100.0/impressions<1 ORDER BY impressions DESC LIMIT 10").all()).results||[];
+  for(const campaign of weak){
+    const key="campaign_conversion:"+day+":"+campaign.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'campaign_conversion',?,?, 'normal',?)").bind(key,"Низкая конверсия кампании «"+clean(campaign.title,100)+"»","Меньше 1% переходов при 100+ показах. Проверьте текст и целевую страницу; автопилот ничего не меняет без подтверждения.",JSON.stringify({campaign_id:campaign.id,impressions:Number(campaign.impressions),clicks:Number(campaign.clicks)})).run();
+  }
+  if(Number(settings&&settings.enabled)===1)await env.DB.prepare("UPDATE appnest_growth_campaigns SET status='paused',updated_at=datetime('now') WHERE status='active' AND ends_at<datetime('now')").run();
+  await env.DB.prepare("UPDATE appnest_autopilot_settings SET last_run_day=?,updated_at=datetime('now') WHERE id=1").bind(day).run();
+  return {status:"recorded",day,apps:(apps.results||[]).length,recommendations:trending.length+low.length+weak.length,enabled:Number(settings&&settings.enabled)===1};
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";

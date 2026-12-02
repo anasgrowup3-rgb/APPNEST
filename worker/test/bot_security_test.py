@@ -45,7 +45,7 @@ class BotSecurityAcceptanceTest(unittest.TestCase):
         self.assertIn("types.WebAppInfo(url=WEBAPP_URL)", BOT)
 
     def test_bot_normalizes_immutable_pages_deployment_url(self):
-        self.assertIn("re.fullmatch(", BOT)
+        self.assertIn('re.fullmatch(r"[a-f0-9]{8}\\.appnest-ekd\\.pages\\.dev", parsed_webapp_url.hostname, re.IGNORECASE)', BOT)
         self.assertIn('WEBAPP_URL = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"', BOT)
 
     def test_bot_command_menu_points_to_the_mini_app(self):

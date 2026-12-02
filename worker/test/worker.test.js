@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -120,7 +120,7 @@ test("user routes reject missing or forged Telegram initData", async () => {
   assert.equal((await call("/me", { initData: "user=%7B%7D&hash=bad" })).status, 401);
 });
 test("new admin security routes reject unauthenticated and non-admin callers", async () => {
-  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
+  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/promotion/status"],["GET","/admin/promotion/queue"],["POST","/admin/promotion/channel/verify"],["PUT","/admin/promotion/settings"],["POST","/admin/promotion/preview"],["POST","/admin/promotion/queue"],["POST","/admin/promotion/queue/1/retry"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
     const options=method==="GET"?{method}:{method,body:{}};
     assert.equal((await call(path,options)).status,401);
     assert.equal((await call(path,{...options,initData:signedInitData(7)})).status,403);
@@ -916,4 +916,18 @@ test("promotion copy rejects incomplete app records and strips control character
   assert.doesNotMatch(message, /\u0000/);
   assert.match(message, /Safe App/);
   assert.match(message, /Line one Line two/);
+});
+
+
+test("promotion scheduler is inert until an admin enables it and configures a channel", async () => {
+  let telegramCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { telegramCalls++; throw new Error("must not call Telegram"); };
+  try {
+    const result = await runPromotionEngine(env());
+    assert.deepEqual(result, { status: "disabled" });
+    assert.equal(telegramCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -888,3 +888,32 @@ test("creator reward approval computes tiers server-side and rejects sub-thresho
   assert.equal(overClaim.status, 400);
 });
 
+
+
+test("promotion copy is deterministic, factual and localized in RU/TJ/EN", () => {
+  const message = buildPromotionMessage({
+    id: 17, title: "APPNEST Notes", description: "A simple notes app", category: "productivity", version: "2.4"
+  });
+  assert.ok(message);
+  assert.match(message, /🇷🇺 Приложение в APPNEST/);
+  assert.match(message, /🇹🇯 Барнома дар APPNEST/);
+  assert.match(message, /🇬🇧 App on APPNEST/);
+  assert.match(message, /APPNEST Notes/);
+  assert.match(message, /A simple notes app/);
+  assert.match(message, /Версия: 2\.4/);
+  assert.match(message, /Нусха: 2\.4/);
+  assert.match(message, /Version: 2\.4/);
+  assert.match(message, /https:\/\/appnest-ekd\.pages\.dev/);
+});
+
+test("promotion copy rejects incomplete app records and strips control characters", () => {
+  assert.equal(buildPromotionMessage({ id: 1, title: "", version: "1.0" }), null);
+  assert.equal(buildPromotionMessage({ id: 0, title: "App", version: "1.0" }), null);
+  const message = buildPromotionMessage({
+    id: 2, title: "Safe\nApp", description: "Line one\u0000\nLine two", category: "tools", version: "1.0"
+  });
+  assert.ok(message);
+  assert.doesNotMatch(message, /\u0000/);
+  assert.match(message, /Safe App/);
+  assert.match(message, /Line one Line two/);
+});

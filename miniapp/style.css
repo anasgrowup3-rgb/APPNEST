@@ -1752,3 +1752,8 @@ body{background:radial-gradient(ellipse at 12% 0%,rgba(104,86,190,.19),transpare
 .page-heading p{line-height:1.65;color:#aeb7ca}
 button,input,textarea,select{font-family:inherit}
 @media(max-width:480px){.topbar{padding:12px 16px}.welcome-block{border-radius:22px}.welcome-block h1{font-size:clamp(36px,10vw,48px)}.hero-orb{transform:scale(.82);transform-origin:right center}.main-content{padding-left:15px;padding-right:15px}.app-card{padding:13px}}
+
+
+/* Search icon refresh — crisp, consistent magnifier in both search fields. */
+.search-box .search-icon{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.9;transition:color .2s ease,transform .2s ease,opacity .2s ease}
+.search-box:focus-within .search-icon{color:var(--purple-light,#b99aff);opacity:1;transform:scale(1.06)}

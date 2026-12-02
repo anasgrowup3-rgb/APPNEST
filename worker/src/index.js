@@ -360,6 +360,46 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true } });
+  if(path==="/telegram/payments-precheckout"&&method==="POST"){
+    if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
+    const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
+    if(!/^\d{10}$/.test(timestamp)||!Number.isInteger(ts)||Math.abs(now-ts)>300)return fail("Expired payment event signature",401);
+    const body=await request.text();if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
+    const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));
+    if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized payment event",403);
+    const event=safeJson(body,null),q=event&&event.pre_checkout_query,payload=clean(q&&q.invoice_payload,128),tgId=String(q&&q.from&&q.from.id||"");
+    if(!q||!q.id||!isTelegramUserId(tgId)||q.currency!=="XTR")return json({ok:false,reason:"invalid_checkout"});
+    const order=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    return json({ok:!!order,reason:order?"ready":"order_not_found_or_expired"});
+  }
+  if(path==="/telegram/payments-webhook"&&method==="POST"){
+    if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
+    const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
+    if(!/^\d{10}$/.test(timestamp)||!Number.isInteger(ts)||Math.abs(now-ts)>300)return fail("Expired payment event signature",401);
+    const body=await request.text();if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
+    const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));
+    if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized payment event",403);
+    const event=safeJson(body,null),message=event&&event.message,payment=message&&message.successful_payment,tgId=String(message&&message.from&&message.from.id||"");
+    if(!event||!Number.isSafeInteger(event.update_id)||!payment||!isTelegramUserId(tgId)||payment.currency!=="XTR"||!payment.telegram_payment_charge_id)return fail("Invalid successful payment update",400);
+    const order=await env.DB.prepare("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
+    if(!order||String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
+    const prior=await env.DB.prepare("SELECT id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
+    if(prior&&prior.status==="paid"&&prior.telegram_charge_id===String(payment.telegram_payment_charge_id))return json({success:true,duplicate:true});
+    if(!prior||prior.status!=="pending")return fail("Payment order is not pending",409);
+    const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
+      .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
+    if(!claimed.meta||!claimed.meta.changes)return fail("Payment was already processed or does not match",409);
+    const product=await env.DB.prepare("SELECT duration_hours FROM appnest_pro_products WHERE product_key=(SELECT product_key FROM appnest_pro_payments WHERE id=?)").bind(order.id).first();
+    if(!product)return fail("Payment product is unavailable",409);
+    const nowIso=new Date().toISOString().replace("T"," ").slice(0,19);
+    const current=await env.DB.prepare("SELECT MAX(ends_at) ends_at FROM appnest_pro_entitlements WHERE user_id=? AND source='stars' AND status='active'").bind(tgId).first();
+    const startAt=current&&current.ends_at&&current.ends_at>nowIso?current.ends_at:nowIso;
+    const startDate=new Date(startAt.replace(" ","T")+"Z"),endDate=new Date(startDate.getTime()+Number(product.duration_hours)*3600000);
+    await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,(SELECT product_key FROM appnest_pro_payments WHERE id=?),'stars',?,'active',?,?)")
+      .bind(tgId,order.id,order.id,startAt,endDate.toISOString().replace("T"," ").slice(0,19)).run();
+    await audit(env,tgId,"payment.stars.success",String(order.id),String(payment.total_amount)+" XTR");
+    return json({success:true,activated:true});
+  }
   // Authenticated membership event forwarder from the existing Python long-polling bot.
   // The HMAC is derived from BOT_TOKEN, so no additional secret needs to be distributed.
   if(path==="/telegram/sponsors-webhook"&&method==="POST"){

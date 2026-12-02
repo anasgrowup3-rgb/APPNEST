@@ -659,13 +659,13 @@ async function handle(request, env) {
   if (path === "/apps" && method === "GET") {
     const category = clean(url.searchParams.get("category"), 80);
     const query = clean(url.searchParams.get("q"), 100);
-    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) OR EXISTS(SELECT 1 FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, COALESCE((SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1),(SELECT r.reward_placement FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now') ORDER BY CASE r.reward_placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1)) AS promotion_placement FROM appnest_apps WHERE status='published'";
+    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at,platforms_json,ios_url,ios_version,web_url,web_version, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) OR EXISTS(SELECT 1 FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, COALESCE((SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1),(SELECT r.reward_placement FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now') ORDER BY CASE r.reward_placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1)) AS promotion_placement FROM appnest_apps WHERE status='published'";
     const args = [];
     if (category) { sql += " AND category=?"; args.push(category); }
     if (query) { sql += " AND (title LIKE ? OR description LIKE ? OR developer LIKE ?)"; args.push("%"+query+"%","%"+query+"%","%"+query+"%"); }
     sql += category ? " ORDER BY CASE promotion_placement WHEN 'featured' THEN 0 WHEN 'category_top' THEN 1 ELSE 2 END, created_at DESC LIMIT 100" : " ORDER BY CASE promotion_placement WHEN 'featured' THEN 0 ELSE 1 END, created_at DESC LIMIT 100";
     const { results = [] } = await env.DB.prepare(sql).bind(...args).all();
-    return json({ success: true, apps: results.map(a => ({ ...a, size: a.size_bytes ? (a.size_bytes / 1048576).toFixed(1) + " MB" : null, icon_url: a.icon_key ? "/api/media/" + encodeURIComponent(a.icon_key) : null, banner_url: a.banner_key ? "/api/media/" + encodeURIComponent(a.banner_key) : null, screenshots: safeArray(a.screenshots_json).map(key=>"/api/media/"+encodeURIComponent(key)) })) });
+    return json({ success: true, apps: results.map(a => ({ ...a, platforms: safeArray(a.platforms_json).filter(p=>["android","ios","web"].includes(p)), size: a.size_bytes ? (a.size_bytes / 1048576).toFixed(1) + " MB" : null, icon_url: a.icon_key ? "/api/media/" + encodeURIComponent(a.icon_key) : null, banner_url: a.banner_key ? "/api/media/" + encodeURIComponent(a.banner_key) : null, screenshots: safeArray(a.screenshots_json).map(key=>"/api/media/"+encodeURIComponent(key)) })) });
   }
   if (path.startsWith("/download/") && method === "GET") {
     const token=path.split("/")[2];
@@ -946,8 +946,8 @@ async function handle(request, env) {
   }
   if (path.startsWith("/apps/") && path.endsWith("/download-ticket") && method === "POST") {
     const appId=Number(path.split("/")[2]);
-    const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL").bind(appId).first();
-    if(!app) return fail("Приложение не найдено",404);
+    const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL AND apk_key<>''").bind(appId).first();
+    if(!app) return fail("Для этого приложения нет Android APK. Откройте App Store или веб-версию.",404);
     const subs=await subscriptionCheck(env,userId);
     if(!subs.allowed) return json({success:false,error:subs.telegram_required?"Для проверки подписки войдите в APPNEST через Telegram.":(subs.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":"Для скачивания необходимо подписаться на каналы"),subscription_required:true,telegram_required:subs.telegram_required===true,mode:subs.telegram_required?"telegram_required":(subs.unavailable?"unavailable":"required"),channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed}))},403);
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
@@ -956,7 +956,7 @@ async function handle(request, env) {
   }
   if (path.startsWith("/apps/") && path.endsWith("/download") && method === "POST") {
     const appId = Number(path.split("/")[2]);
-    const app = await env.DB.prepare("SELECT id,apk_key,apk_sha256,title FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    const app = await env.DB.prepare("SELECT id,apk_key,apk_sha256,title FROM appnest_apps WHERE id=? AND status='published' AND apk_key<>''").bind(appId).first();
     if (!app || !app.apk_key) return fail("Приложение не найдено",404);
     const subs = await subscriptionCheck(env,userId);
     if (!subs.allowed) return json({ success:false, error:subs.telegram_required ? "Для проверки подписки войдите в APPNEST через Telegram." : (subs.unavailable ? "Не удалось проверить подписки. Повторите попытку позже." : "Для скачивания необходимо подписаться на каналы"), subscription_required:true, telegram_required:subs.telegram_required===true, mode:subs.telegram_required ? "telegram_required" : (subs.unavailable ? "unavailable" : "required"), channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed})) },403);
@@ -1319,7 +1319,11 @@ async function handle(request, env) {
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();
           if(existingApp) session.app_id=existingApp.id;
           else {
-            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId).run();
+            const platforms=[...new Set(Array.isArray(data.platforms)?data.platforms:["android"])].filter(p=>["android","ios","web"].includes(p));
+            const iosUrl=clean(data.ios_url,1000),webUrl=clean(data.web_url,1000);
+            if(platforms.includes("ios")&&!validHttpUrl(iosUrl))return fail("Для iOS укажите ссылку App Store или TestFlight");
+            if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите HTTPS-ссылку");
+            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40)).run();
             session.app_id=ins.meta.last_row_id;
           }
           await env.DB.prepare("UPDATE appnest_upload_sessions SET app_id=? WHERE id=?").bind(session.app_id,id).run();
@@ -1700,6 +1704,20 @@ async function handle(request, env) {
       ]);
       return json({success:true,apps_count:apps.n,users_count:users.n,downloads_count:downloads.n,feedback:feedback.results,apps:allApps.results,ads:ads.results,channels:channels.results,downloads_by_day:frequency.results,subscription_mode:mode?.value||"all"});
     }
+    if (path === "/admin/apps/catalog" && method === "POST") {
+      const b=await readJson(request),title=clean(b.title,100),description=clean(b.description,5000),developer=clean(b.developer,120),category=clean(b.category,80),version=clean(b.version,40);
+      const platforms=[...new Set(Array.isArray(b.platforms)?b.platforms:[])].filter(p=>["android","ios","web"].includes(p));
+      const iosUrl=clean(b.ios_url,1000),webUrl=clean(b.web_url,1000);
+      if(!title||!description||!category||!platforms.length)return fail("Заполните название, описание, категорию и платформы");
+      if(platforms.includes("android"))return fail("Для Android-загрузки используйте форму APK. iOS/Web можно добавить отдельно.");
+      if(platforms.includes("ios")&&!validHttpUrl(iosUrl))return fail("Для iOS укажите корректную ссылку App Store или TestFlight");
+      if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите корректную HTTPS-ссылку");
+      const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?)")
+        .bind(title,description,developer,category,version,"published",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40)).run();
+      const id=inserted.meta.last_row_id;
+      await audit(env,userId,"app.create",String(id),"platforms="+platforms.join(","));
+      return json({success:true,id,platforms},201);
+    }
     if (path === "/admin/apps" && method === "POST") {
       const form=await request.formData(); const title=clean(form.get("title"),100), description=clean(form.get("description"),5000), developer=clean(form.get("developer"),120), category=clean(form.get("category"),80), version=clean(form.get("version"),40), minAndroid=clean(form.get("min_android"),40);
       const apk=form.get("apk"), icon=form.get("icon");
@@ -1735,9 +1753,20 @@ async function handle(request, env) {
       const id=Number(path.split("/")[3]);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const body=await readJson(request);
-      const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status"};
+      const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",ios_url:"ios_url",ios_version:"ios_version",web_url:"web_url",web_version:"web_version"};
       const sets=[],values=[];
-      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:200); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); sets.push(col+"=?"); values.push(value); }
+      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:500); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); if(["ios_url","web_url"].includes(key)&&value&&!validHttpUrl(value)) return fail("Ссылка "+key+" должна быть корректным HTTPS/HTTP URL"); sets.push(col+"=?"); values.push(value); }
+      if(body.platforms!==undefined){
+        const platforms=[...new Set(Array.isArray(body.platforms)?body.platforms:[])].filter(p=>["android","ios","web"].includes(p));
+        if(!platforms.length)return fail("Выберите хотя бы одну платформу");
+        if(platforms.includes("ios")&&!validHttpUrl(body.ios_url||""))return fail("Для iOS укажите ссылку App Store или TestFlight");
+        if(platforms.includes("web")&&!validHttpUrl(body.web_url||""))return fail("Для Web укажите HTTPS-ссылку");
+        if(platforms.includes("android")){
+          const existing=await env.DB.prepare("SELECT apk_key FROM appnest_apps WHERE id=?").bind(id).first();
+          if(!existing?.apk_key)return fail("Для Android требуется загрузить APK");
+        }
+        sets.push("platforms_json=?");values.push(JSON.stringify(platforms));
+      }
       if(!sets.length) return fail("Нет изменений");
       values.push(id);
       const changed=await env.DB.prepare("UPDATE appnest_apps SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();

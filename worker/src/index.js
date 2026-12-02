@@ -413,7 +413,7 @@ async function handle(request, env) {
     const product=await env.DB.prepare("SELECT duration_hours FROM appnest_pro_products WHERE product_key=(SELECT product_key FROM appnest_pro_payments WHERE id=?)").bind(order.id).first();
     if(!product)return fail("Payment product is unavailable",409);
     const nowIso=new Date().toISOString().replace("T"," ").slice(0,19);
-    const current=await env.DB.prepare("SELECT MAX(ends_at) ends_at FROM appnest_pro_entitlements WHERE user_id=? AND source='stars' AND status='active'").bind(tgId).first();
+    const current=await env.DB.prepare("SELECT MAX(ends_at) ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active'").bind(tgId).first();
     const startAt=current&&current.ends_at&&current.ends_at>nowIso?current.ends_at:nowIso;
     const startDate=new Date(startAt.replace(" ","T")+"Z"),endDate=new Date(startDate.getTime()+Number(product.duration_hours)*3600000);
     await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,(SELECT product_key FROM appnest_pro_payments WHERE id=?),'stars',?,'active',?,?)")
@@ -497,18 +497,19 @@ async function handle(request, env) {
   if (session.error) return session.error;
   const userId = session.user.id;
   if(path==="/payments/products"&&method==="GET"){
-    const [products,entitlement,trial]=await Promise.all([
+    const [products,entitlement,trial,paidBefore]=await Promise.all([
       env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE active=1 ORDER BY duration_hours").all(),
       activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='paid' LIMIT 1").bind(userId).first()
       env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first()
     ]);
-    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement,can_pay:isTelegramUserId(userId)});
+    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement&&!paidBefore,can_pay:isTelegramUserId(userId)});
   }
   if(path==="/payments/trial"&&method==="POST"){
     if(!isTelegramUserId(userId))return fail("Бесплатный пробный период доступен после входа через Telegram",403);
     const active=await activeProEntitlement(env,userId);if(active)return fail("У вас уже активен APPNEST Pro",409);
-    const old=await env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial'").bind(userId).first();
-    if(old)return fail("Пробный период уже использован и повторно недоступен",409);
+    const [old,paidBefore]=await Promise.all([env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial'").bind(userId).first(),env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='paid' LIMIT 1").bind(userId).first()]);
+    if(old||paidBefore)return fail("Пробный период уже использован или вы уже покупали Pro",409);
     try{
       await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at) VALUES(?,'pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))").bind(userId).run();
     }catch(error){if(String(error&&error.message||"").includes("UNIQUE"))return fail("Пробный период уже использован",409);throw error;}
@@ -527,8 +528,12 @@ async function handle(request, env) {
     if(!product)return fail("Тариф временно недоступен",404);
     const payload="appnest:"+crypto.randomUUID();
     const inserted=await env.DB.prepare("INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours) VALUES(?,?,?,?,?)").bind(userId,key,payload,product.price_stars,product.duration_hours).run();
-    const invoice=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:product.title.slice(0,32),description:product.description.slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:product.title,amount:Number(product.price_stars)}]})});
-    const invoiceData=await invoice.json().catch(()=>({}));
+    let invoiceData={};
+    try{
+      const invoice=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:product.title.slice(0,32),description:product.description.slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:product.title,amount:Number(product.price_stars)}]})});
+      invoiceData=await invoice.json().catch(()=>({}));
+      if(!invoice.ok)invoiceData.ok=false;
+    }catch{invoiceData.ok=false;}
     if(!invoice.ok||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
     return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
   }

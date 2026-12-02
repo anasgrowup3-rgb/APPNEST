@@ -1738,7 +1738,7 @@
       event.preventDefault();const data=new FormData(form),button=form.querySelector("button");
       button.disabled=true;
       request("/admin/payments/products/"+form.dataset.proProductForm,{method:"PATCH",body:JSON.stringify({price_stars:Number(data.get("price_stars")),active:data.get("active")==="on"})})
-        .then(()=>{toast("Тариф APPNEST Pro обновлён");loadAdmin();})
+        .then(()=>{toast("Цена в Stars обновлена");loadAdmin();})
         .catch(error=>toast(error.message||"Не удалось сохранить тариф"))
         .finally(()=>{button.disabled=false;});
       return;

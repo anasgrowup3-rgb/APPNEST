@@ -1498,6 +1498,11 @@
     if(growthDelete){if(confirm("Удалить кампанию и её статистику?"))request("/admin/growth/campaigns/"+growthDelete.dataset.growthCampaignDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const growthPartner=event.target.closest("[data-growth-partner]");
     if(growthPartner){const status=growthPartner.dataset.status;if(status==="contacted"&&!confirm("Подтверждаешь, что у APPNEST есть разрешение на этот контакт?"))return;request("/admin/growth/partners/"+growthPartner.dataset.growthPartner,{method:"PATCH",body:JSON.stringify({status,permission_confirmed:growthPartner.dataset.permission==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const autopilotAction=event.target.closest("[data-autopilot-recommendation]");
+    if(autopilotAction){request("/admin/autopilot/recommendations/"+autopilotAction.dataset.autopilotRecommendation,{method:"PATCH",body:JSON.stringify({status:autopilotAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const refundButton=event.target.closest("[data-stars-refund]");
+    if(refundButton){if(!confirm("Вернуть этот платёж в Telegram Stars и пересчитать Pro-доступ?"))return;refundButton.disabled=true;request("/admin/payments/"+refundButton.dataset.starsRefund+"/refund",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Возврат подтверждён Telegram");loadAdmin();}).catch(e=>{toast(e.message);refundButton.disabled=false;});return;}
+    if(event.target.closest("#refreshAnalytics")){loadAdmin().then(()=>document.querySelector('[data-extra-tab="analytics"]')?.click());return;}
     const extraTab=event.target.closest("[data-extra-tab]");
     if(extraTab){
       const root=$("#adminExtras");
@@ -1642,6 +1647,15 @@
 
   document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});
 
+  document.addEventListener("change",event=>{
+    if(event.target.id!=="autopilotEnabled")return;
+    const toggle=event.target;toggle.disabled=true;
+    request("/admin/autopilot/settings",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})})
+      .then(()=>toast(toggle.checked?"Безопасный автопилот включён":"Автопилот выключен"))
+      .catch(error=>{toggle.checked=!toggle.checked;toast(error.message);})
+      .finally(()=>{toggle.disabled=false;});
+  });
+
   document.addEventListener("change", event => {
     if (event.target.id !== "promotionEnabled") return;
     const toggle = event.target;
@@ -1664,6 +1678,15 @@
       event.preventDefault();const data=new FormData(form),d=Object.fromEntries(data);d.permission_confirmed=data.get("permission_confirmed")==="on";
       const button=form.querySelector("button");button.disabled=true;
       request("/admin/growth/partners",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Партнёр добавлен");form.reset();loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.dataset.proProductForm){
+      event.preventDefault();const data=new FormData(form),button=form.querySelector("button");
+      button.disabled=true;
+      request("/admin/payments/products/"+form.dataset.proProductForm,{method:"PATCH",body:JSON.stringify({price_stars:Number(data.get("price_stars")),active:data.get("active")==="on"})})
+        .then(()=>{toast("Тариф APPNEST Pro обновлён");loadAdmin();})
+        .catch(error=>toast(error.message||"Не удалось сохранить тариф"))
+        .finally(()=>{button.disabled=false;});
       return;
     }
     if (form.id !== "promotionChannelForm") return;

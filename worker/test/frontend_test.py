@@ -73,3 +73,10 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_admin_empty_states_and_zero_statistics_are_rendered(self):
+        for marker in ('Number(data.apps_count)||0', 'Number(data.users_count)||0', 'Number(data.downloads_count)||0', 'emptyState("Пока нет приложений"', 'emptyState("Пока нет отзывов"', 'emptyState("Категорий пока нет"', 'emptyState("Каналы не добавлены"', 'emptyState("Кампаний пока нет"', 'emptyState("Пользователей пока нет"', 'emptyState("Уведомлений пока нет"', 'emptyState("Журнал пока пуст"'):
+            self.assertIn(marker, JS)
+        self.assertIn('id="adminCampaignList"', JS)
+        self.assertIn('aria-pressed', JS)
+

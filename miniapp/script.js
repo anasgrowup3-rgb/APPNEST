@@ -995,7 +995,7 @@
       return '<div class="admin-chart-row"><span>' + escapeHTML(label) + '</span><div class="admin-chart-track"><i style="width:' + width + '%"></i></div><strong>' + count + '</strong></div>';
     }).join("") : '<p class="admin-empty">Данных о скачиваниях пока нет.</p>';
     const campaignRows = (data.ads || []).map(ad => '<article class="admin-data-row"><div><strong>' + escapeHTML(ad.title) + '</strong><small>' + (Number(ad.impressions)||0) + ' показов · ' + (Number(ad.clicks)||0) + ' кликов</small></div><div class="admin-actions"><button data-ad-toggle="' + ad.id + '" data-active="' + (ad.active?0:1) + '">' + (ad.active?"Выключить":"Включить") + '</button><button data-ad-edit="' + ad.id + '" data-title="' + escapeHTML(ad.title) + '" data-kind="' + escapeHTML(ad.kind) + '" data-target="' + escapeHTML(ad.target_url) + '" data-creative="' + escapeHTML(ad.creative_url||"") + '" data-starts="' + escapeHTML(ad.starts_at) + '" data-ends="' + escapeHTML(ad.ends_at) + '" data-priority="' + (Number(ad.priority)||0) + '">Изменить</button><button data-ad-delete="' + ad.id + '">Удалить</button></div></article>').join("") || '<p class="admin-empty">Рекламных кампаний пока нет.</p>';
-    const sponsorRows = (sponsors.campaigns||[]).map(x=>{
+    const sponsorRows = failures.sponsors ? notice("sponsors") : (sponsors.campaigns||[]).map(x=>{
       const active=Number(x.active_subscribers)||0,clicks=Number(x.clicks)||0,views=Number(x.views)||0;
       const amount=x.pricing_model==="cpa"?active*(Number(x.price_per_subscriber)||0):Number(x.fixed_price)||0;
       return `<article class="admin-data-row"><div><strong>${escapeHTML(x.sponsor_name)} — ${escapeHTML(x.title)}</strong><small>${escapeHTML(x.channel_title)} · ${x.active?"активна":"выключена"}</small><small>${views} уникальных просмотров · ${clicks} уникальных переходов · ${active} активных подписчиков · всего привлечено ${Number(x.total_attributed)||0}</small><small>К оплате: ${amount.toFixed(2)} · ${x.payment_status==="paid"?"ОПЛАЧЕНО":"НЕ ОПЛАЧЕНО"}</small></div><div class="admin-actions"><button data-sponsor-paid="${x.id}" data-paid="${x.payment_status==="paid"?"unpaid":"paid"}">${x.payment_status==="paid"?"Снять отметку оплаты":"Отметить оплаченным"}</button><button data-sponsor-toggle="${x.id}" data-active="${x.active?0:1}">${x.active?"Приостановить":"Активировать"}</button><button data-sponsor-delete="${x.id}">Удалить</button></div></article>`;
@@ -1056,6 +1056,7 @@
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>
 <section data-extra-panel="promotion" hidden>
+  ${notice("promotionSettings")}${notice("promotionQueue")}
   <h3>Автопродвижение APPNEST</h3>
   <p>Worker автоматически подбирает новые опубликованные приложения и отправляет не более одного поста за 24 часа. Текст формируется только из данных карточки приложения; внешние AI-сервисы не используются.</p>
   <p><strong>Состояние:</strong> ${Number(promotionConfig.enabled)===1?"включено":"выключено"}</p>
@@ -1069,6 +1070,7 @@
   <div>${(promotionQueue.jobs||[]).slice(0,12).map(job=>'<article class="admin-data-row"><div><strong>App #' + (Number(job.app_id)||"—") + ' · ' + escapeHTML(job.status) + '</strong><small>' + escapeHTML(job.last_error||job.sent_at||job.created_at||"") + '</small></div></article>').join("")||'<p class="admin-empty">Публикаций пока нет.</p>'}</div>
 </section>
 <section data-extra-panel="growth" hidden>
+  ${notice("growth")}
   <h3>APPNEST Growth System</h3>
   <p>Реферальные приглашения и рекомендации строятся по реальным действиям пользователей. Партнёрские контакты не отправляются автоматически и требуют явного разрешения.</p>
   <div class="admin-metric-grid">
@@ -1099,6 +1101,7 @@
   <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted" data-permission="1">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined" data-permission="'+(Number(p.permission_confirmed)===1?'1':'0')+'">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
 </section>
 <section data-extra-panel="analytics" hidden>
+  ${notice("analytics")}
   <h3>Аналитика APPNEST</h3>
   <p>Фактические показатели из D1. Суточные снимки создаются автоматически существующим Worker Cron.</p>
   <div class="admin-metric-grid">
@@ -1121,6 +1124,7 @@
   <button type="button" class="secondary-button" id="refreshAnalytics">Обновить аналитику</button>
 </section>
 <section data-extra-panel="autopilot" hidden>
+  ${notice("autopilot")}${notice("recommendations")}
   <h3>Analytics & Autopilot</h3>
   <p>Автопилот анализирует фактические скачивания, кампании и каталог. Он может автоматически приостанавливать только просроченные кампании APPNEST. Цены, контент, публикации и партнёрские сообщения без подтверждения не меняются.</p>
   <label class="setting-row"><input type="checkbox" id="autopilotEnabled" ${Number(autopilotSettings.settings?.enabled)===1?"checked":""}> Включить безопасный автопилот</label>
@@ -1129,6 +1133,7 @@
   ${(autopilotRecommendations.recommendations||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.title)+'</strong><small>'+escapeHTML(r.priority)+' · '+escapeHTML(r.status)+' · '+escapeHTML(r.kind)+'</small><p>'+escapeHTML(r.description)+'</p></div><div class="admin-actions">'+(r.status==="pending"?'<button data-autopilot-recommendation="'+r.id+'" data-status="approved">Принять</button><button data-autopilot-recommendation="'+r.id+'" data-status="dismissed">Скрыть</button>':'')+'</div></article>').join("")||'<p class="admin-empty">Рекомендаций пока нет. Они появятся после суточного анализа.</p>'}
 </section>
 <section data-extra-panel="payments" hidden>
+  ${notice("payments")}
   <h3>Telegram Stars — тарифы и продвижение</h3>
   <p>Здесь настраиваются цены APPNEST Pro и продвижения. Оплата подтверждается серверным событием Telegram.</p>
   ${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
@@ -1158,15 +1163,18 @@
       host.append(article);
     };
     const courseList=$("#adminCoursesList");
-    if(courseList){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
+    if(courseList&&failures.courses) courseList.innerHTML=notice("courses");
+    if(courseList&&!failures.courses){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
       {label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}},
       {label:"Изменить",data:{courseEdit:String(x.id),title:x.title,summary:x.summary||"",description:x.description||"",category:x.category||"general",level:x.level||"beginner",language:x.language||"ru",priceStars:String(x.price_stars||0),coverUrl:x.cover_url||"",contentUrl:x.content_url||""}},
       {label:"Удалить",data:{courseDelete:String(x.id)}}
     ]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
     const enrollments=$("#adminCourseEnrollments");
-    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?(Number(x.price_stars)>0?[{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[{label:"Подтвердить старую оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]):[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
+    if(enrollments&&failures.courses) enrollments.innerHTML=notice("courses");
+    if(enrollments&&!failures.courses){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?(Number(x.price_stars)>0?[{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[{label:"Подтвердить старую оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]):[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
     const rewardsList=$("#adminCreatorRewardsList");
-    if(rewardsList){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
+    if(rewardsList&&failures.creatorRewards) rewardsList.innerHTML=notice("creatorRewards");
+    if(rewardsList&&!failures.creatorRewards){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
     applyTranslations(extra);
     const modeSelect = $("#subscriptionMode");
     if (modeSelect) modeSelect.value = data.subscription_mode || "all";

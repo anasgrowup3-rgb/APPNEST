@@ -499,7 +499,7 @@ async function handle(request, env) {
       activeProEntitlement(env,userId),
       env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first()
     ]);
-    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement});
+    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement,can_pay:isTelegramUserId(userId)});
   }
   if(path==="/payments/trial"&&method==="POST"){
     if(!isTelegramUserId(userId))return fail("Бесплатный пробный период доступен после входа через Telegram",403);

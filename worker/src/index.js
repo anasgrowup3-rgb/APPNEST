@@ -514,7 +514,7 @@ async function handleTelegramUpdate(request, env) {
     const forwarded = await signedInternalTelegramEvent(env, "/telegram/payments-webhook", update);
     const language = await telegramUserLanguage(env, update.message.from);
     const text = forwarded.response.ok && forwarded.data?.success
-      ? (forwarded.data?.promotion ? "Оплата продвижения APPNEST подтверждена ⭐ Заявка передана администратору на проверку." : TELEGRAM_BOT_TEXT[language].paid)
+      ? (forwarded.data?.course ? "Оплата курса APPNEST подтверждена ⭐ Доступ к материалам открыт в каталоге курсов." : forwarded.data?.promotion ? "Оплата продвижения APPNEST подтверждена ⭐ Заявка передана администратору на проверку." : TELEGRAM_BOT_TEXT[language].paid)
       : TELEGRAM_BOT_TEXT[language].pending;
     await telegramSend(env, update.message.chat.id, text);
     return json({ success: true, payment_forwarded: !!forwarded.data?.success });
@@ -1576,6 +1576,7 @@ async function handle(request, env) {
       if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
       if(b.status!==undefined){if(!["draft","published","archived"].includes(b.status))return fail("Некорректный статус");sets.push("status=?");values.push(b.status);}
       if(b.price_usd!==undefined){const price=Number(b.price_usd);if(!Number.isFinite(price)||price<0||price>10000)return fail("Некорректная цена");sets.push("price_usd=?");values.push(price);}
+      if(b.price_stars!==undefined){const stars=Number(b.price_stars);if(!Number.isInteger(stars)||stars<0||stars>10000)return fail("Цена курса должна быть 0–10000 Stars");sets.push("price_stars=?");values.push(stars);}
       if(!sets.length)return fail("Нет изменений");
       values.push(id);
       const changed=await env.DB.prepare("UPDATE appnest_courses SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=?").bind(...values).run();

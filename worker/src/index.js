@@ -1698,7 +1698,7 @@ async function cleanupExpired(env) {
   ]);
 }
 function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.isArray(x)?x:[]; } catch { return []; } }
-export { sha256Readable, cleanupExpired, mediaObject };
+export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
 export default {
   async scheduled(_event, env, ctx) {
     const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env)]).then(results => {

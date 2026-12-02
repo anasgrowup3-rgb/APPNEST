@@ -162,3 +162,13 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_growth_system_admin_and_user_controls_are_wired(self):
+        self.assertIn('data-extra-tab="growth"', JS)
+        self.assertIn('id="growthCampaignForm"', JS)
+        self.assertIn('id="growthPartnerForm"', JS)
+        self.assertIn('/admin/growth/overview', JS)
+        self.assertIn('/growth/referral', JS)
+        self.assertIn('/growth/recommendations', JS)
+        self.assertIn('/growth/campaigns', WORKER)
+        self.assertIn('permission_confirmed', WORKER)

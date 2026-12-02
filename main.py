@@ -218,7 +218,7 @@ def sponsor_chat_member(update):
 
 
 
-def forward_signed_event(path, payload, attempts=3):
+def forward_signed_event(path, payload, attempts=3, timeout=7):
     body = json.dumps(payload, separators=(",", ":"))
     for attempt in range(attempts):
         timestamp = str(int(time.time()))
@@ -238,7 +238,7 @@ def forward_signed_event(path, payload, attempts=3):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=7) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ValueError) as error:
             if attempt + 1 >= attempts:
@@ -259,7 +259,7 @@ def approve_stars_checkout(query):
             "total_amount": query.total_amount,
         }
     }
-    result = forward_signed_event("/telegram/payments-precheckout", event)
+    result = forward_signed_event("/telegram/payments-precheckout", event, attempts=1, timeout=4)
     approved = bool(result and result.get("ok") is True)
     try:
         bot.answer_pre_checkout_query(

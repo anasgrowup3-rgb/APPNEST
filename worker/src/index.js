@@ -1084,6 +1084,81 @@ async function handle(request, env) {
       await audit(env,userId,"feedback.update",String(id)); return json({success:true});
     }
 
+
+    if(path==="/admin/promotion/status"&&method==="GET"){
+      const settings=await env.DB.prepare("SELECT enabled,channel_id,channel_title,channel_username,channel_verified_at,started_at,updated_at FROM appnest_promotion_settings WHERE id=1").first();
+      const {results=[]}=await env.DB.prepare("SELECT status,COUNT(*) AS count FROM appnest_promotion_queue GROUP BY status").all();
+      return json({success:true,settings:settings||{enabled:0,channel_id:null,channel_title:"",channel_username:""},queue_counts:Object.fromEntries(results.map(row=>[row.status,Number(row.count)])),automatic_post_limit_per_day:1,uses_ai:false});
+    }
+    if(path==="/admin/promotion/channel/verify"&&method==="POST"){
+      if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
+      const b=await readJson(request);
+      let username=clean(b.channel,120).replace(/^https?:\\/\\/(?:www\\.)?(?:t\\.me|telegram\\.me)\\//i,"").replace(/^@/,"").replace(/\\/$/,"");
+      if(!/^[A-Za-z0-9_]{5,32}$/.test(username))return fail("Укажите публичный канал в формате @username или https://t.me/username");
+      const [chatResponse,meResponse]=await Promise.all([
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:"@"+username})}),
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
+      ]);
+      const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
+      if(!chatData.ok||!meData.ok||chatData.result?.type!=="channel")return fail("Telegram не смог подтвердить публичный канал. Проверьте @username.",502);
+      const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatData.result.id,user_id:meData.result.id})});
+      const memberData=await memberResponse.json();
+      if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return json({success:false,bot_is_admin:false,error:"Бот найден, но не является администратором канала. Публикация не включена."},409);
+      await env.DB.prepare("UPDATE appnest_promotion_settings SET channel_id=?,channel_title=?,channel_username=?,channel_verified_at=datetime('now'),enabled=0,started_at=NULL,updated_at=datetime('now') WHERE id=1").bind(String(chatData.result.id),promotionText(chatData.result.title,120),chatData.result.username||username).run();
+      await audit(env,userId,"promotion.channel.verify",String(chatData.result.id),"bot administrator verified; publishing remains disabled");
+      return json({success:true,bot_is_admin:true,enabled:false,channel:{title:promotionText(chatData.result.title,120),username:chatData.result.username||username},message:"Канал проверен и сохранён. Автопубликация пока выключена."});
+    }
+    if(path==="/admin/promotion/settings"&&method==="PUT"){
+      const b=await readJson(request);
+      if(typeof b.enabled!=="boolean")return fail("Укажите enabled: true или false");
+      const settings=await env.DB.prepare("SELECT channel_id,enabled FROM appnest_promotion_settings WHERE id=1").first();
+      if(b.enabled){
+        if(!settings?.channel_id||!env.BOT_TOKEN)return fail("Сначала проверьте канал и права бота",409);
+        const [chatResponse,meResponse]=await Promise.all([
+          fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:settings.channel_id})}),
+          fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
+        ]);
+        const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
+        if(!chatData.ok||!meData.ok)return fail("Не удалось повторно проверить канал в Telegram",502);
+        const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:settings.channel_id,user_id:meData.result.id})});
+        const memberData=await memberResponse.json();
+        if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return fail("Бот больше не является администратором канала",409);
+      }
+      await env.DB.prepare("UPDATE appnest_promotion_settings SET enabled=?,started_at=CASE WHEN ?=1 AND enabled=0 THEN datetime('now') WHEN ?=0 THEN NULL ELSE started_at END,updated_at=datetime('now') WHERE id=1").bind(b.enabled?1:0,b.enabled?1:0,b.enabled?1:0).run();
+      await audit(env,userId,"promotion.enabled",b.enabled?"true":"false");
+      return json({success:true,enabled:b.enabled});
+    }
+    if(path==="/admin/promotion/preview"&&method==="POST"){
+      const b=await readJson(request),appId=Number(b.app_id);
+      if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректный ID приложения");
+      const app=await env.DB.prepare("SELECT id,title,description,category,version,status FROM appnest_apps WHERE id=?").bind(appId).first();
+      if(!app||app.status!=="published")return fail("Опубликованное приложение не найдено",404);
+      const message=buildPromotionMessage(app);
+      if(!message)return fail("Недостаточно данных приложения для безопасной публикации",409);
+      return json({success:true,message,uses_ai:false});
+    }
+    if(path==="/admin/promotion/queue"&&method==="POST"){
+      const b=await readJson(request),appId=Number(b.app_id);
+      if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректный ID приложения");
+      const result=await queuePromotionApp(env,appId);
+      if(result.reason==="app_not_published")return fail("Опубликованное приложение не найдено",404);
+      if(result.reason==="app_data_incomplete")return fail("Недостаточно данных приложения для публикации",409);
+      await audit(env,userId,"promotion.queue",String(appId),result.duplicate?"duplicate":"queued");
+      return json({success:true,...result},result.duplicate?200:201);
+    }
+    if(path==="/admin/promotion/queue"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT id,app_id,message,status,attempts,next_attempt_at,telegram_message_id,last_error,created_at,sent_at FROM appnest_promotion_queue ORDER BY created_at DESC LIMIT 50").all();
+      return json({success:true,jobs:results});
+    }
+    if(path.startsWith("/admin/promotion/queue/")&&path.endsWith("/retry")&&method==="POST"){
+      const id=Number(path.split("/")[4]);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID публикации");
+      const changed=await env.DB.prepare("UPDATE appnest_promotion_queue SET status='queued',attempts=0,next_attempt_at=datetime('now'),lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='failed'").bind(id).run();
+      if(!changed.meta?.changes)return fail("Повторить можно только публикацию со статусом failed. Неопределённые отправки требуют ручной проверки.",409);
+      await audit(env,userId,"promotion.retry",String(id));
+      return json({success:true});
+    }
+
     if (path === "/admin/users" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT telegram_id,username,first_name,is_blocked,created_at,last_seen_at AS last_seen FROM users ORDER BY last_seen_at DESC LIMIT 200").all();
       return json({success:true,users:results});
@@ -1182,6 +1257,107 @@ async function handle(request, env) {
   }
   return fail("Endpoint not found",404);
 }
+
+const PROMOTION_CATALOG_URL = "https://appnest-ekd.pages.dev";
+function promotionText(value, max = 420) {
+  return clean(value, max).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+}
+export function buildPromotionMessage(app, catalogUrl = PROMOTION_CATALOG_URL) {
+  const title = promotionText(app?.title, 100);
+  const description = promotionText(app?.description, 420);
+  const category = promotionText(app?.category, 60);
+  const version = promotionText(app?.version, 40);
+  if (!title || !version || !Number.isSafeInteger(Number(app?.id)) || Number(app.id) < 1) return null;
+  const details = description ? "\n" + description : "";
+  const categoryLine = category ? category : "—";
+  return [
+    "🇷🇺 Приложение в APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Категория: " + categoryLine + " · Версия: " + version,
+    "Открыть каталог: " + catalogUrl,
+    "",
+    "🇹🇯 Барнома дар APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Категория: " + categoryLine + " · Нусха: " + version,
+    "Каталогро кушоед: " + catalogUrl,
+    "",
+    "🇬🇧 App on APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Category: " + categoryLine + " · Version: " + version,
+    "Open the catalog: " + catalogUrl
+  ].join("\n").replace(/\n{3,}/g, "\n\n").slice(0, 3900);
+}
+async function queuePromotionApp(env, appId) {
+  const app = await env.DB.prepare("SELECT id,title,description,category,version,status FROM appnest_apps WHERE id=?").bind(appId).first();
+  if (!app || app.status !== "published") return { queued: false, reason: "app_not_published" };
+  const message = buildPromotionMessage(app);
+  if (!message) return { queued: false, reason: "app_data_incomplete" };
+  const digest = hex(await crypto.subtle.digest("SHA-256", encoder.encode(message)));
+  const result = await env.DB.prepare("INSERT OR IGNORE INTO appnest_promotion_queue(app_id,message,content_sha256,status) VALUES(?,?,?,'queued')").bind(app.id,message,digest).run();
+  return { queued: !!result.meta?.changes, duplicate: !result.meta?.changes, app_id: app.id };
+}
+export async function runPromotionEngine(env) {
+  if (!env?.DB || !env.BOT_TOKEN) return { status: "unconfigured" };
+  const settings = await env.DB.prepare("SELECT enabled,channel_id,started_at FROM appnest_promotion_settings WHERE id=1").first();
+  if (!settings?.enabled || !settings.channel_id) return { status: "disabled" };
+
+  // An expired send lease is deliberately not retried: Telegram may have accepted the
+  // message before a network interruption. Manual review avoids accidental duplicate posts.
+  await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error='Send lease expired; check the channel before retrying',updated_at=datetime('now') WHERE status='sending' AND lease_until<=datetime('now')").run();
+
+  if (settings.started_at) {
+    const nextApp = await env.DB.prepare("SELECT a.id FROM appnest_apps a WHERE a.status='published' AND a.created_at>=? AND NOT EXISTS(SELECT 1 FROM appnest_promotion_queue q WHERE q.app_id=a.id) ORDER BY a.created_at ASC,a.id ASC LIMIT 1").bind(settings.started_at).first();
+    if (nextApp) await queuePromotionApp(env, Number(nextApp.id));
+  }
+
+  const recent = await env.DB.prepare("SELECT id FROM appnest_promotion_queue WHERE status='sent' AND sent_at>=datetime('now','-1 day') LIMIT 1").first();
+  if (recent) return { status: "daily_limit" };
+
+  const job = await env.DB.prepare("SELECT id,message,attempts FROM appnest_promotion_queue WHERE status IN ('queued','retry') AND next_attempt_at<=datetime('now') ORDER BY created_at,id LIMIT 1").first();
+  if (!job) return { status: "idle" };
+  const claim = await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sending',attempts=attempts+1,lease_until=datetime('now','+15 minutes'),updated_at=datetime('now') WHERE id=? AND status IN ('queued','retry') AND next_attempt_at<=datetime('now')").bind(job.id).run();
+  if (!claim.meta?.changes) return { status: "busy" };
+
+  const attempts = Number(job.attempts || 0) + 1;
+  let response, payload;
+  try {
+    response = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: settings.channel_id, text: job.message, disable_web_page_preview: true })
+    });
+    payload = await response.json();
+  } catch {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error='Telegram request outcome is unknown; check the channel before retrying',updated_at=datetime('now') WHERE id=? AND status='sending'").bind(job.id).run();
+    return { status: "uncertain", job_id: job.id };
+  }
+
+  if (response.ok && payload?.ok && payload.result?.message_id) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sent',sent_at=datetime('now'),telegram_message_id=?,lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='sending'").bind(String(payload.result.message_id),job.id).run();
+    return { status: "sent", job_id: job.id };
+  }
+  const errorCode = Number(payload?.error_code || response.status);
+  const errorText = promotionText(payload?.description || ("Telegram HTTP " + response.status), 300);
+  if (errorCode === 429 && attempts < 5) {
+    const requested = Number(payload?.parameters?.retry_after);
+    const delay = Math.min(Number.isInteger(requested) && requested > 0 ? requested : 60 * (2 ** (attempts - 1)), 21600);
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='retry',next_attempt_at=datetime('now',?),lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind("+" + delay + " seconds",errorText,job.id).run();
+    return { status: "retry", job_id: job.id, retry_after: delay };
+  }
+  if (response.status >= 500) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(errorText,job.id).run();
+    return { status: "uncertain", job_id: job.id };
+  }
+  await env.DB.prepare("UPDATE appnest_promotion_queue SET status='failed',lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(errorText,job.id).run();
+  return { status: "failed", job_id: job.id };
+}
+
 async function cleanupExpired(env) {
   if(!env.DB) return;
   const now=Math.floor(Date.now()/1000);
@@ -1205,7 +1381,7 @@ function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.
 export { sha256Readable, cleanupExpired, mediaObject };
 export default {
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanupExpired(env));
+    ctx.waitUntil(Promise.allSettled([cleanupExpired(env), runPromotionEngine(env)]));
   },
   async fetch(request, env) {
     const origin = request.headers.get("Origin");

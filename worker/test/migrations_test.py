@@ -77,7 +77,8 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_growth_referrals_referrer", "idx_growth_campaigns_live", "idx_growth_events_campaign",
             "idx_growth_partners_status", "idx_pro_payments_user", "idx_pro_payments_status",
             "idx_pro_entitlements_user", "idx_pro_one_trial_per_user", "idx_analytics_daily_day",
-            "idx_autopilot_recommendations_status"
+            "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
+            "idx_appnest_promotion_payments_user_status"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):

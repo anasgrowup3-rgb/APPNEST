@@ -577,7 +577,21 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/telegram/webhook" && method === "POST") return handleTelegramUpdate(request, env);
-  if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true, telegram_webhook: true, page_analytics: true } });
+  if (path === "/health" && method === "GET") {
+    const checks = { d1: false, r2: false };
+    try {
+      const probe = await env.DB.prepare("SELECT 1 AS ok").first();
+      checks.d1 = Number(probe?.ok) === 1;
+    } catch {}
+    try {
+      if (env.FILES && typeof env.FILES.list === "function") {
+        await env.FILES.list({ limit: 1 });
+        checks.r2 = true;
+      }
+    } catch {}
+    const healthy = checks.d1 && checks.r2;
+    return json({ success: healthy, service: "APPNEST API", status: healthy ? "online" : "degraded", storage: checks.r2, checks, features: { admin_telegram_login: true, admin_recovery: true, telegram_webhook: true, page_analytics: true } }, healthy ? 200 : 503);
+  }
   if (path === "/analytics/visit" && method === "POST") {
     const body = await readJson(request);
     const visitor = clean(body.visitor_key, 64), session = clean(body.session_key, 64), page = clean(body.page_key, 24);

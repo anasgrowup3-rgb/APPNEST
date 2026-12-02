@@ -1010,6 +1010,8 @@
     const promotionConfig = promotionSettings.settings || { enabled: 0 };
     const growthData = result.growth || { referrals: { total: 0, inviters: 0 }, campaigns: [], partners: [] };
     const analyticsData = result.analytics || { totals: {}, daily: [], top_apps: [], payments: {}, growth: {} };
+    // Distinguish a real zero from a failed analytics request.
+    const analyticsMetric = value => failures.analytics ? "—" : (Number(value) || 0);
     const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
     const autopilotRecommendations = result.recommendations || { recommendations: [] };
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
@@ -1062,7 +1064,7 @@
     const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
     const analytics = $("#adminAnalytics");
     if (analytics) analytics.innerHTML = notice("analytics") +
-      '<div class="admin-metric-grid"><p>Посещения: <strong>' + (Number(analyticsData.totals.visits_total)||0) + '</strong></p><p>Уникальные посетители: <strong>' + (Number(analyticsData.totals.visitors_total)||0) + '</strong></p><p>Посещения за 7 дней: <strong>' + (Number(analyticsData.totals.visits_7d)||0) + '</strong></p><p>Посещения за 30 дней: <strong>' + (Number(analyticsData.totals.visits_30d)||0) + '</strong></p><p>Пользователи: <strong>' + (Number(analyticsData.totals.users)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(analyticsData.totals.apps)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(analyticsData.totals.downloads)||0) + '</strong></p><p>За 7 дней: <strong>' + (Number(analyticsData.totals.downloads_7d)||0) + '</strong></p><p>За 30 дней: <strong>' + (Number(analyticsData.totals.downloads_30d)||0) + '</strong></p><p>Выручка: <strong>' + (Number(analyticsData.totals.stars_revenue)||0) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') + '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока никто не заходил или история ещё не накопилась. Здесь появятся страницы, посещения и уникальные посетители.</p>') + '<h3>Скачивания по дням</h3>' + ((analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("") || '<p class="admin-empty">Пока нет ежедневных данных о скачиваниях.</p>') + '<h3>Посещения по дням</h3>' + ((analyticsData.visits_by_day||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.visits||0)+' посещений · '+Number(d.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет истории посещений.</p>') + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+      '<div class="admin-metric-grid"><p>Посещения: <strong>' + (analyticsMetric(analyticsData.totals.visits_total)) + '</strong></p><p>Уникальные посетители: <strong>' + (analyticsMetric(analyticsData.totals.visitors_total)) + '</strong></p><p>Посещения за 7 дней: <strong>' + (analyticsMetric(analyticsData.totals.visits_7d)) + '</strong></p><p>Посещения за 30 дней: <strong>' + (analyticsMetric(analyticsData.totals.visits_30d)) + '</strong></p><p>Пользователи: <strong>' + (analyticsMetric(analyticsData.totals.users)) + '</strong></p><p>Опубликовано: <strong>' + (analyticsMetric(analyticsData.totals.apps)) + '</strong></p><p>Скачивания: <strong>' + (analyticsMetric(analyticsData.totals.downloads)) + '</strong></p><p>За 7 дней: <strong>' + (analyticsMetric(analyticsData.totals.downloads_7d)) + '</strong></p><p>За 30 дней: <strong>' + (analyticsMetric(analyticsData.totals.downloads_30d)) + '</strong></p><p>Выручка: <strong>' + (analyticsMetric(analyticsData.totals.stars_revenue)) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') + '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока никто не заходил или история ещё не накопилась. Здесь появятся страницы, посещения и уникальные посетители.</p>') + '<h3>Скачивания по дням</h3>' + ((analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("") || '<p class="admin-empty">Пока нет ежедневных данных о скачиваниях.</p>') + '<h3>Посещения по дням</h3>' + ((analyticsData.visits_by_day||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.visits||0)+' посещений · '+Number(d.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет истории посещений.</p>') + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
 
     let extra = $("#adminExtras");
     if (!extra) {
@@ -1159,17 +1161,17 @@
   <h3>Аналитика APPNEST</h3>
   <p>Фактические показатели из D1. Суточные снимки создаются автоматически существующим Worker Cron.</p>
   <div class="admin-metric-grid">
-    <p>Приложений: <strong>${Number(analyticsData.totals.apps)||0}</strong></p>
-    <p>Пользователей: <strong>${Number(analyticsData.totals.users)||0}</strong></p>
-    <p>Посещений: <strong>${Number(analyticsData.totals.visits_total)||0}</strong></p>
-    <p>Уникальных посетителей: <strong>${Number(analyticsData.totals.visitors_total)||0}</strong></p>
-    <p>Посещений за 7 дней: <strong>${Number(analyticsData.totals.visits_7d)||0}</strong></p>
-    <p>Скачиваний всего: <strong>${Number(analyticsData.totals.downloads)||0}</strong></p>
-    <p>За 7 дней: <strong>${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
-    <p>За 30 дней: <strong>${Number(analyticsData.totals.downloads_30d)||0}</strong></p>
-    <p>Pro-пользователей: <strong>${Number(analyticsData.active_pro)||0}</strong></p>
-    <p>Выручка Stars: <strong>${Number(analyticsData.totals.stars_revenue)||0} ⭐</strong></p>
-    <p>Рефералов: <strong>${Number(analyticsData.growth.referrals)||0}</strong></p>
+    <p>Приложений: <strong>${analyticsMetric(analyticsData.totals.apps)}</strong></p>
+    <p>Пользователей: <strong>${analyticsMetric(analyticsData.totals.users)}</strong></p>
+    <p>Посещений: <strong>${analyticsMetric(analyticsData.totals.visits_total)}</strong></p>
+    <p>Уникальных посетителей: <strong>${analyticsMetric(analyticsData.totals.visitors_total)}</strong></p>
+    <p>Посещений за 7 дней: <strong>${analyticsMetric(analyticsData.totals.visits_7d)}</strong></p>
+    <p>Скачиваний всего: <strong>${analyticsMetric(analyticsData.totals.downloads)}</strong></p>
+    <p>За 7 дней: <strong>${analyticsMetric(analyticsData.totals.downloads_7d)}</strong></p>
+    <p>За 30 дней: <strong>${analyticsMetric(analyticsData.totals.downloads_30d)}</strong></p>
+    <p>Pro-пользователей: <strong>${analyticsMetric(analyticsData.active_pro)}</strong></p>
+    <p>Выручка Stars: <strong>${analyticsMetric(analyticsData.totals.stars_revenue)} ⭐</strong></p>
+    <p>Рефералов: <strong>${analyticsMetric(analyticsData.growth.referrals)}</strong></p>
   </div>
   <h4>Тренд по дням (последние снимки)</h4>
   ${(analyticsData.daily||[]).slice().reverse().map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей · '+Number(d.active_users||0)+' активных · '+Number(d.referrals||0)+' приглашений · '+Number(d.campaign_clicks||0)+' переходов</small></article>').join("")||'<p class="admin-empty">Суточные данные появятся после первого запуска расписания.</p>'}

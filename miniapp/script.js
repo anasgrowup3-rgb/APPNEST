@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const API = (document.querySelector('meta[name="appnest-api-base"]')?.content || "/api").replace(/\/+$/, "");
+  const API = new URL(document.querySelector('meta[name="appnest-api-base"]')?.content || "https://appnest-integration-api.anas-grow-up-3.workers.dev/api", window.location.origin).href.replace(/\/+$/, "");
   const PAGE_SIZE = 12;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -30,6 +30,8 @@
   };
 
   const initData = tg?.initData || "";
+  let telegramAuthDisabled = false;
+  try { telegramAuthDisabled = localStorage.getItem("appnest-telegram-auth-disabled") === "1"; } catch {}
 
 
   function setUploadProgress(done,total,label="Загрузка") {
@@ -43,7 +45,9 @@
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();
       xhr.open("PUT",API+`/admin/uploads/${encodeURIComponent(uploadId)}/parts?part_number=${partNumber}`);
+      xhr.withCredentials=true;
       xhr.setRequestHeader("X-Telegram-Init-Data",initData);
+      try { const token=localStorage.getItem("appnest-session-token"); if(token) xhr.setRequestHeader("Authorization","Bearer "+token); } catch {}
       xhr.setRequestHeader("Content-Type","application/octet-stream");
       xhr.upload.onprogress=e=>{if(e.lengthComputable) onProgress(e.loaded,e.total);};
       xhr.onload=()=>{
@@ -118,23 +122,150 @@
   }
   async function request(path, options = {}) {
     const response = await fetch(API + path, {
+      credentials: "include",
       ...options,
       headers: {
         "Content-Type": "application/json",
-        "X-Telegram-Init-Data": initData,
+        "X-Telegram-Init-Data": telegramAuthDisabled ? "" : initData,
+        ...( (()=>{ try { const token=localStorage.getItem("appnest-session-token"); return token ? {Authorization:"Bearer "+token} : {}; } catch { return {}; } })() ),
         ...(options.headers || {})
       }
     });
 
     const data = await response.json().catch(() => ({}));
+    if (data.session_token) { try { localStorage.setItem("appnest-session-token", data.session_token); } catch {} }
+    if (path === "/auth/logout" && response.ok) { try { localStorage.removeItem("appnest-session-token"); } catch {} }
 
     if (!response.ok) {
       const error = new Error(data.error || `Ошибка сервера (${response.status})`);
       error.status = response.status;
+      error.data = data;
       throw error;
     }
 
     return data;
+  }
+
+  function trackPageVisit(page) {
+    const allowed = ["home","catalog","details","courses","profile","favorites","admin"];
+    if (!allowed.includes(page)) return;
+    const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2,"0")).join("");
+    try {
+      let visitor = localStorage.getItem("appnest-visitor-key");
+      if (!/^[a-f0-9]{32}$/i.test(visitor || "")) { visitor = makeKey(); localStorage.setItem("appnest-visitor-key", visitor); }
+      let session = sessionStorage.getItem("appnest-session-key");
+      if (!/^[a-f0-9]{32}$/i.test(session || "")) { session = makeKey(); sessionStorage.setItem("appnest-session-key", session); }
+      request("/analytics/visit",{method:"POST",body:JSON.stringify({visitor_key:visitor,session_key:session,page_key:page})}).catch(()=>{});
+    } catch {}
+  }
+
+  function ensureAuthGate() {
+    if($("#appnestAuthGate"))return $("#appnestAuthGate");
+    const style=document.createElement("style");
+    style.textContent=`
+      #appnestAuthGate{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:22px;background:rgba(5,6,12,.88);backdrop-filter:blur(18px)}
+      #appnestAuthGate.open{display:flex}
+      #appnestAuthGate .auth-card{width:min(100%,420px);padding:26px;border:1px solid rgba(255,255,255,.12);border-radius:24px;background:#11121b;color:#f5f5f7;box-shadow:0 24px 90px #0009}
+      #appnestAuthGate .auth-brand{font-size:13px;letter-spacing:.22em;color:#a99cff;font-weight:800}
+      #appnestAuthGate h2{font-size:27px;margin:12px 0 7px;letter-spacing:-.04em}
+      #appnestAuthGate p{color:#a6a7b4;font-size:13px;line-height:1.55;margin:0 0 20px}
+      #appnestAuthGate .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:4px;border-radius:12px;background:#080910;margin-bottom:18px}
+      #appnestAuthGate button,#appnestAuthGate input{font:inherit}
+      #appnestAuthGate .auth-tabs button{border:0;border-radius:9px;padding:10px;background:transparent;color:#aaa}
+      #appnestAuthGate .auth-tabs button.active{background:#27243a;color:#fff}
+      #appnestAuthGate label{display:block;font-size:12px;color:#c4c4cf;margin:13px 0 6px}
+      #appnestAuthGate input{width:100%;box-sizing:border-box;border:1px solid #30313e;border-radius:11px;padding:13px;background:#090a11;color:#fff;outline:none}
+      #appnestAuthGate input:focus{border-color:#9b8cff}
+      #appnestAuthGate .auth-submit{width:100%;margin-top:18px;border:0;border-radius:12px;padding:14px;background:#9a87ff;color:#100e1b;font-weight:800}
+      #appnestAuthGate .auth-error{min-height:18px;margin-top:10px;color:#ff9b9b;font-size:12px}
+      #appnestAuthGate .auth-foot{font-size:11px;color:#77798a;margin-top:14px}
+      #logoutButton{margin-top:16px;width:100%;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:13px;background:transparent;color:#ddd}
+    `;
+    document.head.append(style);
+    const gate=document.createElement("div");
+    gate.id="appnestAuthGate";
+    gate.innerHTML=`<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-brand">APPNEST / ACCOUNT</div>
+      <h2 id="authTitle">Твоя библиотека приложений</h2>
+      <p>Войди или создай аккаунт. Telegram для работы APPNEST больше не обязателен.</p>
+      <div class="auth-tabs"><button type="button" data-auth-mode="login" class="active">Войти</button><button type="button" data-auth-mode="register">Регистрация</button></div>
+      <form id="appnestAuthForm" autocomplete="on">
+        <div id="authNameWrap" hidden><label for="authName">Имя</label><input id="authName" name="name" maxlength="80" autocomplete="name" placeholder="Как тебя называть"></div>
+        <label for="authEmail">Электронная почта</label><input id="authEmail" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com">
+        <label for="authPassword">Пароль</label><input id="authPassword" name="password" type="password" minlength="10" maxlength="128" required autocomplete="current-password" placeholder="Минимум 10 символов">
+        <button class="auth-submit" type="submit" id="authSubmit">Войти в APPNEST</button><button type="button" id="authGuest" class="auth-guest" style="width:100%;margin-top:10px;border:1px solid #3a3a4a;border-radius:12px;padding:13px;background:#191a26;color:#eee;font-weight:700">Продолжить как гость</button><button type="button" id="authRecovery" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid #3a3a4a;border-radius:12px;padding:12px;background:transparent;color:#c9c7d8">Вход администратора по резервному коду</button><button type="button" id="authTelegramAdmin" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:12px;background:rgba(149,101,255,.12);color:#c9c7ff" >Войти администратором через Telegram</button>
+        <div class="auth-error" id="authError" role="alert"></div>
+      </form>
+      <div class="auth-foot">Пароль хранится в виде криптографического хеша. Не используй пароль от других сервисов.</div>
+    </div>`;
+    document.body.append(gate);
+    let mode="login";
+    gate.querySelectorAll("[data-auth-mode]").forEach(button=>button.addEventListener("click",()=>{
+      mode=button.dataset.authMode;
+      gate.querySelectorAll("[data-auth-mode]").forEach(x=>x.classList.toggle("active",x===button));
+      $("#authNameWrap",gate).hidden=mode!=="register";
+      $("#authPassword",gate).autocomplete=mode==="register"?"new-password":"current-password";
+      $("#authPassword",gate).minLength=mode==="register"?10:1;
+      $("#authSubmit",gate).textContent=mode==="register"?"Создать аккаунт":"Войти в APPNEST";
+      $("#authError",gate).textContent="";
+    }));
+    $("#appnestAuthForm",gate).addEventListener("submit",async event=>{
+      event.preventDefault();
+      const button=$("#authSubmit",gate),error=$("#authError",gate);
+      button.disabled=true;error.textContent="";
+      const data=Object.fromEntries(new FormData(event.currentTarget));
+      try{
+        await request(mode==="register"?"/auth/register":"/auth/login",{method:"POST",body:JSON.stringify(data)});
+        gate.classList.remove("open");
+        await loadProfileData();
+        await loadAds();
+        if(state.isAdmin&&new URLSearchParams(window.location.search).get("admin")==="1"){navigate("admin");window.history.replaceState({}, "", window.location.pathname);}
+        toast(mode==="register"?"Аккаунт создан":"Вход выполнен");
+      }catch(e){error.textContent=e.message||"Не удалось выполнить вход";}
+      finally{button.disabled=false;}
+    });
+    $("#authGuest",gate).addEventListener("click",async()=>{
+      const button=$("#authGuest",gate),error=$("#authError",gate);
+      button.disabled=true;error.textContent="";
+      try{
+        await request("/auth/guest",{method:"POST",body:JSON.stringify({})});
+        gate.classList.remove("open");
+        await loadProfileData();
+        await loadAds();
+        toast("Гостевой доступ открыт");
+      }catch(e){error.textContent=e.message||"Не удалось открыть гостевой доступ";}
+      finally{button.disabled=false;}
+    });
+    const telegramAdminButton=$("#authTelegramAdmin",gate);
+    if(telegramAdminButton){
+      telegramAdminButton.hidden=!initData;
+      telegramAdminButton.addEventListener("click",async()=>{
+        const error=$("#authError",gate);
+        telegramAdminButton.disabled=true;error.textContent="";
+        try{
+          await request("/auth/admin-telegram",{method:"POST",body:JSON.stringify({}),headers:{"X-Telegram-Init-Data":initData}});
+          gate.classList.remove("open");
+          await loadProfileData();
+          if(!state.isAdmin)throw new Error("Сервер не подтвердил права администратора");
+          navigate("admin");
+          window.history.replaceState({},"",window.location.pathname);
+          toast("Вход администратора выполнен");
+        }catch(e){error.textContent=e.message||"Не удалось войти администратором";}
+        finally{telegramAdminButton.disabled=false;}
+      });
+    }
+    $("#authRecovery",gate).addEventListener("click",async()=>{const code=prompt("Введите одноразовый резервный код администратора");if(!code)return;const button=$("#authRecovery",gate),error=$("#authError",gate);button.disabled=true;error.textContent="";try{await request("/auth/admin-recovery",{method:"POST",body:JSON.stringify({code})});gate.classList.remove("open");await loadProfileData();if(state.isAdmin){navigate("admin");toast("Вход администратора выполнен");}else{throw new Error("У этой учётной записи нет прав администратора");}}catch(e){error.textContent=e.message||"Не удалось войти";}finally{button.disabled=false;}});
+    gate.addEventListener("click",event=>{if(event.target===gate)event.preventDefault();});
+    return gate;
+  }
+  function showAuthGate(){ensureAuthGate().classList.add("open");}
+  function hideAuthGate(){const gate=$("#appnestAuthGate");if(gate)gate.classList.remove("open");}
+  async function logoutAccount(){
+    try{await request("/auth/logout",{method:"POST",body:JSON.stringify({})});}
+    catch(e){toast(e.message||"Не удалось выйти");return;}
+    try { localStorage.setItem("appnest-telegram-auth-disabled", "1"); } catch {}
+    telegramAuthDisabled = true;
+    state.user=null;state.isAdmin=false;state.favorites.clear();state.history=[];renderProfile();showAuthGate();
   }
 
   function escapeHTML(value = "") {
@@ -164,8 +295,9 @@
     if (!target) return;
 
     state.page = page;
+    trackPageVisit(page);
 
-    $$(".page").forEach(el => el.classList.toggle(
+    $(".page").forEach(el => el.classList.toggle(
       "active",
       el.id === `page-${page}`
     ));
@@ -176,7 +308,7 @@
     ));
 
     const nav = $("#bottomNav");
-    if (nav) nav.hidden = ["details", "admin", "history", "notifications"].includes(page);
+    if (nav) nav.hidden = ["details", "admin", "history", "notifications", "courses"].includes(page);
 
     window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -185,7 +317,14 @@
     if (page === "history") renderHistory();
     if (page === "notifications") renderNotifications();
     if (page === "catalog") renderCatalog();
-    if (page === "admin" && state.isAdmin) loadAdmin();
+    if (page === "courses") loadCourses();
+    if (page === "admin" && state.isAdmin) loadAdmin().catch(error => {
+      const message = escapeHTML(error?.message || "Не удалось загрузить панель управления");
+      const feedback = $("#adminFeedbackList"), analytics = $("#adminAnalytics");
+      if (feedback) feedback.innerHTML = '<div class="admin-load-error"><strong>Не удалось открыть раздел</strong><span>'+message+'</span><button type="button" data-admin-retry>Повторить</button></div>';
+      if (analytics) analytics.innerHTML = '<div class="admin-empty">Статистика пока недоступна. Попробуй обновить раздел.</div>';
+      toast("Не удалось полностью загрузить админ-панель. Можно повторить загрузку.");
+    });
   }
 
   function appCard(app) {
@@ -197,18 +336,22 @@
       : `<span>${escapeHTML((app.title || "A").charAt(0).toUpperCase())}</span>`;
 
     const favorite = state.favorites.has(String(id));
+    const platforms=Array.isArray(app.platforms)&&app.platforms.length?app.platforms:["android"];
+    const platformLabels={android:"Android",ios:"iPhone",web:"Web"};
+    const platformBadges=platforms.map(p=>'<span class="app-platform-badge">'+platformLabels[p]+'</span>').join("");
 
     return `
       <article class="app-card" data-app-id="${id}">
         <button class="app-card-main" data-open-app="${id}">
-          <div class="app-icon">${icon}</div>
+          <div class="app-icon">${icon}${app.is_promoted ? '<span class="app-promo-ribbon">АКЦИЯ</span>' : ''} </div>
           <div class="app-card-info">
-            <h3>${title}</h3>
+            <h3>${title} ${app.is_promoted ? `<span class="app-promo-badge">⭐ В продвижении</span>` : ""}</h3>
             <p>${description}</p>
             <span class="app-meta">
               ${escapeHTML(app.category || "Приложение")}
               ${app.version ? " · v" + escapeHTML(app.version) : ""}
             </span>
+            <span class="app-platforms">${platformBadges}</span>
           </div>
         </button>
         <button class="favorite-button ${favorite ? "active" : ""}"
@@ -261,15 +404,38 @@
     }
   }
 
+  function categoryIconMarkup(value) {
+    // Category icon values in D1 may be Material icon ligature names (for
+    // example "wrench" or "gamepad"). Never print those names as visible text:
+    // render a small, self-contained SVG from this allow-list instead.
+    const paths = {
+      wrench: '<path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3 3.7-3.7Z"/>',
+      gamepad: '<path d="M6 9h12a4 4 0 0 1 3.8 5l-1 3.2a2 2 0 0 1-3.3 1l-2.2-2H8.7l-2.2 2a2 2 0 0 1-3.3-1L2.2 14A4 4 0 0 1 6 9Z"/><path d="M7 12v4m-2-2h4m7-1h.01M18 15h.01"/>',
+      gamepad2: '<path d="M6 9h12a4 4 0 0 1 3.8 5l-1 3.2a2 2 0 0 1-3.3 1l-2.2-2H8.7l-2.2 2a2 2 0 0 1-3.3-1L2.2 14A4 4 0 0 1 6 9Z"/><path d="M7 12v4m-2-2h4m7-1h.01M18 15h.01"/>',
+      "gamepad-2": '<path d="M6 9h12a4 4 0 0 1 3.8 5l-1 3.2a2 2 0 0 1-3.3 1l-2.2-2H8.7l-2.2 2a2 2 0 0 1-3.3-1L2.2 14A4 4 0 0 1 6 9Z"/><path d="M7 12v4m-2-2h4m7-1h.01M18 15h.01"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+      zap: '<path d="m13 2-3 9h7l-6 11 1-9H5l8-11Z"/>',
+      "graduation-cap": '<path d="m2 10 10-5 10 5-10 5-10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5m4-2v6"/>',
+      play: '<path d="m8 5 12 7-12 7V5Z"/>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+      productivity: '<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/>',
+      tools: '<path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3 3.7-3.7Z"/>',
+      other: '<circle cx="12" cy="12" r="8"/><path d="M12 8v8m-4-4h8"/>'
+    };
+    const key = String(value || "other").trim().toLowerCase();
+    const path = paths[key] || paths.other;
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
+  }
+
   function renderCategoryControls() {
     const categories = state.categories || [];
     const grid = $("#categoryGrid");
     if (grid && categories.length) {
       const tones = ["purple", "orange", "blue", "green"];
       grid.innerHTML = categories.map((category, index) =>
-        '<button class="category-card" data-category="' + escapeHTML(category.slug) + '">' +
-        '<span class="category-icon ' + tones[index % tones.length] + '">' + escapeHTML(category.icon || "◇") + '</span>' +
-        '<span>' + escapeHTML(category.title) + '</span></button>'
+        '<button class="category-card" type="button" data-category="' + escapeHTML(category.slug) + '">' +
+        '<span class="category-icon ' + tones[index % tones.length] + '">' + categoryIconMarkup(category.icon) + '</span>' +
+        '<span class="category-title">' + escapeHTML(category.title) + '</span></button>'
       ).join("");
     }
     const filter = $("#categoryFilter");
@@ -284,14 +450,37 @@
   async function loadAds() {
     const slot=$("#adSlot");if(!slot||!initData)return;
     try{
-      const data=await request("/ads"),ads=data.ads||[];
-      if(!ads.length){slot.hidden=true;slot.innerHTML="";return;}
+      const [data,sponsorData]=await Promise.all([request("/ads"),request("/sponsors").catch(()=>({sponsors:[]}))]);
+      const ads=data.ads||[],sponsors=sponsorData.sponsors||[];
+      if(!ads.length&&!sponsors.length){slot.hidden=true;slot.innerHTML="";return;}
       slot.hidden=false;
-      slot.innerHTML=ads.map(ad=>`<a class="ad-card" href="${escapeHTML(ad.target_url)}" target="_blank" rel="noopener noreferrer" data-ad-click="${ad.id}">
-        <span class="ad-label">Реклама</span>${ad.creative_url?'<img src="'+escapeHTML(ad.creative_url)+'" alt="" loading="lazy">':""}
-        <strong>${escapeHTML(ad.title)}</strong><span>Подробнее ↗</span></a>`).join("");
+      slot.innerHTML=ads.map(ad=>`<a class="ad-card" href="${escapeHTML(ad.target_url)}" target="_blank" rel="noopener noreferrer" data-ad-click="${ad.id}"><span class="ad-label">Реклама</span>${ad.creative_url?'<img src="'+escapeHTML(ad.creative_url)+'" alt="" loading="lazy">':""}<strong>${escapeHTML(ad.title)}</strong><span>Подробнее ↗</span></a>`).join("")+sponsors.map(x=>`<button type="button" class="ad-card" data-sponsor-join="${x.id}"><span class="ad-label">Спонсор</span>${x.creative_url ? '<img src="'+escapeHTML(x.creative_url)+'" alt="" loading="lazy">' : ""}<strong>${escapeHTML(x.title)}</strong><span>${escapeHTML(x.description||x.sponsor_name)} · Подписаться ↗</span></button>`).join("");
       for(const ad of ads) request("/ads/"+ad.id+"/impression",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
+      for(const sponsor of sponsors) request("/sponsors/"+sponsor.id+"/view",{method:"POST",body:JSON.stringify({})}).catch(()=>{});
     }catch(error){console.warn("APPNEST ads:",error.message);slot.hidden=true;}
+  }
+
+  async function loadGrowthDiscovery(){
+    if(!state.user)return;
+    const recommendationHost=$("#recommendedApps");
+    const campaignHost=$("#growthCampaigns");
+    try{
+      const [recommendations,campaigns]=await Promise.all([request("/growth/recommendations"),request("/growth/campaigns")]);
+      if(recommendationHost)renderList(recommendationHost,recommendations.apps||[]);
+      if(campaignHost){
+        campaignHost.replaceChildren();
+        (campaigns.campaigns||[]).forEach(c=>{
+          const card=document.createElement("article");card.className="admin-data-row";
+          const title=document.createElement("strong");title.textContent=c.title;
+          const body=document.createElement("p");body.textContent=c.message;
+          const link=document.createElement("a");link.href=c.target_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent=c.cta_label||"Подробнее";link.className="secondary-button";
+          link.addEventListener("click",()=>request("/growth/events",{method:"POST",body:JSON.stringify({campaign_id:c.id,event_type:"click"})}).catch(()=>{}));
+          card.append(title,body,link);campaignHost.append(card);
+          request("/growth/events",{method:"POST",body:JSON.stringify({campaign_id:c.id,event_type:"impression"})}).catch(()=>{});
+        });
+        if(!campaignHost.children.length)campaignHost.hidden=true;else campaignHost.hidden=false;
+      }
+    }catch(error){console.warn("Growth discovery unavailable",error?.message||"");}
   }
 
   function renderHome() {
@@ -305,6 +494,7 @@
 
     renderList($("#popularApps"), popular);
     renderList($("#recentApps"), recent);
+    loadGrowthDiscovery();
   }
 
   function filterApps() {
@@ -375,12 +565,14 @@
         <p>${escapeHTML(app.category || "Приложение")}</p>
         <p>${escapeHTML(app.description || "")}</p>
         <div class="details-meta">
-          <span>Версия: ${escapeHTML(app.version || "—")}</span>
-          <span>Размер: ${escapeHTML(app.size || "—")}</span>
+          ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<span>Android: v${escapeHTML(app.version || "—")}</span>` : ""}
+          ${app.ios_version ? `<span>iOS: v${escapeHTML(app.ios_version)}</span>` : ""}
+          ${app.web_version ? `<span>Web: v${escapeHTML(app.web_version)}</span>` : ""}
+          ${app.size ? `<span>Размер APK: ${escapeHTML(app.size)}</span>` : ""}
         </div>
-        <button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">
-          Скачать приложение
-        </button>
+        ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать для Android</button>` : ""}
+        ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ((Array.isArray(app.platforms)?app.platforms:[]).includes("ios") ? `<span class="app-platform-coming-soon">iOS-версия скоро появится</span>` : "")}
+        ${app.web_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.web_url)}" target="_blank" rel="noopener noreferrer">Открыть Web-версию ↗</a>` : ""}
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
           ${state.favorites.has(String(app.id ?? app.code)) ? "Убрать из избранного" : "В избранное"}
         </button>
@@ -405,27 +597,29 @@
 
   async function downloadApp(id) {
     try {
-      const response=await fetch(API+`/apps/${encodeURIComponent(id)}/download-ticket`,{
-        method:"POST",headers:{"X-Telegram-Init-Data":initData}
+      const data = await request(`/apps/${encodeURIComponent(id)}/download-ticket`, {
+        method: "POST",
+        body: JSON.stringify({})
       });
-      const type=response.headers.get("content-type")||"";
-      const data=type.includes("application/json")?await response.json().catch(()=>({})):{};
-      if(!response.ok){
-        if(data.subscription_required){
-          const channels=(data.channels||[]).map(channel=>`<p>${escapeHTML(channel.title)} — ${channel.subscribed?"✓ подписка есть":"подпишитесь"}</p>
-            <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener">Открыть канал</a>`).join("");
-          openModal(`<h2>Подписка на каналы</h2><p>Для скачивания выполните условия подписки, затем повторите проверку.</p>${channels}<button class="primary-button full-button" data-retry-download="${escapeHTML(id)}">Проверить снова</button>`);
-        }
-        throw new Error(data.error||"Не удалось получить защищённую ссылку");
+      if (!data.url) throw new Error("Ссылка на скачивание не получена");
+      const anchor = document.createElement("a");
+      anchor.href = new URL(data.url, API).href;
+      anchor.download = "";
+      anchor.rel = "noopener";
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => loadProfileData(), 2500);
+    } catch (error) {
+      const data = error.data || {};
+      if (data.subscription_required) {
+        const channels = (data.channels || []).map(channel => `<p>${escapeHTML(channel.title)} — ${channel.subscribed ? "✓ подписка есть" : "подпишитесь"}</p>
+          <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener noreferrer">Открыть канал</a>`).join("");
+        openModal(`<h2>Подписка на каналы</h2><p>${escapeHTML(error.message || "Для скачивания выполните условия подписки.")}</p>${channels}<button class="primary-button full-button" data-retry-download="${escapeHTML(id)}">Проверить снова</button>`);
+        return;
       }
-      if(!data.url)throw new Error("Ссылка на скачивание не получена");
-      const anchor=document.createElement("a");
-      anchor.href=new URL(data.url,API).href;
-      anchor.download="";
-      anchor.rel="noopener";
-      document.body.append(anchor);anchor.click();anchor.remove();
-      setTimeout(()=>loadProfileData(),2500);
-    }catch(error){toast(error.message||"Не удалось скачать приложение");}
+      toast(error.message || "Не удалось скачать приложение");
+    }
   }
 
   async function toggleFavorite(id) {
@@ -445,6 +639,7 @@
       renderHome();
       renderFavorites();
       renderProfile();
+      loadDeveloperWorkspace();
     } catch (error) {
       toast(error.message || "Не удалось изменить избранное");
     }
@@ -462,12 +657,12 @@
   }
 
   function renderProfile() {
-    const user = state.user || tg?.initDataUnsafe?.user || {};
+    const user = state.user || (!telegramAuthDisabled ? tg?.initDataUnsafe?.user : null) || {};
     const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || "Пользователь";
 
     $("#profileName") && ($("#profileName").textContent = name);
     $("#profileUsername") && ($("#profileUsername").textContent =
-      user.username ? "@" + user.username : "Telegram user");
+      user.username ? "@" + user.username : (user.email || (String(user.id||"").startsWith("guest_") ? "Гостевой аккаунт" : "APPNEST account")));
 
     const letter = name.charAt(0).toUpperCase();
     $("#headerAvatarLetter") && ($("#headerAvatarLetter").textContent = letter);
@@ -485,6 +680,55 @@
     $("#favoriteCount") && ($("#favoriteCount").textContent = state.favorites.size);
     $("#downloadCount") && ($("#downloadCount").textContent = state.history.length);
     $("#adminEntry") && ($("#adminEntry").hidden = !state.isAdmin);
+    const about=$("#page-profile .about-block");
+    if(about && new URLSearchParams(window.location.search).get("admin")==="1" && !$("#adminRecoveryAccessButton")){
+      const access=document.createElement("button");
+      access.id="adminRecoveryAccessButton";
+      access.type="button";
+      access.textContent="Войти в админ-панель по резервному коду";
+      access.style.cssText="display:block;width:100%;margin-top:14px;border:1px solid rgba(169,156,255,.45);border-radius:12px;padding:13px;background:rgba(149,101,255,.12);color:#c8bcff;font-weight:700";
+      about.append(access);
+    }
+    if(about && !$("#logoutButton")){const out=document.createElement("button");out.id="logoutButton";out.type="button";out.textContent="Выйти из аккаунта";about.append(out);}
+    if(about && state.user && !$("#profileReferralCard")){
+      const card=document.createElement("section");card.id="profileReferralCard";card.className="about-block";card.style.cssText="margin-top:16px;padding:16px;border:1px solid rgba(169,156,255,.25);border-radius:16px";
+      const heading=document.createElement("h3");heading.textContent="Пригласи друга в APPNEST";
+      const description=document.createElement("p");description.textContent="Поделись личной ссылкой. Приглашения учитываются один раз для нового аккаунта.";
+      const link=document.createElement("input");link.readOnly=true;link.style.width="100%";link.setAttribute("aria-label","Реферальная ссылка");
+      const stats=document.createElement("small");stats.textContent="Загружаем статистику…";
+      const button=document.createElement("button");button.type="button";button.className="secondary-button full-button";button.textContent="Скопировать ссылку";
+      button.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(link.value);toast("Ссылка скопирована");}catch{link.select();toast("Скопируйте ссылку вручную");}});
+      card.append(heading,description,link,button,stats);about.prepend(card);
+      request("/growth/referral").then(data=>{link.value=data.share_url;stats.textContent="Всего приглашено: "+data.total+" · Активировано: "+data.activated;}).catch(()=>{stats.textContent="Ссылка появится после входа в аккаунт.";});
+    }
+    if(about && state.isAdmin && !$("#profileAdminWorkspaceButton")){
+      const open=document.createElement("button");open.id="profileAdminWorkspaceButton";open.type="button";open.textContent="Открыть панель управления";open.style.cssText="display:block;width:100%;margin-top:12px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:13px;background:rgba(149,101,255,.12);color:#c8bcff;font-weight:700";open.addEventListener("click",()=>navigate("admin"));about.append(open);
+    }
+    if(about && initData && !state.isAdmin && !$("#profileTelegramAdminButton")){
+      const adminButton=document.createElement("button");
+      adminButton.id="profileTelegramAdminButton";
+      adminButton.type="button";
+      adminButton.textContent="Войти администратором через Telegram";
+      adminButton.style.cssText="display:block;width:100%;margin-top:12px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:13px;background:rgba(149,101,255,.12);color:#c8bcff;font-weight:700";
+      adminButton.addEventListener("click",async()=>{
+        adminButton.disabled=true;
+        const oldText=adminButton.textContent;
+        adminButton.textContent="Проверяем администратора…";
+        try{
+          await request("/auth/admin-telegram",{method:"POST",body:JSON.stringify({}),headers:{"X-Telegram-Init-Data":initData}});
+          await loadProfileData();
+          if(!state.isAdmin) throw new Error("Сервер не подтвердил права администратора");
+          navigate("admin");
+          toast("Вход администратора выполнен");
+        }catch(error){
+          adminButton.disabled=false;
+          adminButton.textContent=oldText;
+          toast(error.message||"Не удалось войти администратором");
+        }
+      });
+      about.append(adminButton);
+    }
+    if(state.isAdmin) $("#profileTelegramAdminButton")?.remove();
   }
 
   async function loadProfileData() {
@@ -493,13 +737,122 @@
       state.language = data.language || state.language || "ru";
       if($("#languageSelect")) $("#languageSelect").value=state.language;
       state.user = data.user || null;
+      const pendingReferral=(()=>{try{return localStorage.getItem("appnest-pending-referral")||"";}catch{return "";}})();
+      if(pendingReferral){request("/growth/referral/claim",{method:"POST",body:JSON.stringify({code:pendingReferral})}).then(()=>{try{localStorage.removeItem("appnest-pending-referral");}catch{}}).catch(()=>{});}
       state.isAdmin = data.is_admin === true;
+      // Confirm admin access against the protected API as a fallback.
+      // The server remains the authority; this never grants client-side permissions.
+      if (!state.isAdmin) {
+        try {
+          await request("/admin/overview");
+          state.isAdmin = true;
+        } catch (_) {
+          state.isAdmin = false;
+        }
+      }
       state.favorites = new Set((data.favorites || []).map(String));
       state.history = data.history || [];
       state.notifications = data.notifications || [];
+      loadGrowthDiscovery();
       renderProfile();
+      loadDeveloperWorkspace();
     } catch (error) {
+      if(error.status===401){showAuthGate();return;}
       console.error("APPNEST profile:", error);
+    }
+  }
+
+  async function loadCourses() {
+    const host=$("#courseList"); if(!host)return;
+    host.innerHTML='<p class="admin-empty">Загружаем курсы…</p>';
+    try{
+      const data=await request("/courses?language="+encodeURIComponent(state.language));
+      host.innerHTML=(data.courses||[]).map(course=>{
+        const paid=Number(course.price_usd)>0, stars=Number(course.price_stars)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending"&&course.payment_status!=="paid"&&!stars;
+        const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";
+        const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(stars?"Купить · "+Number(course.price_stars)+" ⭐":paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
+        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+'</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'</div></article>';
+      }).join("")||'<p class="admin-empty">Курсы пока не опубликованы. Загляни позже.</p>';
+      applyTranslations(host);
+    }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
+  }
+
+  async function loadProOffers(){
+    const statusHost=$("#proStatus"),historyHost=$("#proPaymentHistory");
+    try{
+      const [catalog,status]=await Promise.all([request("/payments/products"),request("/payments/status")]);
+      const byKey=Object.fromEntries((catalog.products||[]).map(p=>[p.product_key,p]));
+      const day=byKey.pro_day,month=byKey.pro_30d;
+      if($("#proDayPrice"))$("#proDayPrice").textContent=day?Number(day.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
+      if($("#proMonthPrice"))$("#proMonthPrice").textContent=month?Number(month.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
+      $("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product||!catalog.can_pay;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
+      const trial=$("#proTrialButton");if(trial){trial.hidden=!catalog.trial_available;trial.disabled=!catalog.trial_available;}
+      if(statusHost){
+        const entitlement=status.entitlement;
+        statusHost.classList.toggle("is-active",!!entitlement);
+        statusHost.textContent=entitlement?"APPNEST Pro активен до "+entitlement.ends_at+" UTC. Все покупки подтверждаются сервером Telegram.":(catalog.trial_available?"Твой пробный доступ на 7 дней ещё доступен.":"Выбери подходящий тариф, чтобы открыть Pro.");
+      }
+      if(historyHost){
+        historyHost.innerHTML=(status.payments||[]).map(p=>'<div class="pro-payment-row"><span>'+escapeHTML(p.product_key==="pro_day"?"Pro · 24 часа":p.product_key?.startsWith("promo_")?"Продвижение приложения":"Pro · 30 дней")+'<small>'+escapeHTML(p.paid_at||p.created_at||"")+' · '+escapeHTML(p.status)+'</small></span><strong>'+Number(p.amount_stars||0)+' ⭐</strong></div>').join("");
+      }
+    }catch(error){if(statusHost){statusHost.classList.add("is-error");statusHost.textContent=error.message||"Не удалось проверить Pro";}}
+  }
+
+  async function waitForProActivation(){
+    for(let attempt=0;attempt<12;attempt++){
+      const result=await request("/payments/status");
+      if(result.entitlement){await loadProOffers();await loadDeveloperWorkspace();return true;}
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    await loadProOffers();
+    return false;
+  }
+
+  async function startStarsCheckout(productKey,button){
+    if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST через Telegram, чтобы оплатить Stars.");return;}
+    button.disabled=true;
+    try{
+      const invoice=await request("/payments/create",{method:"POST",body:JSON.stringify({product_key:productKey})});
+      tg.openInvoice(invoice.invoice_url,async paymentStatus=>{
+        if(paymentStatus==="paid"){
+          try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}
+          if(await waitForProActivation())toast("Покупка подтверждена. Добро пожаловать в APPNEST Pro!");
+          else toast("Telegram принял оплату. Подтверждение доступа ещё обрабатывается — повторно платить не нужно.");
+        }else if(paymentStatus==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Покупка отменена. Деньги не списаны.");}
+        else if(paymentStatus==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Telegram не завершил оплату. Попробуйте ещё раз.");}
+        button.disabled=false;
+      });
+    }catch(error){toast(error.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;}
+  }
+
+  async function loadDeveloperWorkspace() {
+    const host=$("#developerWorkspace");
+    if(!host)return;
+    try {
+      const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
+      host.hidden=false;
+      const select=$("#developerAppSelect");
+      if(select){
+        const eligible=(apps.apps||[]).filter(a=>a.status==="published");
+        select.innerHTML='<option value="">Выбери приложение</option>'+eligible.map(a=>'<option value="'+a.id+'">'+escapeHTML(a.title)+'</option>').join("");
+        if(!eligible.length)select.innerHTML='<option value="">Пока нет опубликованных приложений</option>';
+      }
+      const rewardSelect=$("#creatorRewardAppSelect");
+      if(rewardSelect){const eligible=(apps.apps||[]).filter(a=>a.status==="published");rewardSelect.innerHTML='<option value="">Выбери приложение</option>'+eligible.map(a=>'<option value="'+a.id+'">'+escapeHTML(a.title)+'</option>').join("");if(!eligible.length)rewardSelect.innerHTML='<option value="">Пока нет опубликованных приложений</option>';}
+      const summaryHost=$("#developerAnalyticsSummary");
+      if(summaryHost){summaryHost.innerHTML='<div class="admin-metric-grid"><p>Всего скачиваний: <strong>'+Number(summary.totals?.all||0)+'</strong></p><p>За 7 дней: <strong>'+Number(summary.totals?.week||0)+'</strong></p><p>За 30 дней: <strong>'+Number(summary.totals?.month||0)+'</strong></p></div>'+(summary.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего: '+Number(a.downloads||0)+' · 7 дней: '+Number(a.downloads_7d||0)+' · 30 дней: '+Number(a.downloads_30d||0)+' · пользователей за 30 дней: '+Number(a.users_30d||0)+'</small></article>').join("")||'<p class="admin-empty">Статистика появится после первых скачиваний.</p>';applyTranslations(summaryHost);}
+      const rewardHistory=$("#creatorRewardHistory");
+      if(rewardHistory){rewardHistory.innerHTML=(rewards.submissions||[]).map(r=>'<article class="admin-data-row"><strong>'+escapeHTML(r.title)+' · '+escapeHTML(r.platform)+'</strong><small>'+Number(r.claimed_views||0)+' заявлено · '+Number(r.verified_views||0)+' подтверждено · '+escapeHTML(r.status)+' · '+Number(r.reward_days||0)+' дней</small><a href="'+escapeHTML(r.video_url)+'" target="_blank" rel="noopener noreferrer">Открыть видео</a>'+(r.admin_notes?'<small>'+escapeHTML(r.admin_notes)+'</small>':"")+'</article>').join("")||'<p class="admin-empty">Заявок Creator Rewards пока нет.</p>';applyTranslations(rewardHistory);}
+      const promotionForm=$("#developerPromotionForm");
+      if(promotionForm){const place=promotionForm.elements.placement,days=promotionForm.elements.duration_days;const updatePrice=()=>{for(const option of place.options){const key="promo_"+(option.value==="featured"?"featured":"category")+"_"+days.value;const price=promotions.prices?.[key];option.textContent=(option.value==="featured"?"Главная подборка":"Топ категории")+" · "+(price?.active?price.stars+" ⭐ / "+days.value+" дней":"временно недоступно");option.disabled=!price?.active;}};place.onchange=updatePrice;days.onchange=updatePrice;updatePrice();}
+      const history=$("#developerPromotionHistory");
+      if(history)history.innerHTML=(promotions.promotions||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.title)+' · '+(p.placement==="featured"?"Главная подборка":"Топ категории")+'</strong><small>'+p.duration_days+' дней · '+(Number(p.price_stars)>0?Number(p.price_stars)+" ⭐":"—")+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.payment_status)+'</small></article>').join("")||'<p class="admin-empty">Заявок на продвижение пока нет.</p>';
+      const planStatus=$("#developerPlanStatus");
+      if(planStatus)planStatus.textContent=plans.entitlement?"APPNEST Pro активен до "+plans.entitlement.ends_at:"Выбери тариф APPNEST Pro ниже."; await loadProOffers();
+    } catch(error) {
+      host.hidden=false;
+      const status=$("#developerPlanStatus");
+      if(status)status.textContent=error.message||"Не удалось загрузить инструменты разработчика";
     }
   }
 
@@ -553,47 +906,286 @@
 
   async function loadAdmin() {
     if (!state.isAdmin) return navigate("home");
-    try {
-      const [data,categories,users,notifications,feedback,audit]=await Promise.all([request("/admin/overview"),request("/admin/categories"),request("/admin/users"),request("/admin/notifications"),request("/admin/feedback"),request("/admin/audit")]);
-      state.categories=categories.categories||[];
+    const sectionRequests = [
+      ["overview", "/admin/overview"],
+      ["categories", "/admin/categories"],
+      ["users", "/admin/users"],
+      ["notifications", "/admin/notifications"],
+      ["feedback", "/admin/feedback"],
+      ["audit", "/admin/audit"],
+      ["subscription", "/admin/subscriptions-enabled"],
+      ["sponsors", "/admin/sponsors"],
+      ["promotions", "/admin/promotions"],
+      ["developerPlans", "/admin/developer-plans"],
+      ["courses", "/admin/courses"],
+      ["creatorRewards", "/admin/creator-rewards"],
+      ["promotionSettings", "/admin/promotion/status"],
+      ["promotionQueue", "/admin/promotion/queue"],
+      ["growth", "/admin/growth/overview"],
+      ["analytics", "/admin/analytics/overview"],
+      ["autopilot", "/admin/autopilot/settings"],
+      ["recommendations", "/admin/autopilot/recommendations"],
+      ["payments", "/admin/payments/overview"]
+    ];
+    const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
+    const result = Object.fromEntries(sectionRequests.map(([name], index) => [
+      name,
+      settled[index].status === "fulfilled" ? settled[index].value : null
+    ]));
+    const failures = Object.fromEntries(sectionRequests.flatMap(([name], index) =>
+      settled[index].status === "rejected" ? [[name, settled[index].reason]] : []
+    ));
+    const notice = name => failures[name]
+      ? '<div class="admin-load-error" role="status"><strong>Раздел временно недоступен</strong><span>' +
+        escapeHTML(failures[name].status ? "HTTP " + failures[name].status : failures[name].message || "Ошибка сети") +
+        '</span><button type="button" data-admin-retry>Повторить</button></div>'
+      : "";
+    const data = result.overview || {};
+    const categories = result.categories || { categories: state.categories || [] };
+    const users = result.users || { users: [] };
+    const notifications = result.notifications || { notifications: [] };
+    const feedback = result.feedback || { feedback: [] };
+    const audit = result.audit || { events: [] };
+    const sponsors = result.sponsors || { campaigns: [], forwarder: {} };
+    const promotions = result.promotions || { promotions: [] };
+    const developerPlans = result.developerPlans || { plans: [] };
+    const coursesData = result.courses || { courses: [], enrollments: [] };
+    const creatorRewards = result.creatorRewards || { submissions: [] };
+    const promotionSettings = result.promotionSettings || { settings: { enabled: 0 }, queue_counts: {} };
+    const promotionQueue = result.promotionQueue || { jobs: [] };
+    const promotionConfig = promotionSettings.settings || { enabled: 0 };
+    const growthData = result.growth || { referrals: { total: 0, inviters: 0 }, campaigns: [], partners: [] };
+    const analyticsData = result.analytics || { totals: {}, daily: [], top_apps: [], payments: {}, growth: {} };
+    const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
+    const autopilotRecommendations = result.recommendations || { recommendations: [] };
+    const paymentsData = result.payments || { products: [], payments: [], totals: {} };
+    const subscriptionSetting = result.subscription || {};
+    if (result.categories) {
+      state.categories = Array.isArray(categories.categories) ? categories.categories : [];
       renderCategoryControls();
-      $("#adminAppsCount").textContent=Number(data.apps_count)||0;
-      $("#adminUsersCount").textContent=Number(data.users_count)||0;
-      $("#adminDownloadsCount").textContent=Number(data.downloads_count)||0;
-      const emptyState=(title,message)=>`<div class="empty-state" role="status"><span class="empty-icon" aria-hidden="true">✦</span><h3>${escapeHTML(title)}</h3><p class="empty-message">${escapeHTML(message)}</p></div>`;
-      $("#adminAppsList").innerHTML=(data.apps||[]).map(app=>`
-        <article class="app-card admin-app-row"><div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} downloads</small></div>
-        <div class="admin-actions"><button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Архив":"Опубликовать"}</button><button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}">Изменить</button><button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button></div></article>`).join("")||emptyState("Пока нет приложений","Добавьте первое приложение — оно появится здесь.");
-      $("#adminFeedbackList").innerHTML=(feedback.feedback||[]).map(item=>`<article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")}</small><button data-feedback-resolve="${item.id}">Закрыть</button></article>`).join("")||emptyState("Пока нет отзывов","Новые сообщения пользователей будут отображаться в этом разделе.");
-      const daily=data.downloads_by_day||[];
-      const maxDaily=Math.max(1,...daily.map(item=>Number(item.count)||0));
-      const dailyBars=daily.length?daily.map(item=>{
-        const count=Math.max(0,Number(item.count)||0);
-        const width=Math.max(2,Math.round(count/maxDaily*100));
-        const date=new Date(item.day+"T00:00:00");
-        const label=Number.isNaN(date.getTime())?item.day:date.toLocaleDateString();
-        return '<div class="admin-chart-row"><span>'+escapeHTML(label)+'</span><div class="admin-chart-track"><i style="width:'+width+'%"></i></div><strong>'+count+'</strong></div>';
-      }).join(""):"<p>Пока нет данных о скачиваниях.</p>";
-      const campaignRows=(data.ads||[]).map(ad=>'<p>'+escapeHTML(ad.title)+' · '+(Number(ad.impressions)||0)+' показов · '+(Number(ad.clicks)||0)+' кликов <button data-ad-toggle="'+ad.id+'" data-active="'+(ad.active?0:1)+'">'+(ad.active?"Выключить":"Включить")+'</button><button data-ad-edit="'+ad.id+'" data-title="'+escapeHTML(ad.title)+'" data-kind="'+escapeHTML(ad.kind)+'" data-target="'+escapeHTML(ad.target_url)+'" data-creative="'+escapeHTML(ad.creative_url||"")+'" data-starts="'+escapeHTML(ad.starts_at)+'" data-ends="'+escapeHTML(ad.ends_at)+'" data-priority="'+(Number(ad.priority)||0)+'">Изменить</button><button data-ad-delete="'+ad.id+'">Удалить</button></p>').join("")||emptyState("Кампаний пока нет","Создайте первую рекламную кампанию в этом разделе.");
-      const auditRows=(audit.events||[]).map(event=>'<article class="admin-audit-row"><strong>'+escapeHTML(event.action)+'</strong><span>'+escapeHTML(event.target||"—")+'</span><small>'+escapeHTML(event.created_at||"")+' · ID '+escapeHTML(event.actor_id||"")+'</small></article>').join("")||emptyState("Журнал пока пуст","Здесь появятся действия администраторов.");
-      $("#adminAnalytics").innerHTML='<div class="admin-metric-grid"><p>Пользователи: <strong>'+(Number(data.users_count)||0)+'</strong></p><p>Опубликованные приложения: <strong>'+(Number(data.apps_count)||0)+'</strong></p><p>Скачивания: <strong>'+(Number(data.downloads_count)||0)+'</strong></p></div><h3>Скачивания по дням</h3><div class="admin-chart">'+dailyBars+'</div><h3>Кампании</h3>'+campaignRows+'<h3>Последние действия администратора</h3>'+auditRows;
-      let extra=$("#adminExtras");if(!extra){extra=document.createElement("section");extra.id="adminExtras";extra.className="admin-extras";$("#page-admin").append(extra);}
-      const activeExtra=extra.querySelector("[data-extra-panel]:not([hidden])")?.dataset.extraPanel||"categories";
-      extra.innerHTML=`
-        <div class="admin-tabs admin-extra-tabs">
-          <button class="active" type="button" data-extra-tab="categories" aria-pressed="true">Категории</button><button data-extra-tab="channels">Каналы</button><button data-extra-tab="ads">Реклама</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал действий</button>
+    }
+    const setText = (selector, value) => { const el = $(selector); if (el) el.textContent = value; };
+    setText("#adminAppsCount", result.overview ? (data.apps_count ?? "0") : "—");
+    setText("#adminUsersCount", result.overview ? (data.users_count ?? "0") : "—");
+    setText("#adminDownloadsCount", result.overview ? (data.downloads_count ?? "0") : "—");
+    setText("#adminVisitsCount", Number(result.analytics?.totals?.visits_total)||0);
+
+    const appsList = $("#adminAppsList");
+    if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `
+      <article class="app-card admin-app-row">
+        <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
+        <div class="admin-actions">
+          <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
+          <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}" data-platforms="${escapeHTML(app.platforms_json||'["android"]')}" data-ios-url="${escapeHTML(app.ios_url||"")}" data-ios-version="${escapeHTML(app.ios_version||"")}" data-web-url="${escapeHTML(app.web_url||"")}" data-web-version="${escapeHTML(app.web_version||"")}">Изменить</button>
+          <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
-        <section data-extra-panel="categories"><h3>Категории</h3><form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<p>${escapeHTML(c.title)} (${escapeHTML(c.slug)}) <button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></p>`).join("")||emptyState("Категорий пока нет","Добавьте категорию, чтобы организовать каталог.")}</div></section>
-        <section data-extra-panel="channels" hidden><h3>Обязательные каналы</h3><form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><div>${(data.channels||[]).map(c=>`<p>${escapeHTML(c.title)} · ${c.enabled?"включён":"выключен"} <button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></p>`).join("")||emptyState("Каналы не добавлены","Если подписка не требуется, этот список можно оставить пустым.")}</div></section>
-        <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p><h3>Существующие кампании</h3><div id="adminCampaignList" class="admin-record-list">${campaignRows}</div></section>
-        <section data-extra-panel="users" hidden><h3>Пользователи</h3><div>${(users.users||[]).map(u=>`<p>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")} · ${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"} <button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></p>`).join("")||emptyState("Пользователей пока нет","После первого входа через Telegram пользователи появятся здесь.")}</div></section>
-        <section data-extra-panel="notifications" hidden><h3>Новое уведомление</h3><form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<p>${escapeHTML(n.title)} · ${n.active?"активно":"скрыто"} <button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></p>`).join("")||emptyState("Уведомлений пока нет","Опубликованные сообщения будут отображаться здесь.")}</section>
-        <section data-extra-panel="audit" hidden><h3>Последние действия администратора</h3>${auditRows}</section>`;
-      extra.querySelectorAll("[data-extra-panel]").forEach(panel=>panel.hidden=panel.dataset.extraPanel!==activeExtra);
-      extra.querySelectorAll("[data-extra-tab]").forEach(button=>{const selected=button.dataset.extraTab===activeExtra;button.classList.toggle("active",selected);button.setAttribute("aria-pressed",String(selected));});
-      const modeSelect=$("#subscriptionMode");if(modeSelect)modeSelect.value=data.subscription_mode||"all";
-      $("#adminAppsList").querySelectorAll(".admin-actions button").forEach(b=>b.classList.add("secondary-button"));
-    } catch(error){toast("Не удалось загрузить панель: "+error.message);}
+      </article>`).join("") || '<div class="admin-empty">Приложений пока нет. Добавьте первое приложение.</div>';
+
+    const feedbackList = $("#adminFeedbackList");
+    if (feedbackList) feedbackList.innerHTML = notice("feedback") || (feedback.feedback || []).map(item => `
+      <article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")} · ${escapeHTML(item.status||"open")}</small><button data-feedback-resolve="${item.id}" data-status="${item.status==="resolved"?"open":"resolved"}">${item.status==="resolved"?"Вернуть в работу":"Закрыть обращение"}</button></article>`).join("") || '<div class="admin-empty">Обращений пока нет.</div>';
+
+    const daily = data.downloads_by_day || [];
+    const maxDaily = Math.max(1, ...daily.map(item => Number(item.count) || 0));
+    const dailyBars = daily.length ? daily.map(item => {
+      const count = Math.max(0, Number(item.count) || 0);
+      const width = Math.max(2, Math.round(count / maxDaily * 100));
+      const date = new Date(item.day + "T00:00:00");
+      const label = Number.isNaN(date.getTime()) ? item.day : date.toLocaleDateString();
+      return '<div class="admin-chart-row"><span>' + escapeHTML(label) + '</span><div class="admin-chart-track"><i style="width:' + width + '%"></i></div><strong>' + count + '</strong></div>';
+    }).join("") : '<p class="admin-empty">Данных о скачиваниях пока нет.</p>';
+    const campaignRows = (data.ads || []).map(ad => '<article class="admin-data-row"><div><strong>' + escapeHTML(ad.title) + '</strong><small>' + (Number(ad.impressions)||0) + ' показов · ' + (Number(ad.clicks)||0) + ' кликов</small></div><div class="admin-actions"><button data-ad-toggle="' + ad.id + '" data-active="' + (ad.active?0:1) + '">' + (ad.active?"Выключить":"Включить") + '</button><button data-ad-edit="' + ad.id + '" data-title="' + escapeHTML(ad.title) + '" data-kind="' + escapeHTML(ad.kind) + '" data-target="' + escapeHTML(ad.target_url) + '" data-creative="' + escapeHTML(ad.creative_url||"") + '" data-starts="' + escapeHTML(ad.starts_at) + '" data-ends="' + escapeHTML(ad.ends_at) + '" data-priority="' + (Number(ad.priority)||0) + '">Изменить</button><button data-ad-delete="' + ad.id + '">Удалить</button></div></article>').join("") || '<p class="admin-empty">Рекламных кампаний пока нет.</p>';
+    const sponsorRows = failures.sponsors ? notice("sponsors") : (sponsors.campaigns||[]).map(x=>{
+      const active=Number(x.active_subscribers)||0,clicks=Number(x.clicks)||0,views=Number(x.views)||0;
+      const amount=x.pricing_model==="cpa"?active*(Number(x.price_per_subscriber)||0):Number(x.fixed_price)||0;
+      return `<article class="admin-data-row"><div><strong>${escapeHTML(x.sponsor_name)} — ${escapeHTML(x.title)}</strong><small>${escapeHTML(x.channel_title)} · ${x.active?"активна":"выключена"}</small><small>${views} уникальных просмотров · ${clicks} уникальных переходов · ${active} активных подписчиков · всего привлечено ${Number(x.total_attributed)||0}</small><small>К оплате: ${amount.toFixed(2)} · ${x.payment_status==="paid"?"ОПЛАЧЕНО":"НЕ ОПЛАЧЕНО"}</small></div><div class="admin-actions"><button data-sponsor-paid="${x.id}" data-paid="${x.payment_status==="paid"?"unpaid":"paid"}">${x.payment_status==="paid"?"Снять отметку оплаты":"Отметить оплаченным"}</button><button data-sponsor-toggle="${x.id}" data-active="${x.active?0:1}">${x.active?"Приостановить":"Активировать"}</button><button data-sponsor-delete="${x.id}">Удалить</button></div></article>`;
+    }).join("") || '<p class="admin-empty">Пока нет спонсоров. Создай первую кампанию.</p>';
+    const promotionRows=(promotions.promotions||[]).map(x=>{
+      const label=x.placement==="featured"?"Главная подборка":"Топ категории";
+      return `<article class="admin-data-row"><div><strong>${escapeHTML(x.app_title)} — ${label}</strong><small>${escapeHTML(x.first_name||x.owner_id)} · ${x.duration_days} дней · ${Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"—"}</small><small>${escapeHTML(x.status)} · ${escapeHTML(x.payment_status)}</small></div><div class="admin-actions">${x.status==="pending"?`<button data-promotion-action="${x.id}" data-status="approved" ${Number(x.price_stars)>0&&x.payment_status!=="paid"?"disabled":""}>Одобрить</button><button data-promotion-action="${x.id}" data-status="rejected">Отклонить</button>`:""}${x.payment_status==="unpaid"&&!(Number(x.price_stars)>0)?`<button data-promotion-payment="${x.id}" data-payment="paid">Отметить старую оплату</button>`:""}</div></article>`;
+    }).join("") || '<p class="admin-empty">Заявок на продвижение пока нет.</p>';
+    const planRows=(developerPlans.plans||[]).map(x=>`<article class="admin-data-row"><div><strong>${escapeHTML(x.first_name||x.user_id)} — ${x.plan_key==="pro_year"?"Developer Pro / год":"Developer Pro / месяц"}</strong><small>$${Number(x.price_usd||0).toFixed(2)} · ${escapeHTML(x.status)} · ${escapeHTML(x.payment_status)}</small></div><div class="admin-actions">${x.status==="pending"?`<button data-plan-action="${x.id}" data-status="rejected">Отклонить</button>`:""}${x.payment_status==="unpaid"&&x.status==="pending"?`<button data-plan-payment="${x.id}" data-payment="paid">Подтвердить оплату</button>`:""}</div></article>`).join("") || '<p class="admin-empty">Заявок Developer Pro пока нет.</p>';
+    const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
+    const analytics = $("#adminAnalytics");
+    if (analytics) analytics.innerHTML = notice("analytics") +
+      '<div class="admin-metric-grid"><p>Посещения: <strong>' + (Number(analyticsData.totals.visits_total)||0) + '</strong></p><p>Уникальные посетители: <strong>' + (Number(analyticsData.totals.visitors_total)||0) + '</strong></p><p>Посещения за 7 дней: <strong>' + (Number(analyticsData.totals.visits_7d)||0) + '</strong></p><p>Посещения за 30 дней: <strong>' + (Number(analyticsData.totals.visits_30d)||0) + '</strong></p><p>Пользователи: <strong>' + (Number(analyticsData.totals.users)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(analyticsData.totals.apps)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(analyticsData.totals.downloads)||0) + '</strong></p><p>За 7 дней: <strong>' + (Number(analyticsData.totals.downloads_7d)||0) + '</strong></p><p>За 30 дней: <strong>' + (Number(analyticsData.totals.downloads_30d)||0) + '</strong></p><p>Выручка: <strong>' + (Number(analyticsData.totals.stars_revenue)||0) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') + '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока никто не заходил или история ещё не накопилась. Здесь появятся страницы, посещения и уникальные посетители.</p>') + '<h3>Скачивания по дням</h3>' + ((analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("") || '<p class="admin-empty">Пока нет ежедневных данных о скачиваниях.</p>') + '<h3>Посещения по дням</h3>' + ((analyticsData.visits_by_day||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.visits||0)+' посещений · '+Number(d.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет истории посещений.</p>') + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+
+    let extra = $("#adminExtras");
+    if (!extra) {
+      extra = document.createElement("section");
+      extra.id = "adminExtras";
+      extra.className = "admin-extras";
+      $("#page-admin").append(extra);
+    }
+    const activeExtraTab = extra.querySelector("[data-extra-tab].active")?.dataset.extraTab || "courses";
+    extra.innerHTML = `
+      <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо. Если данных ещё нет, здесь будет показан ноль или пустое состояние.</p><p id="adminLoadStatus" class="admin-hint" aria-live="polite"></p></div>
+      <div class="admin-tabs admin-extra-tabs">
+        <button type="button" data-extra-tab="categories">Категории</button><button type="button" data-extra-tab="channels">Каналы и публикация</button><button type="button" data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button>
+      </div>
+      <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
+      <section data-extra-panel="channels" hidden><h3>Канал публикации APPNEST</h3><p>Здесь можно заменить @app_1m на любой публичный канал, которым управляет бот. Изменение не требует правки кода.</p><p><strong>Сейчас:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"канал ещё не подключён"}</p><form id="promotionChannelForm"><label>Новый канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : promotionConfig.channel_id || "")}" placeholder="@username, https://t.me/username или ID -100…" required></label><button type="submit" class="secondary-button">Проверить и сохранить канал</button></form><div id="promotionChannelResult" role="status" aria-live="polite"></div><p class="admin-hint">Бот должен быть администратором выбранного канала. После смены канала автопубликация выключается до повторного включения.</p><hr><h3>Обязательные каналы для скачивания</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
+      <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p>${notice("overview")}<h3>Текущие кампании</h3><div class="admin-record-list">${campaignRows}</div></section>
+      <section data-extra-panel="sponsors" hidden>
+        <h3>Спонсорские кампании</h3>
+        <p>Оплата за подтверждённого нового подписчика или фиксированное размещение. Бот должен быть администратором канала с правом приглашать пользователей.</p>
+        <form id="sponsorForm">
+          <label>Компания / спонсор<input name="sponsor_name" maxlength="120" required></label>
+          <label>Заголовок предложения<input name="title" maxlength="120" required></label>
+          <label>Описание<textarea name="description" maxlength="1000"></textarea></label>
+          <label>Telegram-канал (@username или -100…)<input name="channel_id" required></label>
+          <label>Ссылка на канал<input name="target_url" type="url" required placeholder="https://t.me/channel"></label>
+          <label>Логотип URL<input name="creative_url" type="url"></label>
+          <label>Модель оплаты<select name="pricing_model"><option value="cpa">За активного подписчика</option><option value="fixed">Фиксированная цена</option></select></label>
+          <label>Цена за подписчика (USD)<input name="price_per_subscriber" type="number" min="0" step="0.01" value="0"></label>
+          <label>Фиксированная цена (USD)<input name="fixed_price" type="number" min="0" step="0.01" value="0"></label>
+          <label>Цель подписчиков (0 = без лимита)<input name="subscriber_goal" type="number" min="0" value="0"></label>
+          <label>Начало<input name="starts_at" type="datetime-local" required></label>
+          <label>Окончание<input name="ends_at" type="datetime-local" required></label>
+          <label class="setting-row"><input name="active" type="checkbox"> Запустить сразу</label>
+          <button class="primary-button full-button">Создать кампанию</button>
+        </form>
+        <hr><h3>Учёт подписок Telegram</h3>
+        <p>Бот продолжает работать через long polling. Подпись событий проверяется через HMAC на основе уже настроенного BOT_TOKEN — отдельный секрет не нужен. После обновления кода нужно перезапустить Python-бота.</p>
+        <p>Worker BOT_TOKEN: <strong>${sponsors.forwarder?.bot_token_configured?"настроен":"не настроен"}</strong>. Сам Python-бот должен быть перезапущен с новой версией main.py, чтобы считать подписки.</p>
+        <h3>Кампании</h3>${sponsorRows}
+      </section>
+      <section data-extra-panel="monetization" hidden><h3>Платное продвижение приложений</h3><p>Заявки на платные места в каталоге.</p>${notice("promotions")}${promotionRows}<hr><h3>Developer Pro</h3><p>Расширенная аналитика скачиваний.</p>${notice("developerPlans")}${planRows}</section>
+      <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
+      <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
+      <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
+      <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>
+<section data-extra-panel="promotion" hidden>
+  ${notice("promotionSettings")}${notice("promotionQueue")}
+  <h3>Автопродвижение APPNEST</h3>
+  <p>Worker автоматически подбирает новые опубликованные приложения и отправляет не более одного поста за 24 часа. Текст формируется только из данных карточки приложения; внешние AI-сервисы не используются.</p>
+  <p><strong>Состояние:</strong> ${Number(promotionConfig.enabled)===1?"включено":"выключено"}</p>
+  <p><strong>Канал:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"не подключён"}</p>
+  <p><strong>Очередь:</strong> ${Object.entries(promotionSettings.queue_counts||{}).map(([key,value])=>escapeHTML(key)+": "+Number(value)).join(" · ")||"пусто"}</p>
+  <p class="admin-hint">Канал публикации меняется во вкладке «Каналы и публикация».</p>
+  <label class="setting-row"><input id="promotionEnabled" type="checkbox" ${Number(promotionConfig.enabled)===1?"checked":""}> Включить автоматическую публикацию</label>
+  <p class="admin-hint">Включение разрешено только после проверки канала. Для остановки сними галочку. Если результат отправки в Telegram неизвестен, пост помечается «uncertain» и не отправляется повторно автоматически.</p>
+  <div id="promotionResult"></div>
+  <h4>Последние публикации</h4>
+  <div>${(promotionQueue.jobs||[]).slice(0,12).map(job=>'<article class="admin-data-row"><div><strong>App #' + (Number(job.app_id)||"—") + ' · ' + escapeHTML(job.status) + '</strong><small>' + escapeHTML(job.last_error||job.sent_at||job.created_at||"") + '</small></div></article>').join("")||'<p class="admin-empty">Публикаций пока нет.</p>'}</div>
+</section>
+<section data-extra-panel="growth" hidden>
+  ${notice("growth")}
+  <h3>APPNEST Growth System</h3>
+  <p>Реферальные приглашения и рекомендации строятся по реальным действиям пользователей. Партнёрские контакты не отправляются автоматически и требуют явного разрешения.</p>
+  <div class="admin-metric-grid">
+    <p>Приглашено пользователей: <strong>${Number(growthData.referrals?.total)||0}</strong></p>
+    <p>Пригласивших: <strong>${Number(growthData.referrals?.inviters)||0}</strong></p>
+  </div>
+  <h4>Кампании внутри APPNEST</h4>
+  <form id="growthCampaignForm">
+    <label>Название<input name="title" maxlength="120" required></label>
+    <label>Текст кампании<textarea name="message" maxlength="1000" required></textarea></label>
+    <label>Текст кнопки<input name="cta_label" maxlength="40" value="Открыть"></label>
+    <label>HTTPS-ссылка<input name="target_url" type="url" placeholder="https://..." required></label>
+    <label>Категория (необязательно)<input name="target_category" maxlength="80"></label>
+    <label>Начало<input name="starts_at" type="datetime-local" required></label>
+    <label>Окончание<input name="ends_at" type="datetime-local" required></label>
+    <button class="secondary-button">Создать черновик кампании</button>
+  </form>
+  <div>${(growthData.campaigns||[]).map(c=>'<article class="admin-data-row"><div><strong>'+escapeHTML(c.title)+'</strong><small>'+escapeHTML(c.status)+' · '+Number(c.impressions||0)+' показов · '+Number(c.clicks||0)+' переходов</small></div><div class="admin-actions">'+(c.status==="active"?'<button data-growth-campaign="'+c.id+'" data-status="paused">Пауза</button>':'<button data-growth-campaign="'+c.id+'" data-status="active">Активировать</button>')+'<button data-growth-campaign-delete="'+c.id+'">Удалить</button></div></article>').join("")||'<p class="admin-empty">Кампаний пока нет.</p>'}</div>
+  <hr><h4>Партнёрская база</h4>
+  <p>Система хранит контакты и статусы. Она не пишет партнёрам, не публикует сообщения в чужих группах и не рассылает спам.</p>
+  <form id="growthPartnerForm">
+    <label>Имя / организация<input name="name" maxlength="120" required></label>
+    <label>Контактная HTTPS-ссылка<input name="contact_url" type="url" placeholder="https://..."></label>
+    <label>Заметки<textarea name="notes" maxlength="1000"></textarea></label>
+    <label class="setting-row"><input name="permission_confirmed" type="checkbox"> У меня есть явное разрешение партнёра на контакт</label>
+    <button class="secondary-button">Добавить партнёра</button>
+  </form>
+  <div>${(growthData.partners||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(p.status)+' · '+(Number(p.permission_confirmed)===1?'разрешение подтверждено':'разрешение не подтверждено')+'</small><small>'+escapeHTML(p.contact_url||p.notes||"")+'</small></div><div class="admin-actions">'+(Number(p.permission_confirmed)===1&&p.status!=="contacted"&&p.status!=="active"?'<button data-growth-partner="'+p.id+'" data-status="contacted" data-permission="1">Отметить контакт</button>':'')+'<button data-growth-partner="'+p.id+'" data-status="declined" data-permission="'+(Number(p.permission_confirmed)===1?'1':'0')+'">Отклонить</button></div></article>').join("")||'<p class="admin-empty">Партнёры пока не добавлены.</p>'}</div>
+</section>
+<section data-extra-panel="analytics" hidden>
+  ${notice("analytics")}
+  <h3>Аналитика APPNEST</h3>
+  <p>Фактические показатели из D1. Суточные снимки создаются автоматически существующим Worker Cron.</p>
+  <div class="admin-metric-grid">
+    <p>Приложений: <strong>${Number(analyticsData.totals.apps)||0}</strong></p>
+    <p>Пользователей: <strong>${Number(analyticsData.totals.users)||0}</strong></p>
+    <p>Посещений: <strong>${Number(analyticsData.totals.visits_total)||0}</strong></p>
+    <p>Уникальных посетителей: <strong>${Number(analyticsData.totals.visitors_total)||0}</strong></p>
+    <p>Посещений за 7 дней: <strong>${Number(analyticsData.totals.visits_7d)||0}</strong></p>
+    <p>Скачиваний всего: <strong>${Number(analyticsData.totals.downloads)||0}</strong></p>
+    <p>За 7 дней: <strong>${Number(analyticsData.totals.downloads_7d)||0}</strong></p>
+    <p>За 30 дней: <strong>${Number(analyticsData.totals.downloads_30d)||0}</strong></p>
+    <p>Pro-пользователей: <strong>${Number(analyticsData.active_pro)||0}</strong></p>
+    <p>Выручка Stars: <strong>${Number(analyticsData.totals.stars_revenue)||0} ⭐</strong></p>
+    <p>Рефералов: <strong>${Number(analyticsData.growth.referrals)||0}</strong></p>
+  </div>
+  <h4>Тренд по дням (последние снимки)</h4>
+  ${(analyticsData.daily||[]).slice().reverse().map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей · '+Number(d.active_users||0)+' активных · '+Number(d.referrals||0)+' приглашений · '+Number(d.campaign_clicks||0)+' переходов</small></article>').join("")||'<p class="admin-empty">Суточные данные появятся после первого запуска расписания.</p>'}
+  <h4>Популярные приложения</h4>
+  ${(analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней · всего '+Number(a.downloads||0)+'</small></article>').join("")||'<p class="admin-empty">Пока нет опубликованных приложений.</p>'}
+  <button type="button" class="secondary-button" id="refreshAnalytics">Обновить аналитику</button>
+</section>
+<section data-extra-panel="autopilot" hidden>
+  ${notice("autopilot")}${notice("recommendations")}
+  <h3>Analytics & Autopilot</h3>
+  <p>Автопилот анализирует фактические скачивания, кампании и каталог. Он может автоматически приостанавливать только просроченные кампании APPNEST. Цены, контент, публикации и партнёрские сообщения без подтверждения не меняются.</p>
+  <label class="setting-row"><input type="checkbox" id="autopilotEnabled" ${Number(autopilotSettings.settings?.enabled)===1?"checked":""}> Включить безопасный автопилот</label>
+  <p>Последний расчёт: <strong>${escapeHTML(autopilotSettings.settings?.last_run_day||"ещё не запускался")}</strong></p>
+  <h4>Рекомендации системы</h4>
+  ${(autopilotRecommendations.recommendations||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.title)+'</strong><small>'+escapeHTML(r.priority)+' · '+escapeHTML(r.status)+' · '+escapeHTML(r.kind)+'</small><p>'+escapeHTML(r.description)+'</p></div><div class="admin-actions">'+(r.status==="pending"?'<button data-autopilot-recommendation="'+r.id+'" data-status="approved">Принять</button><button data-autopilot-recommendation="'+r.id+'" data-status="dismissed">Скрыть</button>':'')+'</div></article>').join("")||'<p class="admin-empty">Рекомендаций пока нет. Они появятся после суточного анализа.</p>'}
+</section>
+<section data-extra-panel="payments" hidden>
+  ${notice("payments")}
+  <h3>Telegram Stars — тарифы и продвижение</h3>
+  <p>Здесь настраиваются цены APPNEST Pro и продвижения. Оплата подтверждается серверным событием Telegram.</p>
+  ${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
+  <div class="admin-metric-grid"><p>Платежей: <strong>${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>${Number(paymentsData.totals.buyers)||0}</strong></p></div>
+  <h4>Последние платежи</h4>
+  ${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+escapeHTML(p.payment_ref||p.id)+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
+</section>`;
+
+    extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена в Telegram Stars (0 = бесплатно)<input name=\"price_stars\" type=\"number\" min=\"0\" max=\"10000\" step=\"1\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
+    const selectAdminExtraTab = key => {
+      const selected = extra.querySelector('[data-extra-tab="' + key + '"]') ? key : "courses";
+      extra.querySelectorAll("[data-extra-tab]").forEach(button => {
+        const active = button.dataset.extraTab === selected;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      extra.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = panel.dataset.extraPanel !== selected; });
+    };
+    selectAdminExtraTab(activeExtraTab);
+    const addAdminRow=(host,title,meta,actions=[],href="")=>{
+      const article=document.createElement("article");article.className="admin-data-row";
+      const info=document.createElement("div"),strong=document.createElement("strong"),small=document.createElement("small");
+      strong.textContent=title;small.textContent=meta;info.append(strong,small);
+      if(href){const link=document.createElement("a");link.href=href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Открыть видео";info.append(link);}
+      article.append(info);
+      if(actions.length){const box=document.createElement("div");box.className="admin-actions";actions.forEach(action=>{const button=document.createElement("button");button.type="button";button.textContent=action.label;Object.assign(button.dataset,action.data);box.append(button);});article.append(box);}
+      host.append(article);
+    };
+    const courseList=$("#adminCoursesList");
+    if(courseList&&failures.courses) courseList.innerHTML=notice("courses");
+    if(courseList&&!failures.courses){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
+      {label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}},
+      {label:"Изменить",data:{courseEdit:String(x.id),title:x.title,summary:x.summary||"",description:x.description||"",category:x.category||"general",level:x.level||"beginner",language:x.language||"ru",priceStars:String(x.price_stars||0),coverUrl:x.cover_url||"",contentUrl:x.content_url||""}},
+      {label:"Удалить",data:{courseDelete:String(x.id)}}
+    ]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
+    const enrollments=$("#adminCourseEnrollments");
+    if(enrollments&&failures.courses) enrollments.innerHTML=notice("courses");
+    if(enrollments&&!failures.courses){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?(Number(x.price_stars)>0?[{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[{label:"Подтвердить старую оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]):[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
+    const rewardsList=$("#adminCreatorRewardsList");
+    if(rewardsList&&failures.creatorRewards) rewardsList.innerHTML=notice("creatorRewards");
+    if(rewardsList&&!failures.creatorRewards){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
+    applyTranslations(extra);
+    const modeSelect = $("#subscriptionMode");
+    if (modeSelect) modeSelect.value = data.subscription_mode || "all";
+    const subscriptionsToggle = $("#subscriptionsEnabled");
+    if (subscriptionsToggle) subscriptionsToggle.checked = subscriptionSetting.enabled === true;
+    $("#adminAppsList")?.querySelectorAll(".admin-actions button").forEach(button => button.classList.add("secondary-button"));
+    if (Object.keys(failures).length) {
+      console.warn("APPNEST admin sections unavailable:", Object.keys(failures));
+      const status = $("#adminLoadStatus");
+      if(status) status.textContent = "Не удалось загрузить отдельных разделов: " + Object.keys(failures).join(", ");
+    }
   }
 
   function adminAddAppForm() {
@@ -607,10 +1199,19 @@
         <label>Разработчик<input name="developer" maxlength="120"></label>
         <label>Категория<select name="category">${(state.categories?.length?state.categories:[{slug:"productivity",title:"Продуктивность"},{slug:"games",title:"Игры"},{slug:"tools",title:"Инструменты"},{slug:"other",title:"Другое"}]).map(c=>`<option value="${escapeHTML(c.slug)}">${escapeHTML(c.title)}</option>`).join("")}</select></label>
         <label>Версия<input name="version" placeholder="1.0.0" required></label>
-        <label>Version code<input name="version_code" type="number" min="1" required></label>
+        <label>Version code (только для Android)<input name="version_code" type="number" min="1"></label>
         <label>Минимальный Android<input name="min_android" placeholder="8.0"></label>
         <label>Описание обновления<textarea name="release_notes" maxlength="2000"></textarea></label>
-        <label>APK-файл<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive" required></label>
+        <fieldset class="platform-picker"><legend>Платформы</legend>
+          <label><input type="checkbox" name="platforms" value="android" checked> Android</label>
+          <label><input type="checkbox" name="platforms" value="ios"> iPhone / iOS</label>
+          <label><input type="checkbox" name="platforms" value="web"> Web</label>
+        </fieldset>
+        <label>Ссылка App Store / TestFlight<input name="ios_url" type="url" placeholder="https://apps.apple.com/… или https://testflight.apple.com/…"></label>
+        <label>Версия iOS<input name="ios_version" maxlength="40" placeholder="1.0.0"></label>
+        <label>Ссылка Web<input name="web_url" type="url" placeholder="https://example.com"></label>
+        <label>Версия Web<input name="web_version" maxlength="40"></label>
+        <label>APK-файл (нужен, если выбрана Android)<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
         <label>Иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
@@ -625,10 +1226,20 @@
     const button=form.querySelector('button[type="submit"]');if(button)button.disabled=true;
     const status=$("#uploadStatus");if(status)status.hidden=false;
     try{
+      const platforms=data.getAll("platforms");
+      const iosUrl=String(data.get("ios_url")||"").trim(),webUrl=String(data.get("web_url")||"").trim();
+      if(!platforms.length)throw new Error("Выберите хотя бы одну платформу");
+      if(platforms.includes("ios")&&iosUrl&&!iosUrl.toLowerCase().startsWith("https://"))throw new Error("Ссылка iOS должна начинаться с HTTPS");
+      if(platforms.includes("web")&&!webUrl.toLowerCase().startsWith("https://"))throw new Error("Для Web укажите HTTPS-ссылку");
+      if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size))throw new Error("Для Android выберите APK-файл");
       if(!form.dataset.appId){
-        if(!(apk instanceof File)||!apk.size)throw new Error("Выберите APK-файл");
-        const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category")}},setUploadProgress);
-        form.dataset.appId=String(result.app_id);
+        if(platforms.includes("android")){
+          const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")}},setUploadProgress);
+          form.dataset.appId=String(result.app_id);
+        }else{
+          const result=await request("/admin/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")})});
+          form.dataset.appId=String(result.id);
+        }
       }
       const appId=Number(form.dataset.appId);
       const media=[[icon,"icon"],[banner,"banner"],...screens.map(file=>[file,"screenshot"])];
@@ -744,11 +1355,41 @@
       "Язык изменён":"Забон иваз шуд","Не удалось скачать приложение":"Боргирии барнома муяссар нашуд",
       "Приложение загружено и опубликовано":"Барнома бор ва нашр шуд","Сообщение отправлено":"Паём фиристода шуд",
 
-      "Название":"Ном","Описание":"Тавсиф","Разработчик":"Таҳиягар","Категория":"Категория","Версия":"Версия","Размер":"Андоза","Минимальный Android":"Android-и ҳадди ақал","Что нового":"Чӣ нав аст","APK-файл":"Файли APK","Иконка":"Нишона","Баннер":"Баннер","Скриншоты":"Суратҳои экран","Обновить APK":"Нав кардани APK","Загрузить обновление":"Бор кардани навсозӣ","Проверить снова":"Боз санҷидан","Начало":"Оғоз","Окончание":"Анҷом"
+      "Обучение":"Омӯзиш","Курсы.":"Курсҳо.","Бесплатные и платные курсы":"Курсҳои ройгон ва пулакӣ","Моя статистика":"Омори ман","Creator Rewards":"Мукофоти эҷодкорон","Отправить видео на проверку":"Фиристодани видео барои санҷиш","Бесплатно":"Ройгон","Записаться бесплатно":"Номнависии ройгон","Открыть материалы":"Кушодани мавод","Заявка отправлена":"Дархост фиристода шуд","Ожидает подтверждения оплаты":"Интизори тасдиқи пардохт","Подать заявку":"Дархост фиристодан","Подробнее":"Муфассал",
+      "Обучение":"Омӯзиш","Курсы.":"Курсҳо.","Бесплатные и платные курсы":"Курсҳои ройгон ва пулакӣ",
+"Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.":"Омӯзиш барои таҳиягарон ва истифодабарандагон. Курсҳои ройгон ва пулакӣ мавҷуданд.",
+"Курсы: бесплатные и платные":"Курсҳо: ройгон ва пулакӣ","Моя статистика":"Омори ман","Загрузка статистики…":"Омор бор шуда истодааст…",
+"Всего скачиваний:":"Ҳамаи боргириҳо:","За 7 дней:":"Дар 7 рӯз:","За 30 дней:":"Дар 30 рӯз:","Статистика появится после первых скачиваний.":"Омор пас аз боргириҳои аввал пайдо мешавад.",
+"Creator Rewards":"Мукофоти эҷодкорон","Моё опубликованное приложение":"Барномаи нашршудаи ман","Платформа":"Платформа","Ссылка на видео":"Пайванди видео",
+"Просмотры по статистике платформы":"Тамошоҳо аз рӯи омори платформа","Бесплатное размещение":"Ҷойгиркунии ройгон","Главная подборка":"Интихоби асосӣ","Топ категории":"Пешсафони категория",
+"Создать курс":"Эҷоди курс","Каталог курсов":"Феҳристи курсҳо","Заявки на платные курсы":"Дархостҳо барои курсҳои пулакӣ",
+"Подтвердить оплату":"Тасдиқи пардохт","Отклонить":"Рад кардан","Начальный":"Оғозӣ","Средний":"Миёна","Продвинутый":"Пешрафта","Любой":"Ҳама",
+"Черновик":"Лоиҳа","Опубликован":"Нашршуда","Краткое описание":"Тавсифи кӯтоҳ","Полное описание":"Тавсифи пурра","Уровень":"Сатҳ","Язык":"Забон",
+"Цена USD (0 = бесплатно)":"Нарх бо USD (0 = ройгон)","URL обложки (HTTPS)":"Пайванди муқова (HTTPS)","URL материалов (HTTPS)":"Пайванди мавод (HTTPS)",
+"Статус":"Ҳолат","Ожидает подтверждения оплаты":"Интизори тасдиқи пардохт","Подать заявку":"Дархост фиристодан","Подробнее":"Муфассал",
+"Название":"Ном","Описание":"Тавсиф","Разработчик":"Таҳиягар","Категория":"Категория","Версия":"Версия","Размер":"Андоза","Минимальный Android":"Android-и ҳадди ақал","Что нового":"Чӣ нав аст","APK-файл":"Файли APK","Иконка":"Нишона","Баннер":"Баннер","Скриншоты":"Суратҳои экран","Обновить APK":"Нав кардани APK","Загрузить обновление":"Бор кардани навсозӣ","Проверить снова":"Боз санҷидан","Начало":"Оғоз","Окончание":"Анҷом",
+      "APPNEST MEMBERSHIP":"УЗВИЯТИ APPNEST","Больше возможностей. Больше свободы.":"Имкониятҳои бештар. Озодии бештар.",
+      "Расширенная аналитика и инструменты разработчика.":"Омори муфассал ва абзорҳои таҳиягар.",
+      "Попробовать":"Санҷидан","На день":"Барои як рӯз","Лучший выбор":"Интихоби беҳтарин",
+      "Начать бесплатно":"Оғози ройгон","Выбрать на день":"Интихоби якрӯза","Получить Pro":"Гирифтани Pro",
+      "Аналитика":"Омор","Автопилот":"Автопилот","Stars / платежи":"Stars / пардохтҳо",
+      "Включить безопасный автопилот":"Фаъол кардани автопилоти бехатар","Обновить аналитику":"Нав кардани омор"
     },
     en: {
       "Главная":"Home","Каталог":"Catalog","Избранное":"Favorites","Профиль":"Profile",
-      "Открой что-то":"Discover something","новое.":"new.","Лучшие приложения в одном месте.":"The best apps in one place.",
+      "Обучение":"Courses","Курсы.":"Courses.","Бесплатные и платные курсы":"Free and paid courses","Моя статистика":"My analytics","Creator Rewards":"Creator Rewards","Отправить видео на проверку":"Submit video for review","Бесплатно":"Free","Записаться бесплатно":"Enroll for free","Открыть материалы":"Open materials","Заявка отправлена":"Request submitted","Ожидает подтверждения оплаты":"Awaiting payment confirmation","Подать заявку":"Apply","Подробнее":"Details",
+      "Обучение":"Courses","Курсы.":"Courses.","Бесплатные и платные курсы":"Free and paid courses",
+"Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.":"Learning for developers and users. Free and paid programs are available.",
+"Курсы: бесплатные и платные":"Free and paid courses","Моя статистика":"My analytics","Загрузка статистики…":"Loading analytics…",
+"Всего скачиваний:":"Total downloads:","За 7 дней:":"Last 7 days:","За 30 дней:":"Last 30 days:","Статистика появится после первых скачиваний.":"Analytics will appear after the first downloads.",
+"Creator Rewards":"Creator Rewards","Моё опубликованное приложение":"My published app","Платформа":"Platform","Ссылка на видео":"Video link",
+"Просмотры по статистике платформы":"Views according to platform analytics","Бесплатное размещение":"Free placement","Главная подборка":"Featured placement","Топ категории":"Category top",
+"Создать курс":"Create course","Каталог курсов":"Course catalog","Заявки на платные курсы":"Paid course requests","Подтвердить оплату":"Confirm payment",
+"Отклонить":"Reject","Начальный":"Beginner","Средний":"Intermediate","Продвинутый":"Advanced","Любой":"Any","Черновик":"Draft","Опубликован":"Published",
+"Краткое описание":"Short description","Полное описание":"Full description","Уровень":"Level","Язык":"Language","Цена USD (0 = бесплатно)":"Price USD (0 = free)",
+"URL обложки (HTTPS)":"Cover URL (HTTPS)","URL материалов (HTTPS)":"Materials URL (HTTPS)","Статус":"Status","Ожидает подтверждения оплаты":"Awaiting payment confirmation",
+"Подать заявку":"Apply","Подробнее":"Details",
+"Открой что-то":"Discover something","новое.":"new.","Лучшие приложения в одном месте.":"The best apps in one place.",
       "Найти приложение...":"Search apps...","Найти":"Search","Категории":"Categories",
       "Все":"All","Популярное":"Popular","Недавно добавлены":"Recently added",
       "Продуктивность":"Productivity","Игры":"Games","Инструменты":"Tools","Другое":"Other",
@@ -804,7 +1445,13 @@
       "Описание обновления":"Release notes","Загрузить и опубликовать":"Upload and publish",
       "Выберите APK-файл":"Choose an APK file","Опишите проблему или предложение...":"Describe a problem or suggestion...",
       "Язык изменён":"Language updated","Не удалось скачать приложение":"Could not download the app",
-      "Приложение загружено и опубликовано":"App uploaded and published","Сообщение отправлено":"Message sent"
+      "Приложение загружено и опубликовано":"App uploaded and published","Сообщение отправлено":"Message sent",
+      "APPNEST MEMBERSHIP":"APPNEST MEMBERSHIP","Больше возможностей. Больше свободы.":"More possibilities. More freedom.",
+      "Расширенная аналитика и инструменты разработчика.":"Advanced analytics and developer tools.",
+      "Попробовать":"Try it","На день":"One day","Лучший выбор":"Best value",
+      "Начать бесплатно":"Start free","Выбрать на день":"Choose 24 hours","Получить Pro":"Get Pro",
+      "Аналитика":"Analytics","Автопилот":"Autopilot","Stars / платежи":"Stars / payments",
+      "Включить безопасный автопилот":"Enable safe autopilot","Обновить аналитику":"Refresh analytics"
     }
   };
   function applyTranslations(root=document) {
@@ -825,6 +1472,43 @@
   }
 
   document.addEventListener("click", event => {
+    if(event.target.closest("#adminRecoveryAccessButton")){
+      const code=prompt("Введите одноразовый резервный код главного администратора");
+      if(!code)return;
+      const button=$("#adminRecoveryAccessButton");
+      if(button)button.disabled=true;
+      request("/auth/admin-recovery",{method:"POST",body:JSON.stringify({code})})
+        .then(async()=>{await loadProfileData();if(state.isAdmin){navigate("admin");window.history.replaceState({},"",window.location.pathname);toast("Вход администратора выполнен");}else{throw new Error("Права администратора не подтверждены");}})
+        .catch(error=>toast(error.message||"Не удалось войти в админ-панель"))
+        .finally(()=>{if(button)button.disabled=false;});
+      return;
+    }
+    if(event.target.closest("#adminExitButton")){navigate("profile");return;}
+    if(event.target.closest("#logoutButton")){logoutAccount();return;}
+    const proProduct=event.target.closest("[data-pro-product]");
+    if(proProduct){startStarsCheckout(proProduct.dataset.proProduct,proProduct);return;}
+    const trialButton=event.target.closest("#proTrialButton");
+    if(trialButton){
+      trialButton.disabled=true;
+      request("/payments/trial",{method:"POST",body:JSON.stringify({})})
+        .then(async()=>{try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}toast("7 дней APPNEST Pro активированы");await loadProOffers();await loadDeveloperWorkspace();})
+        .catch(error=>toast(error.message||"Не удалось активировать пробный период"))
+        .finally(()=>{trialButton.disabled=false;});
+      return;
+    }
+    if(event.target.closest("#developerAnalyticsButton")){
+      const button=$("#developerAnalyticsButton"),host=$("#developerAnalyticsResults");button.disabled=true;
+      request("/developer/analytics").then(d=>{
+        const summary=d.summary||{};
+        const apps=(d.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего: '+Number(a.downloads||0)+' · 7 дней: '+Number(a.downloads_7d||0)+' · 30 дней: '+Number(a.downloads_30d||0)+' · аудитория: '+Number(a.users_30d||0)+' · избранное: '+Number(a.favorites||0)+'</small></article>').join("");
+        const daily=(d.daily||[]).slice(-30).map(x=>'<article class="admin-data-row"><strong>'+escapeHTML(x.day)+'</strong><small>App #'+Number(x.app_id)+' · '+Number(x.downloads)+' скачиваний</small></article>').join("");
+        host.innerHTML='<div class="admin-metric-grid"><p>Скачивания за 7 дней: <strong>'+Number(summary.downloads_7d||0)+'</strong></p><p>За 30 дней: <strong>'+Number(summary.downloads_30d||0)+'</strong></p><p>Аудитория за 30 дней: <strong>'+Number(summary.users_30d||0)+'</strong></p></div><h4>По приложениям</h4>'+(apps||'<p>Пока нет статистики.</p>')+'<h4>Динамика по дням</h4>'+(daily||'<p>Пока нет дневных данных.</p>');
+      })
+        .catch(e=>{host.textContent=e.message||"Нужен активный Developer Pro";})
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
+
     const pageButton = event.target.closest("[data-page]");
     if (pageButton) {
       event.preventDefault();
@@ -832,6 +1516,16 @@
       return;
     }
 
+    const promotionAction=event.target.closest("[data-promotion-action]");
+    if(promotionAction){request("/admin/promotions/"+promotionAction.dataset.promotionAction,{method:"PATCH",body:JSON.stringify({status:promotionAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const promotionPayment=event.target.closest("[data-promotion-payment]");
+    if(promotionPayment){request("/admin/promotions/"+promotionPayment.dataset.promotionPayment,{method:"PATCH",body:JSON.stringify({payment_status:promotionPayment.dataset.payment})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const planAction=event.target.closest("[data-plan-action]");
+    if(planAction){request("/admin/developer-plans/"+planAction.dataset.planAction,{method:"PATCH",body:JSON.stringify({status:planAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const planPayment=event.target.closest("[data-plan-payment]");
+    if(planPayment){if(confirm("Подтвердить фактически полученную оплату и активировать Developer Pro?"))request("/admin/developer-plans/"+planPayment.dataset.planPayment,{method:"PATCH",body:JSON.stringify({payment_status:planPayment.dataset.payment})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const sponsorJoin=event.target.closest("[data-sponsor-join]");
+    if(sponsorJoin){const popup=window.open("about:blank","_blank");sponsorJoin.disabled=true;request("/sponsors/"+sponsorJoin.dataset.sponsorJoin+"/join",{method:"POST",body:JSON.stringify({})}).then(data=>{if(data.invite_url){if(popup)popup.location.href=data.invite_url;else window.location.href=data.invite_url;}else throw new Error("Не удалось создать ссылку");}).catch(error=>{if(popup)popup.close();toast(error.message||"Не удалось открыть канал");}).finally(()=>{sponsorJoin.disabled=false;});return;}
     const adLink=event.target.closest("[data-ad-click]");
     if(adLink){event.preventDefault();const id=adLink.dataset.adClick;const destination=adLink.href;window.open(destination,"_blank","noopener,noreferrer");request("/ads/"+id+"/click",{method:"POST",body:JSON.stringify({})}).catch(()=>{});return;}
 
@@ -865,8 +1559,93 @@
       return;
     }
 
+    const recoveryGenerate=event.target.closest("#generateRecoveryCodes");
+    if(recoveryGenerate){
+      if(!confirm("Создать новые коды? Все предыдущие перестанут работать."))return;
+      recoveryGenerate.disabled=true;
+      request("/admin/recovery-codes",{method:"POST",body:JSON.stringify({})}).then(data=>{
+        const codes=(data.codes||[]).join("\n");
+        openModal("<h2>Резервные коды</h2><p>Сохрани их сейчас. Каждый код одноразовый; повторно показать их нельзя.</p><textarea id=\"recoveryCodesText\" readonly rows=\"10\" style=\"width:100%;font-family:monospace\">"+escapeHTML(codes)+"</textarea><button type=\"button\" class=\"primary-button full-button\" id=\"copyRecoveryCodes\">Скопировать коды</button>");
+      }).catch(e=>toast(e.message)).finally(()=>{recoveryGenerate.disabled=false;});return;
+    }
+    const recoveryRevoke=event.target.closest("#revokeRecoveryCodes");
+    if(recoveryRevoke){if(!confirm("Отозвать все резервные коды?"))return;request("/admin/recovery-codes",{method:"DELETE",body:JSON.stringify({})}).then(()=>toast("Резервные коды отозваны")).catch(e=>toast(e.message));return;}
+    const copyRecovery=event.target.closest("#copyRecoveryCodes");
+    if(copyRecovery){const value=$("#recoveryCodesText")?.value||"";if(navigator.clipboard?.writeText)navigator.clipboard.writeText(value).then(()=>toast("Скопировано")).catch(()=>toast("Скопируй коды вручную"));else toast("Выдели и скопируй коды вручную");return;}
+    const runDiagnostics=event.target.closest("#runDiagnostics");
+    if(runDiagnostics){runDiagnostics.disabled=true;request("/admin/diagnostics").then(data=>{$("#diagnosticsResult").innerHTML=Object.entries(data.checks||{}).map(([key,item])=>"<p><strong>"+escapeHTML(key)+":</strong> "+escapeHTML(item.status||"unknown")+(item.username?" · @"+escapeHTML(item.username):"")+"</p>").join("");}).catch(e=>$("#diagnosticsResult").textContent=e.message).finally(()=>{runDiagnostics.disabled=false;});return;}
+    const telegramMenuButton=event.target.closest("#telegramMenuButton");
+    if(telegramMenuButton){
+      telegramMenuButton.disabled=true;
+      telegramMenuButton.textContent="Подключаем...";
+      request("/admin/telegram/menu-button",{method:"POST",body:JSON.stringify({})})
+        .then(()=>{telegramMenuButton.textContent="Кнопка подключена";toast("Кнопка Telegram настроена");})
+        .catch(error=>{telegramMenuButton.disabled=false;telegramMenuButton.textContent="Повторить подключение";toast(error.message||"Не удалось подключить Telegram");});
+      return;
+    }
+    const adminRetry=event.target.closest("[data-admin-retry]");
+    if(adminRetry){adminRetry.disabled=true;adminRetry.textContent="Загружаем...";loadAdmin().finally(()=>{adminRetry.disabled=false;adminRetry.textContent="Повторить";});return;}
+    const growthCampaign=event.target.closest("[data-growth-campaign]");
+    if(growthCampaign){request("/admin/growth/campaigns/"+growthCampaign.dataset.growthCampaign,{method:"PATCH",body:JSON.stringify({status:growthCampaign.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const growthDelete=event.target.closest("[data-growth-campaign-delete]");
+    if(growthDelete){if(confirm("Удалить кампанию и её статистику?"))request("/admin/growth/campaigns/"+growthDelete.dataset.growthCampaignDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const growthPartner=event.target.closest("[data-growth-partner]");
+    if(growthPartner){const status=growthPartner.dataset.status;if(status==="contacted"&&!confirm("Подтверждаешь, что у APPNEST есть разрешение на этот контакт?"))return;request("/admin/growth/partners/"+growthPartner.dataset.growthPartner,{method:"PATCH",body:JSON.stringify({status,permission_confirmed:growthPartner.dataset.permission==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const autopilotAction=event.target.closest("[data-autopilot-recommendation]");
+    if(autopilotAction){request("/admin/autopilot/recommendations/"+autopilotAction.dataset.autopilotRecommendation,{method:"PATCH",body:JSON.stringify({status:autopilotAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const refundButton=event.target.closest("[data-stars-refund]");
+    if(refundButton){if(!confirm("Вернуть этот платёж в Telegram Stars и пересчитать Pro-доступ?"))return;refundButton.disabled=true;request("/admin/payments/"+refundButton.dataset.starsRefund+"/refund",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Возврат подтверждён Telegram");loadAdmin();}).catch(e=>{toast(e.message);refundButton.disabled=false;});return;}
+    if(event.target.closest("#refreshAnalytics")){loadAdmin().then(()=>document.querySelector('[data-extra-tab="analytics"]')?.click());return;}
     const extraTab=event.target.closest("[data-extra-tab]");
-    if(extraTab){const extras=$("#adminExtras");extras.querySelectorAll("[data-extra-panel]").forEach(p=>p.hidden=p.dataset.extraPanel!==extraTab.dataset.extraTab);extras.querySelectorAll("[data-extra-tab]").forEach(b=>{b.classList.toggle("active",b===extraTab);b.setAttribute("aria-pressed",String(b===extraTab));});return;}
+    if(extraTab){
+      event.preventDefault();
+      const root=$("#adminExtras");
+      if(!root)return;
+      const selected=root.querySelector('[data-extra-panel="'+CSS.escape(extraTab.dataset.extraTab)+'"]');
+      if(!selected)return;
+      root.querySelectorAll("[data-extra-panel]").forEach(panel=>{panel.hidden=panel!==selected;});
+      root.querySelectorAll("[data-extra-tab]").forEach(button=>{const active=button===extraTab;button.classList.toggle("active",active);button.setAttribute("aria-selected",active?"true":"false");});
+      selected.scrollIntoView?.({behavior:"smooth",block:"nearest"});
+      return;
+    }
+    const courseEnroll=event.target.closest("[data-course-enroll]");
+    if(courseEnroll){
+      courseEnroll.disabled=true;
+      request("/courses/"+courseEnroll.dataset.courseEnroll+"/enroll",{method:"POST",body:JSON.stringify({})})
+        .then(async d=>{
+          if(d.invoice_url){
+            if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST внутри Telegram, чтобы оплатить курс Stars.");courseEnroll.disabled=false;return;}
+            tg.openInvoice(d.invoice_url,async status=>{
+              if(status==="paid"){toast("Оплата подтверждена. Курс открыт!");await loadCourses();}
+              else if(status==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Оплата отменена.");await loadCourses();}
+              else if(status==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Не удалось завершить оплату.");await loadCourses();}
+              courseEnroll.disabled=false;
+            });
+          }else{toast(d.message||"Вы записаны на курс");await loadCourses();courseEnroll.disabled=false;}
+        })
+        .catch(e=>{toast(e.message);courseEnroll.disabled=false;});
+      return;
+    }
+    const courseEdit=event.target.closest("[data-course-edit]");
+    if(courseEdit){
+      openModal('<h2>Изменить курс</h2><form id="courseEditForm"><input type="hidden" name="id" value="'+escapeHTML(courseEdit.dataset.courseEdit)+'"><label>Название<input name="title" maxlength="140" required value="'+escapeHTML(courseEdit.dataset.title||"")+'"></label><label>Краткое описание<input name="summary" maxlength="300" required value="'+escapeHTML(courseEdit.dataset.summary||"")+'"></label><label>Описание<textarea name="description" maxlength="5000" required>'+escapeHTML(courseEdit.dataset.description||"")+'</textarea></label><label>Категория<input name="category" maxlength="60" value="'+escapeHTML(courseEdit.dataset.category||"general")+'"></label><label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label><label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label><label>Цена в Stars<input name="price_stars" type="number" min="0" max="10000" step="1" value="'+Number(courseEdit.dataset.priceStars||0)+'" required></label><label>Обложка HTTPS<input name="cover_url" type="url" value="'+escapeHTML(courseEdit.dataset.coverUrl||"")+'"></label><label>Материалы HTTPS<input name="content_url" type="url" value="'+escapeHTML(courseEdit.dataset.contentUrl||"")+'" required></label><button class="primary-button full-button">Сохранить курс</button></form>');
+      const form=$("#courseEditForm");if(form){form.elements.level.value=courseEdit.dataset.level||"beginner";form.elements.language.value=courseEdit.dataset.language||"ru";}
+      return;
+    }
+    const courseDelete=event.target.closest("[data-course-delete]");
+    if(courseDelete){if(confirm("Удалить курс и связанные записи? Доступ к материалам будет закрыт."))request("/admin/courses/"+courseDelete.dataset.courseDelete,{method:"DELETE"}).then(()=>{toast("Курс удалён");loadAdmin();}).catch(e=>toast(e.message));return;}
+    const courseStatus=event.target.closest("[data-course-status]");
+    if(courseStatus){request("/admin/courses/"+courseStatus.dataset.courseStatus,{method:"PATCH",body:JSON.stringify({status:courseStatus.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const courseEnrollment=event.target.closest("[data-course-enrollment]");
+    if(courseEnrollment){const body=courseEnrollment.dataset.action==="paid"?{payment_status:"paid"}:{status:"rejected"};if(confirm(body.payment_status?"Подтвердить вручную проверенную оплату?":"Отклонить заявку?"))request("/admin/course-enrollments/"+courseEnrollment.dataset.courseEnrollment,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const creatorReview=event.target.closest("[data-creator-review]");
+    if(creatorReview){const status=creatorReview.dataset.status,body={status,admin_notes:prompt("Комментарий модератора (необязательно)","")||""};if(status==="approved"){const views=Number(prompt("Подтверждённые просмотры по статистике платформы","500"));if(!Number.isSafeInteger(views)||views<500){toast("Для награды нужно минимум 500 просмотров");return;}body.verified_views=views;}if(confirm(status==="approved"?"Подтвердить просмотры и выдать бесплатное продвижение?":"Отклонить заявку Creator Rewards?"))request("/admin/creator-rewards/"+creatorReview.dataset.creatorReview,{method:"PATCH",body:JSON.stringify(body)}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const sponsorPaid=event.target.closest("[data-sponsor-paid]");
+    if(sponsorPaid){const paid=sponsorPaid.dataset.paid;if(confirm(paid==="paid"?"Отметить сумму как оплаченную?":"Снять отметку об оплате?"))request("/admin/sponsors/"+sponsorPaid.dataset.sponsorPaid,{method:"PATCH",body:JSON.stringify({payment_status:paid})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const sponsorDelete=event.target.closest("[data-sponsor-delete]");
+    if(sponsorDelete){if(confirm("Удалить кампанию вместе со статистикой?"))request("/admin/sponsors/"+sponsorDelete.dataset.sponsorDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const sponsorToggle=event.target.closest("[data-sponsor-toggle]");
+    if(sponsorToggle){request("/admin/sponsors/"+sponsorToggle.dataset.sponsorToggle,{method:"PATCH",body:JSON.stringify({active:sponsorToggle.dataset.active==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const statusButton=event.target.closest("[data-app-status]");
     if(statusButton){request("/admin/apps/"+statusButton.dataset.appStatus,{method:"PATCH",body:JSON.stringify({status:statusButton.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const editApp=event.target.closest("[data-app-edit]");
@@ -875,6 +1654,15 @@
       <label>Описание<textarea name="description" maxlength="5000">${escapeHTML(editApp.dataset.description)}</textarea></label>
       <label>Категория<select name="category">${(state.categories||[]).map(c=>`<option value="${escapeHTML(c.slug)}" ${c.slug===editApp.dataset.category?"selected":""}>${escapeHTML(c.title)}</option>`).join("")}</select></label>
       <label>Разработчик<input name="developer" value="${escapeHTML(editApp.dataset.developer)}" maxlength="120"></label>
+      <fieldset class="platform-picker"><legend>Платформы</legend>
+        <label><input type="checkbox" name="platforms" value="android" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("android")?"checked":""}> Android</label>
+        <label><input type="checkbox" name="platforms" value="ios" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("ios")?"checked":""}> iPhone / iOS</label>
+        <label><input type="checkbox" name="platforms" value="web" ${(JSON.parse(editApp.dataset.platforms||'["android"]')).includes("web")?"checked":""}> Web</label>
+      </fieldset>
+      <label>Ссылка App Store / TestFlight<input name="ios_url" type="url" value="${escapeHTML(editApp.dataset.iosUrl||"")}"></label>
+      <label>Версия iOS<input name="ios_version" value="${escapeHTML(editApp.dataset.iosVersion||"")}"></label>
+      <label>Ссылка Web<input name="web_url" type="url" value="${escapeHTML(editApp.dataset.webUrl||"")}"></label>
+      <label>Версия Web<input name="web_version" value="${escapeHTML(editApp.dataset.webVersion||"")}"></label>
       <p>Версия APK изменяется через «Обновить APK».</p>
       <label>Новая иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <label>Новый баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -916,14 +1704,23 @@
     const userBlock=event.target.closest("[data-user-block]");
     if(userBlock){request("/admin/users/"+userBlock.dataset.userBlock,{method:"PATCH",body:JSON.stringify({blocked:userBlock.dataset.blocked==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const feedbackResolve=event.target.closest("[data-feedback-resolve]");
-    if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:feedbackResolve.dataset.status||"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if (event.target.closest("[data-admin-retry]")) { loadAdmin(); return; }
     const adminTab = event.target.closest("[data-admin-tab]");
     if (adminTab) {
-      $$(".admin-tab").forEach(el => el.classList.toggle("active", el === adminTab));
-      $$(".admin-panel").forEach(el => el.classList.toggle(
-        "active",
-        el.id === `adminPanel-${adminTab.dataset.adminTab}`
-      ));
+      const panel = $("#adminPanel-" + adminTab.dataset.adminTab);
+      if (!panel) return;
+      $("#page-admin [data-admin-tab]").forEach(button => {
+        const active = button === adminTab;
+        button.classList.toggle("active",active);
+        button.setAttribute("aria-selected",active?"true":"false");
+      });
+      $("#page-admin .admin-panel").forEach(item => {
+        const active = item === panel;
+        item.classList.toggle("active",active);
+        item.hidden = !active;
+      });
+      panel.scrollIntoView?.({behavior:"smooth",block:"nearest"});
     }
   });
 
@@ -988,7 +1785,72 @@
   $("#historyButton")?.addEventListener("click", () => navigate("history"));
   $("#addAppButton")?.addEventListener("click", adminAddAppForm);
 
-  document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));});
+  document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});
+
+  document.addEventListener("change",event=>{
+    if(event.target.id!=="autopilotEnabled")return;
+    const toggle=event.target;toggle.disabled=true;
+    request("/admin/autopilot/settings",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})})
+      .then(()=>toast(toggle.checked?"Безопасный автопилот включён":"Автопилот выключен"))
+      .catch(error=>{toggle.checked=!toggle.checked;toast(error.message);})
+      .finally(()=>{toggle.disabled=false;});
+  });
+
+  document.addEventListener("change", event => {
+    if (event.target.id !== "promotionEnabled") return;
+    const toggle = event.target;
+    toggle.disabled = true;
+    request("/admin/promotion/settings", { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) })
+      .then(() => toast(toggle.checked ? "Автопубликация включена" : "Автопубликация остановлена"))
+      .catch(error => { toggle.checked = !toggle.checked; toast(error.message || "Не удалось изменить настройку"); })
+      .finally(() => { toggle.disabled = false; });
+  });
+
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    if(form.id==="growthCampaignForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/growth/campaigns",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Черновик кампании создан");form.reset();loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="growthPartnerForm"){
+      event.preventDefault();const data=new FormData(form),d=Object.fromEntries(data);d.permission_confirmed=data.get("permission_confirmed")==="on";
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/growth/partners",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Партнёр добавлен");form.reset();loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.dataset.proProductForm){
+      event.preventDefault();const data=new FormData(form),button=form.querySelector("button");
+      button.disabled=true;
+      request("/admin/payments/products/"+form.dataset.proProductForm,{method:"PATCH",body:JSON.stringify({price_stars:Number(data.get("price_stars")),active:data.get("active")==="on"})})
+        .then(()=>{toast("Цена в Stars обновлена");loadAdmin();})
+        .catch(error=>toast(error.message||"Не удалось сохранить тариф"))
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
+    if (form.id !== "promotionChannelForm") return;
+    event.preventDefault();
+    const button = form.querySelector("button");
+    const result = $("#promotionChannelResult");
+    button.disabled = true;
+    request("/admin/promotion/channel/verify", {
+      method: "POST",
+      body: JSON.stringify({ channel: new FormData(form).get("channel") })
+    }).then(data => {
+      if (result) result.textContent = data.message || "Канал проверен. Публикация выключена.";
+      toast("Канал APPNEST проверен");
+      return loadAdmin().then(() => {
+        document.querySelector('[data-extra-tab="channels"]')?.click();
+        const status = $("#promotionChannelResult");
+        if(status) status.textContent = data.message || "Канал сохранён. Автопубликация выключена до повторного включения.";
+      });
+    }).catch(error => {
+      if (result) result.textContent = error.message || "Не удалось проверить канал";
+      toast(error.message || "Ошибка проверки канала");
+    }).finally(() => { button.disabled = false; });
+  });
+
   $("#languageSelect")?.addEventListener("change", event => {
     setLanguage(event.target.value);
   });
@@ -1000,11 +1862,53 @@
     }
 
     const form=event.target;
-    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
+    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),platforms:data.getAll("platforms"),ios_url:data.get("ios_url"),ios_version:data.get("ios_version"),web_url:data.get("web_url"),web_version:data.get("web_version")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
     if(form.id==="updateApkForm"){event.preventDefault();const d=new FormData(form),file=d.get("apk"),button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");status.hidden=false;uploadFileMultipart(file,"apk",{app_id:Number(form.dataset.appId),version:d.get("version"),version_code:Number(d.get("version_code")),min_android:d.get("min_android"),release_notes:d.get("release_notes")},setUploadProgress).then(()=>{closeModal();toast("Обновление загружено");loadAdmin();loadApps();}).catch(e=>{status.textContent="Ошибка: "+e.message+" · Нажмите повторить";button.disabled=false;button.textContent="Повторить загрузку";toast(e.message);});}
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
-    if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
+    if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}
+    if(form.id==="channelVerifyForm"){event.preventDefault();const button=form.querySelector("button"),result=$("#channelVerifyResult");button.disabled=true;result.textContent="Проверяем права бота…";request("/admin/diagnostics/channel",{method:"POST",body:JSON.stringify({chat_id:new FormData(form).get("chat_id")})}).then(data=>{result.textContent="Канал подключён: "+data.channel.title+" · ID "+data.channel.id+". Обязательная подписка выключена.";toast("Бот подтверждён как администратор");loadAdmin();}).catch(e=>{result.textContent=e.message;toast(e.message);}).finally(()=>{button.disabled=false;});}
     if(form.id==="editAdForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);d.priority=Number(d.priority)||0;request("/admin/ads/"+form.dataset.adId,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();loadAdmin();}).catch(e=>toast(e.message));}
+    if(form.id==="developerPromotionForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.duration_days=Number(d.duration_days);
+      const button=form.querySelector("button");
+      if(!tg||typeof tg.openInvoice!=="function"){toast("Оплата продвижения доступна при открытии APPNEST через Telegram.");return;}
+      button.disabled=true;
+      request("/developer/promotions",{method:"POST",body:JSON.stringify(d)})
+        .then(result=>{
+          tg.openInvoice(result.invoice_url,async paymentStatus=>{
+            if(paymentStatus==="paid"){
+              try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}
+              toast("Stars получены Telegram. Заявка отправлена администратору на модерацию.");
+              await loadDeveloperWorkspace();
+            }else if(paymentStatus==="cancelled"){
+              request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"promotion"})}).catch(()=>{});
+              toast("Оплата отменена — Stars не списаны.");
+            }else if(paymentStatus==="failed"){
+              request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"promotion"})}).catch(()=>{});
+              toast("Telegram не завершил оплату. Попробуйте позже.");
+            }
+            button.disabled=false;
+          });
+        })
+        .catch(e=>{toast(e.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;});
+    }
+    if(form.id==="creatorRewardForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.claimed_views=Number(d.claimed_views);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/creator-rewards",{method:"POST",body:JSON.stringify(d)}).then(result=>{toast(result.message||"Заявка отправлена");form.reset();loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось отправить видео")).finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="courseEditForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));const id=Number(d.id);delete d.id;d.price_stars=Number(d.price_stars);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/courses/"+id,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{closeModal();toast("Курс обновлён");loadAdmin();}).catch(e=>toast(e.message||"Не удалось сохранить курс")).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="courseForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_stars=Number(d.price_stars||0);d.price_usd=0;
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/courses",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Курс создан");form.reset();loadAdmin();}).catch(e=>toast(e.message||"Не удалось создать курс")).finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="sponsorForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.active=!!form.querySelector('[name="active"]').checked;d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/sponsors",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Спонсорская кампания создана");loadAdmin();}).catch(e=>toast(e.message));}
     if(form.id==="adForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);request("/admin/ads",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="notificationForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/notifications",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if (event.target.id === "feedbackForm") {
@@ -1022,19 +1926,20 @@
   translationObserver.observe(document.body,{childList:true,subtree:true});
 
   async function start() {
-    if (!initData) {
-      toast("Откройте APPNEST через Telegram");
-    }
+    const referralParam=new URLSearchParams(window.location.search).get("ref");
+    if(referralParam){try{localStorage.setItem("appnest-pending-referral",referralParam.toUpperCase());}catch{}}
     await Promise.all([
       loadCategories(),
       loadApps(),
       loadProfileData(),
       loadAds()
     ]);
+    trackPageVisit(state.page || "home");
 
     renderProfile();
     applyTranslations();
+    if(new URLSearchParams(window.location.search).get("admin")==="1"&&state.isAdmin){navigate("admin");window.history.replaceState({}, "", window.location.pathname);}
   }
 
   start();
-})();
+})()

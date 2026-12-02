@@ -14,6 +14,7 @@ Configure these on the existing Worker in the Cloudflare dashboard (or in the ex
 - Optional **MAX_APK_BYTES** — maximum multipart APK size, default 2 GiB.
 - Optional **MAX_DIRECT_APK_BYTES** — legacy single-request upload limit, default 16 MiB. The current Mini App uses resumable multipart uploads instead.
 - Optional **TELEGRAM_AUTH_MAX_AGE** — Telegram initData maximum age in seconds, default 86400.
+- Optional **TELEGRAM_SUBSCRIPTIONS_ENABLED** — set to `true` only if Telegram channel-membership enforcement is intentionally required. It is off by default for standalone accounts.
 
 The repository's `worker/wrangler.jsonc` includes an hourly cleanup Cron trigger and deliberately does not contain fabricated D1 database IDs or R2 bucket names. Add the actual identifiers once the resources exist. The binding names must remain exactly `DB` and `FILES`.
 
@@ -29,6 +30,8 @@ npx wrangler d1 migrations apply <YOUR_DATABASE_NAME> --remote
 
 - `migrations/0001_appnest.sql` — base catalog, users, favorites, downloads, channels, ads and audit schema.
 - `migrations/0002_uploads_ads.sql` — multipart session/part tracking, per-user ad frequency and persisted language; seeds the existing four categories.
+- `migrations/0003_production_compat.sql` — production compatibility tables used by the deployed Worker.
+- `migrations/0004_standalone_accounts.sql` — email/password credentials, revocable HttpOnly-cookie sessions and explicit admin grants. Existing Telegram user IDs and foreign keys are retained.
 
 The migration smoke test uses an in-memory SQLite database and verifies that an existing user row survives both migrations. It is not a substitute for applying migrations to the actual Cloudflare D1 database.
 
@@ -48,7 +51,7 @@ APK updates append an `app_versions` row and switch the app's current APK key on
 ## Download and subscription security
 
 - The R2 bucket must remain private; never attach a public URL to an APK object.
-- APK downloads stream through the Worker only after Telegram initData validation and successful `getChatMember` checks.
+- APK downloads stream through the Worker only after a valid APPNEST account session (or legacy Telegram initData during transition). Telegram channel checks are disabled by default; they are used only when `TELEGRAM_SUBSCRIPTIONS_ENABLED=true` is explicitly configured.
 - Telegram API failures deny the download (fail closed).
 - The bot must be an administrator in each required channel.
 - SHA-256 and ZIP structure signatures provide integrity/type checks, not a malware verdict or guarantee that an APK is safe to install.
@@ -77,7 +80,7 @@ The GitHub Actions workflow also checks Worker/Mini App JavaScript syntax and co
 
 Public: `GET /api/health`, `GET /api/apps`, `GET /api/categories`.
 
-Authenticated: `GET/PATCH /api/me`, favorites, app versions, app downloads, ads/impressions/clicks, subscription status and feedback.
+Public account endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`. Sessions use Secure, HttpOnly, SameSite=Lax cookies with server-side revocation and 30-day expiry. Passwords are PBKDF2-SHA-256 hashes, not plaintext. The current implementation does not yet send email-verification or password-reset messages; configure an outbound email provider and implement those flows before treating email ownership as verified or enabling password recovery.\n\nAuthenticated: `GET/PATCH /api/me`, favorites, app versions, app downloads, ads/impressions/clicks, subscription status and feedback.
 
 Admin: app metadata/status/version history, multipart uploads, categories, channels and subscription mode, campaigns, users/blocking, notifications, feedback and audit events.
 
@@ -116,7 +119,27 @@ The test harness creates cryptographically HMAC-signed Telegram initData payload
 
 ### Run the integration suite
 
-Set these variables in a private local `.env.integration` file (which is ignored by Git):
+There are two explicit modes:
+
+**Storage/API mode (requires one admin and one separate regular Telegram account):** exercises D1, R2 multipart, checksum verification, media isolation, download tickets, ads, feedback, notifications, and admin authorization. It deliberately leaves subscription enforcement disabled and does not claim to test channel membership.
+
+```dotenv
+APPNEST_TEST_SKIP_SUBSCRIPTION_TESTS=true
+APPNEST_TEST_BASE_URL=https://YOUR-INTEGRATION-WORKER.workers.dev
+APPNEST_TEST_BOT_TOKEN=YOUR_BOT_TOKEN
+APPNEST_TEST_ADMIN_ID=YOUR_CONFIGURED_TEST_ADMIN_ID
+APPNEST_TEST_USER_ID=YOUR_SEPARATE_REGULAR_TEST_USER_ID
+```
+
+Run:
+```sh
+cd worker
+node --env-file=../.env.integration test/real-integration.mjs
+```
+
+**Full Telegram membership mode:** requires the four distinct Telegram accounts and two disposable channels described below. It verifies the real all/any membership matrix and download gating. Do not set `APPNEST_TEST_SKIP_SUBSCRIPTION_TESTS` in this mode.
+
+Set the full-mode variables in a private local `.env.integration` file (which is ignored by Git):
 
 ```dotenv
 APPNEST_TEST_BASE_URL=https://YOUR-INTEGRATION-WORKER.workers.dev
@@ -138,7 +161,7 @@ cd worker
 node --env-file=../.env.integration test/real-integration.mjs
 ```
 
-The script verifies real Worker HTTP requests, D1 CRUD, channel membership via Telegram, all/any subscription behavior, two-part 9 MiB+ multipart create/part retry/abort/complete, server SHA-256, published media, version history, download ticket single-use behavior, campaign analytics/frequency cap, feedback, notifications and admin authorization. The APK fixture has a ZIP local-file signature and deterministic bytes; it is an integrity/API fixture, not a valid installable APK or malware scan.
+The script first verifies the bot token with `getMe`, confirms the bot is an administrator in both test channels, and checks the real membership matrix for all three test users. This preflight runs before any D1 or R2 fixture is created, so invalid credentials or channel membership fail fast without leaving partial test data. It then explicitly enables subscription enforcement through the isolated admin setting before testing all/any behavior. The script verifies real Worker HTTP requests, D1 CRUD, channel membership via Telegram, all/any subscription behavior, two-part 9 MiB+ multipart create/part retry/abort/complete, server SHA-256, published media, version history, download ticket single-use behavior, campaign analytics/frequency cap, feedback, notifications and admin authorization. The APK fixture has a ZIP local-file signature and deterministic bytes; it is an integrity/API fixture, not a valid installable APK or malware scan.
 
 The script leaves all fixtures in the disposable database and bucket. After evidence is collected, delete the dedicated integration Worker, D1 database and R2 bucket in Cloudflare Dashboard. Do not run cleanup commands against production.
 

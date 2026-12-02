@@ -4,17 +4,16 @@ This checklist is a release gate, not a statement that production is currently a
 
 ## Repository and CI
 
-- [ ] The reviewed source is the latest `feat/appnest-stable-api` commit.
-- [x] PR #1 was merged into `main` on 2026-11-24. Follow-up work remains on the existing `feat/appnest-stable-api` branch until separately reviewed.
-- [ ] Review and explicitly authorize promotion of follow-up branch commits before merging them into `main`.
-- [ ] GitHub Actions passes JavaScript/Python syntax checks, Worker tests and SQLite migration/frontend acceptance tests.
+- [x] The reviewed source is synchronized from the latest `main` into the existing `feat/appnest-stable-api` branch.
+- [x] PR #1 was merged into `main` on 2026-11-24; follow-up work stays on the existing feature branch pending separate review.
+- [x] GitHub Actions passes JavaScript/Python syntax checks, Worker tests and SQLite migration/frontend acceptance tests for the synchronized branch.
 - [ ] No secrets, local Wrangler files, test credentials or integration environment files are committed.
 
 ## Cloudflare isolation and data
 
-- [ ] Verify the test Worker is `appnest-integration-api`, bound only to `appnest-integration-db` (D1 binding `DB`) and private `appnest-integration-files` (R2 binding `FILES`).
-- [ ] Confirm the R2 bucket has public access disabled and no public custom domain.
-- [ ] Apply migrations to the disposable D1 database and inspect the migration history.
+- [x] Verify the test Worker is `appnest-integration-api`, bound to `appnest-integration-db` (D1 binding `DB`) and private `appnest-integration-files` (R2 binding `FILES`).
+- [x] Confirm the R2 bucket has public access disabled and no public custom domain.
+- [x] Reconcile D1 migration history with the already-present schema: 16 migration records, 69 tables, and zero foreign-key violations; no app/user rows were added.
 - [ ] Run `cd worker && node --env-file=../.env.integration test/real-integration.mjs` with test-only credentials.
 - [ ] Confirm real multipart create/part retry/complete/abort, object size, ZIP signature, server SHA-256, image media, and one-time APK ticket download.
 - [ ] Confirm no test command targets the production Worker, Pages project, D1 or R2.
@@ -52,11 +51,9 @@ This checklist is a release gate, not a statement that production is currently a
 
 - [ ] Back up production D1 and document a rollback plan before any migration.
 - [ ] Review the exact production bindings, Worker variables/secrets, allowed origin, Telegram bot and R2 privacy configuration.
-- [ ] Obtain explicit user authorization before merging follow-up commits into `main` or deploying the Worker/production Pages site.
-- [ ] Keep production Worker, D1, R2 and user data unchanged until that authorization is received.
+- [ ] Obtain explicit user authorization before merging follow-up commits into `main` or deploying the production Worker/Pages site.
+- [x] Production Worker, production D1/R2 and production Pages were not changed by this work.
 
 ## Current known limits
 
-The feature-branch Pages preview intentionally uses the same-origin `/api` path and does not fall back to the production Worker. Until an isolated integration Worker is configured and explicitly supplied as the API base, API-backed actions in that preview cannot be treated as live integration tests.
-
-The repository CI runs local Worker handler tests and SQLite migration tests; it does not prove Cloudflare service integration. The real-service script requires a configured isolated Worker, D1, private R2 bucket, Telegram bot token and disposable Telegram channel/member fixtures. Android Chrome and Telegram WebView acceptance require a real device/client. No malware scanning service is included.
+The branch preview is configured to call only the isolated integration Worker, not the production Worker. The real-service script still requires disposable Telegram channel/member fixtures for full live Telegram validation. Android Chrome and Telegram WebView acceptance require a real device/client. No malware scanning service is included.

@@ -30,6 +30,16 @@ class BotSecurityAcceptanceTest(unittest.TestCase):
         self.assertIn('"en":', BOT)
         self.assertIn("def save_language(user_id, language):", BOT)
 
+
+    def test_sponsor_membership_forwarder_uses_bot_token_hmac_without_extra_secret(self):
+        self.assertIn("hmac.new(", BOT)
+        self.assertIn('TOKEN.encode("utf-8")', BOT)
+        self.assertIn("X-Appnest-Signature", BOT)
+        self.assertIn("X-Appnest-Timestamp", BOT)
+        self.assertNotIn("SPONSOR_WEBHOOK_SECRET", BOT)
+        self.assertIn("bot.chat_member_handler()", BOT)
+        self.assertIn("skip_pending=False", BOT)
+
     def test_bot_uses_only_https_web_app_url(self):
         self.assertIn('parsed_webapp_url.scheme == "https"', BOT)
         self.assertIn("types.WebAppInfo(url=WEBAPP_URL)", BOT)

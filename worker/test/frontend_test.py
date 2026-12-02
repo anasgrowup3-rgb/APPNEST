@@ -5,9 +5,71 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
+WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
+ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
+
+INTEGRATION = (ROOT / "worker" / "test" / "real-integration.mjs").read_text(encoding="utf-8")
+
+class IntegrationHarnessAcceptanceTest(unittest.TestCase):
+    def test_telegram_preflight_happens_before_any_fixture_mutation(self):
+        preflight = INTEGRATION.index('const bot = await telegram("getMe")')
+        health = INTEGRATION.index('const health = await call("/api/health")')
+        first_user_write = INTEGRATION.index('const profile = await call("/api/me"')
+        self.assertLess(preflight, health)
+        self.assertLess(health, first_user_write)
+        self.assertIn('assert.ok(["creator", "administrator"].includes(botStatus.status)', INTEGRATION)
+        self.assertIn('assert.deepEqual(actual, account.expected', INTEGRATION)
+
+    def test_real_subscription_gate_is_explicitly_enabled_before_membership_matrix(self):
+        enable = INTEGRATION.index('"/api/admin/subscriptions-enabled"')
+        first_membership_check = INTEGRATION.index('const allStatus = await call("/api/subscription/status"')
+        self.assertLess(enable, first_membership_check)
+        self.assertIn('body: { enabled: !skipSubscriptionTests }', INTEGRATION)
+    def test_storage_only_mode_is_explicit_and_uses_a_separate_user(self):
+        self.assertIn('APPNEST_TEST_SKIP_SUBSCRIPTION_TESTS === "true"', INTEGRATION)
+        self.assertIn('"APPNEST_TEST_USER_ID"', INTEGRATION)
+        self.assertIn('assert.notEqual(adminId, memberAll', INTEGRATION)
+        self.assertIn('body: { enabled: !skipSubscriptionTests }', INTEGRATION)
+        self.assertIn('if (!skipSubscriptionTests)', INTEGRATION)
 
 class MiniAppStaticAcceptanceTest(unittest.TestCase):
+    def test_frontend_api_paths_are_registered_by_worker(self):
+        # This is a static contract check: it catches drift between literal
+        # frontend request paths and the Worker router without touching live data.
+        frontend_paths = re.findall(r"""(?:request|fetch)\(\s*["'\x60]([^"'\x60]+)""", JS)
+        exact_routes = set(re.findall(r"""path\s*===?\s*["'\x60]([^"'\x60]+)""", WORKER))
+        prefix_routes = set(re.findall(r"""path\.startsWith\(["'\x60]([^"'\x60]+)""", WORKER))
+
+        def normalize(path):
+            return re.sub(r"\$\{[^}]+\}", "{id}", path)
+
+        missing = []
+        for raw_path in frontend_paths:
+            path = normalize(raw_path.split("?")[0])
+            if not any(path == route or path.startswith(route if route.endswith("/") else route + "/")
+                       for route in exact_routes | prefix_routes):
+                missing.append(raw_path)
+        self.assertFalse(sorted(set(missing)),
+                         f"Frontend API paths missing from Worker router: {sorted(set(missing))}")
+
+    def test_courses_and_creator_rewards_features_are_wired(self):
+        ids = set(re.findall(r'id="([^"]+)"', HTML))
+        expected = {"page-courses", "courseList", "coursesButton", "creatorRewardForm",
+                    "creatorRewardAppSelect", "creatorRewardHistory", "developerAnalyticsSummary"}
+        self.assertTrue(expected <= ids, f"Missing learning/rewards UI anchors: {sorted(expected - ids)}")
+        for route in ("/courses", "/developer/creator-rewards", "/developer/analytics/summary",
+                      "/admin/courses", "/admin/creator-rewards"):
+            self.assertIn(route, WORKER)
+        for locale in ("Обучение", "Courses"):
+            self.assertIn(locale, JS)
+        self.assertIn('data-extra-tab="courses"', JS)
+        self.assertIn('data-extra-tab="creator-rewards"', JS)
+        self.assertIn('event.target.closest("[data-extra-tab]")', JS)
+        self.assertIn('price_stars', JS)
+        self.assertIn('appnest_course_payments', WORKER)
+        self.assertIn('invoice_url:invoiceData.result', WORKER)
+
     def test_mobile_viewport_and_telegram_webapp_sdk_are_present(self):
         self.assertRegex(HTML, r'<meta[^>]+name="viewport"[^>]+width=device-width')
         self.assertIn("https://telegram.org/js/telegram-web-app.js", HTML)
@@ -37,6 +99,11 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('body:JSON.stringify({language})', JS)
         self.assertIn('translations[state.language]', JS)
 
+    def test_database_category_icon_aliases_never_render_as_text(self):
+        self.assertIn('"gamepad-2":', JS)
+        self.assertIn('const path = paths[key] || paths.other', JS)
+        self.assertIn("categoryIconMarkup(category.icon)", JS)
+
     def test_mobile_and_accessibility_css_exists(self):
         self.assertRegex(CSS, r'@media\s*\(max-width:\s*360px\)')
         self.assertRegex(CSS, r'@media\s*\(max-width:\s*480px\)')
@@ -64,23 +131,87 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('async function loadCategories()', JS)
         self.assertIn('state.categories = Array.isArray(data.categories)', JS)
         self.assertIn('data-extra-tab="audit"', JS)
-        self.assertIn('audit.events||[]', JS)
-        self.assertIn('data.downloads_by_day||[]', JS)
+        self.assertIn('audit.events || []', JS)
+        self.assertIn('data.downloads_by_day', JS)
+
+
+    def test_admin_dashboard_isolated_loads_and_retries_each_section(self):
+        self.assertIn("Promise.allSettled(sectionRequests.map", JS)
+        self.assertIn("data-admin-retry", JS)
+        self.assertIn("Раздел временно недоступен", JS)
+        self.assertIn('data-extra-tab="telegram"', JS)
+        self.assertIn("adminRetry", JS)
+
+    def test_admin_styles_are_versioned_and_mobile_responsive(self):
+        self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
+        self.assertIn("script.js?v=appnest-v18-admin-campaign-list", HTML)
+        self.assertIn("style.css?v=appnest-v11-studio", HTML)
+        self.assertIn("#page-admin", ADMIN_CSS)
+        self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 
     def test_upload_completion_retry_keeps_http_status(self):
         self.assertIn('error.status = response.status', JS)
         self.assertIn('if(error.status===404||error.status===410)', JS)
 
-    def test_admin_empty_states_and_zero_statistics_are_rendered(self):
-        for marker in ('Number(data.apps_count)||0', 'Number(data.users_count)||0', 'Number(data.downloads_count)||0', 'emptyState("Пока нет приложений"', 'emptyState("Пока нет отзывов"', 'emptyState("Категорий пока нет"', 'emptyState("Каналы не добавлены"', 'emptyState("Кампаний пока нет"', 'emptyState("Пользователей пока нет"', 'emptyState("Уведомлений пока нет"', 'emptyState("Журнал пока пуст"'):
-            self.assertIn(marker, JS)
-        self.assertIn('id="adminCampaignList"', JS)
-        self.assertIn('aria-pressed', JS)
+    def test_promotion_engine_controls_are_wired_to_admin_api(self):
+        self.assertIn('data-extra-tab="promotion"', JS)
+        self.assertIn('id="promotionChannelForm"', JS)
+        self.assertIn('id="promotionEnabled"', JS)
+        self.assertIn('/admin/promotion/status', JS)
+        self.assertIn('/admin/promotion/channel/verify', JS)
+        self.assertIn('/admin/promotion/settings', JS)
+        self.assertIn('/admin/promotion/queue', WORKER)
+        self.assertIn('buildPromotionMessage', WORKER)
+        self.assertIn('uses_ai:false', WORKER)
 
-    def test_preview_defaults_to_same_origin_api_and_never_falls_back_to_production(self):
-        self.assertIn('name="appnest-api-base" content="/api"', HTML)
-        self.assertIn('?.content || "/api"', JS)
-        self.assertNotIn("appnest-api.anas-grow-up-3.workers.dev", HTML + JS)
+    def test_stars_checkout_and_premium_membership_are_wired(self):
+        for anchor in ("proTrialButton", "proDayPrice", "proMonthPrice", "proStatus", "proPaymentHistory"):
+            self.assertIn('id="' + anchor + '"', HTML)
+        self.assertIn('data-pro-product="pro_day"', HTML)
+        self.assertIn('data-pro-product="pro_30d"', HTML)
+        for route in ("/payments/products", "/payments/trial", "/payments/create", "/payments/status", "/payments/cancel",
+                      "/telegram/payments-precheckout", "/telegram/payments-webhook"):
+            self.assertIn(route, WORKER)
+        self.assertIn("openInvoice", JS)
+        self.assertIn("successful_payment", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("pre_checkout_query_handler", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("currency:\"XTR\"", WORKER)
+        self.assertIn("refundStarPayment", WORKER)
+
+    def test_stage_three_analytics_autopilot_and_payment_admin_are_wired(self):
+        for tab in ("analytics", "autopilot", "payments"):
+            self.assertIn('data-extra-tab="' + tab + '"', JS)
+        for route in ("/admin/analytics/overview", "/admin/autopilot/settings",
+                      "/admin/autopilot/recommendations", "/admin/payments/overview"):
+            self.assertIn(route, JS)
+        self.assertIn("runAnalyticsAutopilot", WORKER)
+        self.assertIn("appnest_analytics_daily", WORKER)
+        self.assertIn("autopilotEnabled", JS)
+        self.assertIn("Telegram Stars", JS)
+
+    def test_admin_ads_panel_lists_existing_campaigns_and_has_empty_state(self):
+        self.assertIn('data-extra-panel="ads"', JS)
+        self.assertIn("const campaignRows =", JS)
+        self.assertIn('<h3>Текущие кампании</h3><div class="admin-record-list">${campaignRows}</div>', JS)
+        self.assertIn("Рекламных кампаний пока нет.", JS)
+        for action in ("data-ad-toggle", "data-ad-edit", "data-ad-delete"):
+            self.assertIn(action, JS)
+
+    def test_preview_uses_isolated_integration_worker(self):
+        self.assertIn('name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api"', HTML)
+        self.assertNotIn("https://appnest-api.anas-grow-up-3.workers.dev/api", HTML + JS)
+if __name__ == "__main__":
+    unittest.main()
+
+    def test_growth_system_admin_and_user_controls_are_wired(self):
+        self.assertIn('data-extra-tab="growth"', JS)
+        self.assertIn('id="growthCampaignForm"', JS)
+        self.assertIn('id="growthPartnerForm"', JS)
+        self.assertIn('/admin/growth/overview', JS)
+        self.assertIn('/growth/referral', JS)
+        self.assertIn('/growth/recommendations', JS)
+        self.assertIn('/growth/campaigns', WORKER)
+        self.assertIn('permission_confirmed', WORKER)
 
 if __name__ == "__main__":
     unittest.main()

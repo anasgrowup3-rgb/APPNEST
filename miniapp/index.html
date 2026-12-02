@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#09090f">
-  <meta name="description" content="APPNEST — каталог Android-приложений">
-  <meta name="appnest-api-base" content="/api">
-  <title>APPNEST — Discover Apps</title>
+  <meta name="theme-color" content="#0b0b10">
+  <meta name="description" content="APPNEST — каталог приложений для Android, iPhone и Web">
+  <meta name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api">
+  <title>APPNEST — Apps, made simple</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=appnest-v11-studio">
+  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v6-empty-states">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js" defer></script>
+  <script src="./script.js?v=appnest-v18-admin-campaign-list" defer></script>
 </head>
 
 <body>
@@ -52,14 +53,34 @@
       <section class="page active" id="page-home" data-page="home">
         <div class="welcome-block">
           <div>
-            <span class="eyebrow">YOUR APP DISCOVERY SPACE</span>
-            <h1>Открой что-то<br><span>новое.</span></h1>
-            <p class="welcome-subtitle" id="welcomeSubtitle">Лучшие приложения в одном месте.</p>
+            <span class="eyebrow"><i class="eyebrow-dot"></i> MULTI-PLATFORM APP SPACE</span>
+            <h1>Найди своё<br><span>следующее.</span></h1>
+            <p class="welcome-subtitle" id="welcomeSubtitle">Приложения, которые делают каждый день удобнее.</p>
+            <div class="hero-actions"><button class="hero-primary" data-page="catalog">Исследовать каталог <span>↗</span></button><span class="hero-note">DISCOVER · SAVE · DOWNLOAD</span></div>
           </div>
           <div class="hero-orb" aria-hidden="true">
-            <div class="orb-inner"></div>
+            <div class="orb-inner"></div><span class="orb-core">A<span>.</span></span>
           </div>
         </div>
+
+        <div class="home-proof"><span><i>01</i> Ищи новое</span><span><i>02</i> Сохраняй лучшее</span><span><i>03</i> Скачивай удобно</span></div>
+
+        <section class="featured-panel" aria-label="APPNEST discovery">
+          <div class="featured-copy">
+            <span class="featured-kicker"><span class="featured-pulse"></span> YOUR NEXT FAVORITE APP</span>
+            <h2>Меньше поиска.<br><span>Больше возможностей.</span></h2>
+            <p>Открой подборку инструментов для работы, отдыха и повседневных задач.</p>
+            <button class="featured-link" type="button" data-page="catalog">Смотреть приложения <span>↗</span></button>
+          </div>
+          <div class="featured-art" aria-hidden="true">
+            <div class="featured-ring ring-one"></div>
+            <div class="featured-ring ring-two"></div>
+            <div class="featured-tile tile-back">✦</div>
+            <div class="featured-tile tile-front"><span>A</span><i>.</i></div>
+            <span class="featured-spark spark-one">✧</span>
+            <span class="featured-spark spark-two">✦</span>
+          </div>
+        </section>
 
         <form class="search-box" id="homeSearchForm">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
@@ -69,8 +90,8 @@
 
         <div class="section-heading">
           <div>
-            <span class="eyebrow">EXPLORE</span>
-            <h2>Категории</h2>
+            <span class="eyebrow">BROWSE BY INTEREST</span>
+            <h2>Выбери направление</h2>
           </div>
           <button class="text-button" data-page="catalog">Все <span>→</span></button>
         </div>
@@ -96,9 +117,15 @@
 
         <div id="adSlot" class="ad-slot" aria-label="Реклама" hidden></div>
 
+        <section class="section-block" id="growthCampaigns" hidden aria-label="APPNEST campaigns"></section>
+        <div class="section-heading">
+          <div><span class="eyebrow">PICKED FOR YOU</span><h2>Рекомендации</h2></div>
+        </div>
+        <div class="app-list" id="recommendedApps"></div>
+
         <div class="section-heading">
           <div>
-            <span class="eyebrow">HANDPICKED</span>
+            <span class="eyebrow">COMMUNITY PICKS</span>
             <h2>Популярное</h2>
           </div>
           <button class="text-button" data-page="catalog">Каталог <span>→</span></button>
@@ -110,8 +137,8 @@
 
         <div class="section-heading">
           <div>
-            <span class="eyebrow">FRESH ARRIVALS</span>
-            <h2>Недавно добавлены</h2>
+            <span class="eyebrow">JUST LANDED</span>
+            <h2>Свежие поступления</h2>
           </div>
         </div>
         <div class="app-list" id="recentApps">
@@ -122,7 +149,7 @@
           <span class="footer-symbol">A.</span>
           <div>
             <strong>APPNEST</strong>
-            <p>Discover. Download. Experience.</p>
+            <p>Твоя коллекция полезных приложений.</p>
           </div>
         </div>
       </section>
@@ -130,7 +157,7 @@
       <!-- CATALOG -->
       <section class="page" id="page-catalog" data-page="catalog">
         <div class="page-heading">
-          <span class="eyebrow">THE COLLECTION</span>
+          <span class="eyebrow">THE APP COLLECTION</span>
           <h1>Каталог<span>.</span></h1>
           <p>Исследуй приложения и находи полезные инструменты.</p>
         </div>
@@ -220,6 +247,60 @@
           </div>
         </div>
 
+        <section class="settings-section developer-workspace" id="developerWorkspace" hidden>
+          <span class="eyebrow">FOR APP CREATORS</span>
+          <h3>Инструменты разработчика</h3>
+          <p>Продвигай опубликованные приложения и смотри расширенную статистику.</p>
+          <form id="developerPromotionForm">
+            <label>Моё приложение<select name="app_id" id="developerAppSelect" required><option value="">Загрузка…</option></select></label>
+            <label>Место размещения<select name="placement"><option value="featured">Главная подборка — $10 / 7 дней или $30 / 30 дней</option><option value="category_top">Топ категории — $5 / 7 дней или $15 / 30 дней</option></select></label>
+            <label>Срок<select name="duration_days"><option value="7">7 дней</option><option value="30">30 дней</option></select></label>
+            <button class="primary-button full-button">Отправить заявку на продвижение</button>
+          </form>
+          <div id="developerPromotionHistory" class="developer-request-list"></div>
+          <hr>
+          <section class="pro-offer" aria-labelledby="proTitle">
+            <span class="pro-kicker">APPNEST MEMBERSHIP</span>
+            <h3 id="proTitle">Больше возможностей. Больше свободы.</h3>
+            <p class="pro-intro">Открой расширенную аналитику и инструменты разработчика. Оплата проходит прямо в Telegram Stars — без банковской карты и сторонних платёжных страниц.</p>
+            <div class="pro-benefits"><span>Расширенная статистика</span><span>Тренды приложений</span><span>История показателей</span></div>
+            <div class="pro-plans">
+              <article class="pro-plan">
+                <span class="pro-plan-label">Попробовать</span><strong>7 дней</strong><small>Бесплатный пробный доступ · один раз</small>
+                <button type="button" class="secondary-button full-button" id="proTrialButton">Начать бесплатно</button>
+              </article>
+              <article class="pro-plan">
+                <span class="pro-plan-label">На день</span><strong>24 часа</strong><small id="proDayPrice">Загрузка цены…</small>
+                <button type="button" class="secondary-button full-button" data-pro-product="pro_day">Выбрать на день</button>
+              </article>
+              <article class="pro-plan pro-plan-featured">
+                <span class="pro-plan-label">Лучший выбор</span><strong>30 дней</strong><small id="proMonthPrice">Загрузка цены…</small>
+                <button type="button" class="primary-button full-button" data-pro-product="pro_30d">Получить Pro</button>
+              </article>
+            </div>
+            <div id="proStatus" class="pro-status" role="status" aria-live="polite">Проверяем статус подписки…</div>
+            <div id="proPaymentHistory" class="developer-request-list"></div>
+          </section>
+          <h3>Моя статистика</h3>
+          <div id="developerAnalyticsSummary" class="developer-request-list" aria-live="polite">Загрузка статистики…</div>
+          <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику Pro</button>
+          <div id="developerAnalyticsResults"></div>
+          <hr>
+          <h3>Creator Rewards</h3>
+          <p>Публикуй видео о своём приложении. После ручной проверки просмотров можно получить бесплатное продвижение.</p>
+          <form id="creatorRewardForm">
+            <label>Моё опубликованное приложение<select name="app_id" id="creatorRewardAppSelect" required><option value="">Загрузка…</option></select></label>
+            <label>Платформа<select name="platform" required><option value="tiktok">TikTok</option><option value="youtube">YouTube Shorts</option><option value="instagram">Instagram Reels</option></select></label>
+            <label>Ссылка на видео<input name="video_url" type="url" maxlength="500" placeholder="https://…" required></label>
+            <label>Просмотры по статистике платформы<input name="claimed_views" type="number" min="500" max="100000000" step="1" required></label>
+            <label>Бесплатное размещение<select name="reward_placement"><option value="featured">Главная подборка</option><option value="category_top">Топ категории</option></select></label>
+            <button class="primary-button full-button" type="submit">Отправить видео на проверку</button>
+          </form>
+          <div id="creatorRewardHistory" class="developer-request-list"></div>
+          <small>Порог наград: 500 просмотров — 3 дня; 2 000 — 7; 5 000 — 14; 10 000 — 30; 25 000 — 60 дней. Просмотры подтверждаются вручную. Заявка не гарантирует награду до проверки.</small>
+          <small>Заявки на Developer Pro и оплату продвижения администратор подтверждает вручную. Кнопки не списывают деньги.</small>
+        </section>
+
         <div class="settings-section">
           <span class="eyebrow">PREFERENCES</span>
           <h3>Настройки</h3>
@@ -234,6 +315,10 @@
               <option value="en">English</option>
             </select>
           </div>
+          <button class="setting-row setting-button" id="coursesButton" data-page="courses">
+            <span><strong>Обучение</strong><small>Бесплатные и платные курсы</small></span>
+            <span>→</span>
+          </button>
           <button class="setting-row setting-button" id="historyButton">
             <span><strong>История скачиваний</strong><small>Твои последние загрузки</small></span>
             <span>→</span>
@@ -259,6 +344,17 @@
           <strong>APPNEST <span>v1.0</span></strong>
           <p>Discover. Download. Experience.</p>
         </div>
+      </section>
+
+      <!-- COURSES -->
+      <section class="page" id="page-courses" data-page="courses">
+        <div class="page-heading">
+          <button class="back-button" data-page="profile">← Назад</button>
+          <span class="eyebrow">APPNEST ACADEMY</span>
+          <h1>Курсы<span>.</span></h1>
+          <p>Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.</p>
+        </div>
+        <div id="courseList" class="developer-request-list" aria-live="polite"><p>Загружаем курсы…</p></div>
       </section>
 
       <!-- DOWNLOAD HISTORY -->
@@ -303,18 +399,20 @@
           <span class="eyebrow">CONTROL CENTER</span>
           <h1>Управление<span>.</span></h1>
           <p>Административная панель APPNEST.</p>
+          <button id="adminExitButton" type="button" class="secondary-button">← Вернуться в профиль</button>
         </div>
 
         <div class="admin-stats-grid" id="adminStats">
           <div class="stat-card"><strong id="adminAppsCount">—</strong><span>Приложения</span></div>
           <div class="stat-card"><strong id="adminUsersCount">—</strong><span>Пользователи</span></div>
           <div class="stat-card"><strong id="adminDownloadsCount">—</strong><span>Скачивания</span></div>
+          <div class="stat-card"><strong id="adminVisitsCount">0</strong><span>Посещения</span></div>
         </div>
 
         <div class="admin-tabs">
-          <button class="admin-tab active" data-admin-tab="apps">Приложения</button>
-          <button class="admin-tab" data-admin-tab="feedback">Отзывы</button>
-          <button class="admin-tab" data-admin-tab="stats">Статистика</button>
+          <button type="button" class="admin-tab active" data-admin-tab="apps" aria-selected="true">Приложения</button>
+          <button type="button" class="admin-tab" data-admin-tab="feedback" aria-selected="false">Отзывы</button>
+          <button type="button" class="admin-tab" data-admin-tab="stats" aria-selected="false">Статистика</button>
         </div>
 
         <div class="admin-panel active" id="adminPanel-apps">
@@ -322,11 +420,11 @@
           <div class="app-list" id="adminAppsList"></div>
         </div>
 
-        <div class="admin-panel" id="adminPanel-feedback">
+        <div class="admin-panel" id="adminPanel-feedback" hidden>
           <div id="adminFeedbackList"></div>
         </div>
 
-        <div class="admin-panel" id="adminPanel-stats">
+        <div class="admin-panel" id="adminPanel-stats" hidden>
           <div id="adminAnalytics"></div>
         </div>
       </section>

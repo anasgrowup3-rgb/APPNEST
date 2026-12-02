@@ -1953,10 +1953,9 @@ export default {
   },
   async fetch(request, env, ctx) {
     const requestPath = new URL(request.url).pathname;
-    if (env.BOT_TOKEN && requestPath !== "/api/telegram/webhook" && Date.now() - telegramWebhookCheckAt > 3600000) {
+    if (env.BOT_TOKEN && ctx?.waitUntil && requestPath !== "/api/telegram/webhook" && Date.now() - telegramWebhookCheckAt > 3600000) {
       telegramWebhookCheckAt = Date.now();
-      const setup=ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); });
-      if (ctx?.waitUntil) ctx.waitUntil(setup);
+      ctx.waitUntil(ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); }));
     }
     const origin = request.headers.get("Origin");
     const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(","), "https://appnest-web.anas-grow-up-3.workers.dev"]

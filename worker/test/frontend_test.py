@@ -140,8 +140,8 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v3-courses-rewards", HTML)
-        self.assertIn("script.js?v=appnest-v7-courses-rewards", HTML)
-        self.assertIn("style.css?v=appnest-v6-courses-rewards", HTML)
+        self.assertIn("script.js?v=appnest-v10-stage3-stars", HTML)
+        self.assertIn("style.css?v=appnest-v7-pro-membership", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
 
@@ -149,5 +149,51 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('error.status = response.status', JS)
         self.assertIn('if(error.status===404||error.status===410)', JS)
 
+    def test_promotion_engine_controls_are_wired_to_admin_api(self):
+        self.assertIn('data-extra-tab="promotion"', JS)
+        self.assertIn('id="promotionChannelForm"', JS)
+        self.assertIn('id="promotionEnabled"', JS)
+        self.assertIn('/admin/promotion/status', JS)
+        self.assertIn('/admin/promotion/channel/verify', JS)
+        self.assertIn('/admin/promotion/settings', JS)
+        self.assertIn('/admin/promotion/queue', WORKER)
+        self.assertIn('buildPromotionMessage', WORKER)
+        self.assertIn('uses_ai:false', WORKER)
+
+    def test_stars_checkout_and_premium_membership_are_wired(self):
+        for anchor in ("proTrialButton", "proDayPrice", "proMonthPrice", "proStatus", "proPaymentHistory"):
+            self.assertIn('id="' + anchor + '"', HTML)
+        self.assertIn('data-pro-product="pro_day"', HTML)
+        self.assertIn('data-pro-product="pro_30d"', HTML)
+        for route in ("/payments/products", "/payments/trial", "/payments/create", "/payments/status", "/payments/cancel",
+                      "/telegram/payments-precheckout", "/telegram/payments-webhook"):
+            self.assertIn(route, WORKER)
+        self.assertIn("openInvoice", JS)
+        self.assertIn("successful_payment", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("pre_checkout_query_handler", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("currency:\"XTR\"", WORKER)
+        self.assertIn("refundStarPayment", WORKER)
+
+    def test_stage_three_analytics_autopilot_and_payment_admin_are_wired(self):
+        for tab in ("analytics", "autopilot", "payments"):
+            self.assertIn('data-extra-tab="' + tab + '"', JS)
+        for route in ("/admin/analytics/overview", "/admin/autopilot/settings",
+                      "/admin/autopilot/recommendations", "/admin/payments/overview"):
+            self.assertIn(route, JS)
+        self.assertIn("runAnalyticsAutopilot", WORKER)
+        self.assertIn("appnest_analytics_daily", WORKER)
+        self.assertIn("autopilotEnabled", JS)
+        self.assertIn("Telegram Stars", JS)
+
 if __name__ == "__main__":
     unittest.main()
+
+    def test_growth_system_admin_and_user_controls_are_wired(self):
+        self.assertIn('data-extra-tab="growth"', JS)
+        self.assertIn('id="growthCampaignForm"', JS)
+        self.assertIn('id="growthPartnerForm"', JS)
+        self.assertIn('/admin/growth/overview', JS)
+        self.assertIn('/growth/referral', JS)
+        self.assertIn('/growth/recommendations', JS)
+        self.assertIn('/growth/campaigns', WORKER)
+        self.assertIn('permission_confirmed', WORKER)

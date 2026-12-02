@@ -12,10 +12,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./style.css?v=appnest-v6-courses-rewards">
+  <link rel="stylesheet" href="./style.css?v=appnest-v7-pro-membership">
   <link rel="stylesheet" href="./admin.css?v=appnest-admin-v3-courses-rewards">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js?v=appnest-v7-courses-rewards" defer></script>
+  <script src="./script.js?v=appnest-v10-stage3-stars" defer></script>
 </head>
 
 <body>
@@ -116,6 +116,12 @@
         </div>
 
         <div id="adSlot" class="ad-slot" aria-label="Реклама" hidden></div>
+
+        <section class="section-block" id="growthCampaigns" hidden aria-label="APPNEST campaigns"></section>
+        <div class="section-heading">
+          <div><span class="eyebrow">PICKED FOR YOU</span><h2>Рекомендации</h2></div>
+        </div>
+        <div class="app-list" id="recommendedApps"></div>
 
         <div class="section-heading">
           <div>
@@ -253,10 +259,28 @@
           </form>
           <div id="developerPromotionHistory" class="developer-request-list"></div>
           <hr>
-          <h3>Developer Pro</h3>
-          <p>Расширенная статистика скачиваний за последние 30 дней. Стартовые тарифы: $4.99 в месяц или $49 в год.</p>
-          <div class="admin-actions"><button type="button" id="requestDeveloperProMonth">Pro на месяц</button><button type="button" id="requestDeveloperProYear">Pro на год</button></div>
-          <div id="developerPlanStatus" role="status"></div>
+          <section class="pro-offer" aria-labelledby="proTitle">
+            <span class="pro-kicker">APPNEST MEMBERSHIP</span>
+            <h3 id="proTitle">Больше возможностей. Больше свободы.</h3>
+            <p class="pro-intro">Открой расширенную аналитику и инструменты разработчика. Оплата проходит прямо в Telegram Stars — без банковской карты и сторонних платёжных страниц.</p>
+            <div class="pro-benefits"><span>Расширенная статистика</span><span>Тренды приложений</span><span>История показателей</span></div>
+            <div class="pro-plans">
+              <article class="pro-plan">
+                <span class="pro-plan-label">Попробовать</span><strong>7 дней</strong><small>Бесплатный пробный доступ · один раз</small>
+                <button type="button" class="secondary-button full-button" id="proTrialButton">Начать бесплатно</button>
+              </article>
+              <article class="pro-plan">
+                <span class="pro-plan-label">На день</span><strong>24 часа</strong><small id="proDayPrice">Загрузка цены…</small>
+                <button type="button" class="secondary-button full-button" data-pro-product="pro_day">Выбрать на день</button>
+              </article>
+              <article class="pro-plan pro-plan-featured">
+                <span class="pro-plan-label">Лучший выбор</span><strong>30 дней</strong><small id="proMonthPrice">Загрузка цены…</small>
+                <button type="button" class="primary-button full-button" data-pro-product="pro_30d">Получить Pro</button>
+              </article>
+            </div>
+            <div id="proStatus" class="pro-status" role="status" aria-live="polite">Проверяем статус подписки…</div>
+            <div id="proPaymentHistory" class="developer-request-list"></div>
+          </section>
           <h3>Моя статистика</h3>
           <div id="developerAnalyticsSummary" class="developer-request-list" aria-live="polite">Загрузка статистики…</div>
           <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику Pro</button>

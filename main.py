@@ -187,7 +187,7 @@ def forward_sponsor_membership(update):
          getattr(invite, "invite_link", "") if invite else ""],
         separators=(",", ":"),
     )
-    update_id = int.from_bytes(hashlib.sha256(event_fingerprint.encode()).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
+    update_id = int.from_bytes(hashlib.sha256(event_fingerprint.encode()).digest()[:8], "big") & 0x1FFFFFFFFFFFFF
     body = json.dumps({"update_id": update_id, "chat_member": payload}, separators=(",", ":"))
     timestamp = str(int(time.time()))
     signature = hmac.new(
@@ -215,6 +215,96 @@ def forward_sponsor_membership(update):
 @bot.chat_member_handler()
 def sponsor_chat_member(update):
     forward_sponsor_membership(update)
+
+
+
+def forward_signed_event(path, payload, attempts=3, timeout=7):
+    body = json.dumps(payload, separators=(",", ":"))
+    for attempt in range(attempts):
+        timestamp = str(int(time.time()))
+        signature = hmac.new(
+            TOKEN.encode("utf-8"),
+            f"{timestamp}.{body}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        request = urllib.request.Request(
+            APPNEST_API_URL + path,
+            data=body.encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Appnest-Timestamp": timestamp,
+                "X-Appnest-Signature": signature,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            if attempt + 1 >= attempts:
+                print("APPNEST payment event forwarding failed:", type(error).__name__)
+                return None
+            time.sleep(0.4 * (attempt + 1))
+    return None
+
+
+@bot.pre_checkout_query_handler(func=lambda query: True)
+def approve_stars_checkout(query):
+    event = {
+        "pre_checkout_query": {
+            "id": query.id,
+            "from": {"id": query.from_user.id},
+            "invoice_payload": query.invoice_payload,
+            "currency": query.currency,
+            "total_amount": query.total_amount,
+        }
+    }
+    result = forward_signed_event("/telegram/payments-precheckout", event, attempts=1, timeout=4)
+    approved = bool(result and result.get("ok") is True)
+    try:
+        bot.answer_pre_checkout_query(
+            query.id,
+            ok=approved,
+            error_message=None if approved else "Счёт APPNEST истёк или не совпадает. Создайте новый заказ.",
+        )
+    except Exception as error:
+        print("APPNEST pre-checkout answer failed:", type(error).__name__)
+
+
+@bot.message_handler(content_types=["successful_payment"])
+def receive_stars_payment(message):
+    payment = message.successful_payment
+    fingerprint = json.dumps(
+        [message.chat.id, message.from_user.id, payment.invoice_payload,
+         payment.telegram_payment_charge_id],
+        separators=(",", ":"),
+    )
+    update_id = int.from_bytes(hashlib.sha256(fingerprint.encode()).digest()[:8], "big") & 0x1FFFFFFFFFFFFF
+    event = {
+        "update_id": update_id,
+        "message": {
+            "from": {"id": message.from_user.id},
+            "successful_payment": {
+                "invoice_payload": payment.invoice_payload,
+                "currency": payment.currency,
+                "total_amount": payment.total_amount,
+                "telegram_payment_charge_id": payment.telegram_payment_charge_id,
+                "provider_payment_charge_id": getattr(payment, "provider_payment_charge_id", ""),
+            },
+        },
+    }
+    result = forward_signed_event("/telegram/payments-webhook", event)
+    language = get_language(message.from_user.id)
+    if result and result.get("success"):
+        bot.send_message(
+            message.chat.id,
+            "Оплата подтверждена. APPNEST Pro активирован. Спасибо за поддержку проекта! ✨",
+        )
+    else:
+        bot.send_message(
+            message.chat.id,
+            "Платёж получен Telegram, но подтверждение APPNEST ещё обрабатывается. Не оплачивайте повторно; если доступ не появится, используйте /paysupport.",
+        )
 
 
 @bot.message_handler(commands=["start"])
@@ -246,6 +336,17 @@ def choose_language(call):
     save_language(call.from_user.id, language)
     bot.answer_callback_query(call.id)
     send_welcome(call.message.chat.id, call.from_user.id)
+
+
+@bot.message_handler(commands=["paysupport"])
+def payment_support(message):
+    language = get_language(message.from_user.id)
+    messages = {
+        "ru": "Поддержка платежей APPNEST: откройте мини-приложение → Профиль → Обратная связь и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
+        "tj": "Дастгирии пардохтҳои APPNEST: мини-барномаро кушоед → Профил → Алоқа ва сана, маблағи Stars ва мушкилро нависед. Рамз ё парол нафиристед.",
+        "en": "APPNEST payment support: open the Mini App → Profile → Feedback and include the date, Stars amount and issue. Never share login codes or passwords.",
+    }
+    bot.send_message(message.chat.id, messages.get(language, messages["ru"]))
 
 
 @bot.message_handler(commands=["help"])
@@ -292,6 +393,7 @@ def register_commands():
         types.BotCommand("catalog", "Открыть каталог"),
         types.BotCommand("language", "Сменить язык"),
         types.BotCommand("help", "Помощь"),
+        types.BotCommand("paysupport", "Поддержка платежей"),
         types.BotCommand("id", "Мой Telegram ID"),
     ]
     try:

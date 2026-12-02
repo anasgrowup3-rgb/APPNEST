@@ -18,6 +18,12 @@ EXPECTED_TABLES = {
     "appnest_sponsor_events", "appnest_sponsor_webhook_updates",
     "appnest_app_promotions", "appnest_developer_plan_requests",
     "appnest_courses", "appnest_course_enrollments", "appnest_creator_reward_submissions",
+    "appnest_promotion_settings", "appnest_promotion_queue",
+    "appnest_referral_codes", "appnest_referral_attributions", "appnest_growth_campaigns",
+    "appnest_growth_events", "appnest_growth_partners",
+    "appnest_pro_products", "appnest_pro_payments", "appnest_pro_entitlements",
+    "appnest_payment_webhook_updates", "appnest_analytics_daily",
+    "appnest_autopilot_settings", "appnest_autopilot_recommendations",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -66,7 +72,12 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_app_promotions_owner", "idx_developer_plans_user", "idx_developer_plans_admin",
             "idx_appnest_courses_public", "idx_course_enrollments_admin",
             "idx_creator_rewards_active", "idx_creator_rewards_owner",
-            "idx_creator_rewards_one_pending_per_app"
+            "idx_creator_rewards_one_pending_per_app", "idx_promotion_queue_due",
+            "idx_promotion_queue_sent", "idx_promotion_queue_content",
+            "idx_growth_referrals_referrer", "idx_growth_campaigns_live", "idx_growth_events_campaign",
+            "idx_growth_partners_status", "idx_pro_payments_user", "idx_pro_payments_status",
+            "idx_pro_entitlements_user", "idx_pro_one_trial_per_user", "idx_analytics_daily_day",
+            "idx_autopilot_recommendations_status"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -219,5 +230,87 @@ class MigrationSmokeTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE users SET language='xx' WHERE telegram_id='42'")
 
+    def test_promotion_engine_is_disabled_by_default_and_queue_is_idempotent(self):
+        self.apply_all()
+        self.assertEqual(self.db.execute(
+            "SELECT enabled FROM appnest_promotion_settings WHERE id=1"
+        ).fetchone()[0], 0)
+        self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,version,apk_key,apk_sha256,status)
+            VALUES('Test app','Description','tools','1.0','apk/test.apk','a','published')
+        """)
+        values = (1, "APPNEST promotion draft", "b" * 64)
+        self.db.execute(
+            "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+            values,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+                values,
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE appnest_promotion_queue SET status='auto_sent' WHERE app_id=1"
+            )
+        self.assertEqual(self.db.execute(
+            "SELECT status FROM appnest_promotion_queue WHERE app_id=1"
+        ).fetchone()[0], "queued")
+        self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,version,apk_key,apk_sha256,status)
+            VALUES('Second app','Description','tools','1.0','apk/second.apk','c','published')
+        """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+                (2, "Same draft", "b" * 64),
+            )
+
+    def test_stars_products_trial_limits_and_autopilot_defaults(self):
+        self.apply_all()
+        products = self.db.execute("SELECT product_key,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").fetchall()
+        self.assertEqual(products, [("pro_day",15,24,1),("pro_30d",100,720,1)])
+        self.assertEqual(self.db.execute("SELECT enabled,last_run_day FROM appnest_autopilot_settings WHERE id=1").fetchone(),(0,None))
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('123','Buyer')")
+        self.db.execute("""INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at)
+                           VALUES('123','pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at)
+                               VALUES('123','pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))""")
+        self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
+                           VALUES('123','pro_day','appnest:order-1',15,24,'charge-1')""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
+                               VALUES('123','pro_day','appnest:order-2',15,24,'charge-1')""")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
 if __name__ == "__main__":
     unittest.main()
+
+    def test_growth_system_schema_and_referral_safety(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('referrer','Referrer')")
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('new-user','New user')")
+        self.db.execute("INSERT INTO appnest_referral_codes(user_id,code) VALUES('referrer','A1B2C3D4E5F6')")
+        self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                           VALUES('referrer','new-user','A1B2C3D4E5F6')""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                               VALUES('referrer','new-user','A1B2C3D4E5F6')""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_referral_attributions(referrer_id,referred_user_id,code)
+                               VALUES('referrer','referrer','A1B2C3D4E5F6')""")
+        campaign=self.db.execute("""INSERT INTO appnest_growth_campaigns
+          (title,message,target_url,starts_at,ends_at,created_by)
+          VALUES('Launch','Factual message','https://appnest-ekd.pages.dev/','2026-12-01','2026-12-10','admin')""")
+        campaign_id=campaign.lastrowid
+        self.db.execute("UPDATE appnest_growth_campaigns SET status='active' WHERE id=?",(campaign_id,))
+        self.db.execute("""INSERT INTO appnest_growth_events(campaign_id,user_id,event_type)
+                           VALUES(?,'new-user','impression')""",(campaign_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_growth_events(campaign_id,user_id,event_type)
+                               VALUES(?,'new-user','impression')""",(campaign_id,))
+        partner=self.db.execute("INSERT INTO appnest_growth_partners(name) VALUES('Potential partner')")
+        partner_id=partner.lastrowid
+        self.assertEqual(self.db.execute("SELECT permission_confirmed FROM appnest_growth_partners WHERE id=?",(partner_id,)).fetchone()[0],0)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])

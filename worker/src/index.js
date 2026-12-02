@@ -263,6 +263,7 @@ async function subscriptionCheck(env, userId) {
 }
 async function logDownload(env, userId, appId) {
   await env.DB.prepare("INSERT INTO appnest_downloads (user_id, app_id) VALUES (?, ?)").bind(userId, appId).run();
+  await env.DB.prepare("UPDATE appnest_referral_attributions SET status='activated',activated_at=COALESCE(activated_at,datetime('now')) WHERE referred_user_id=? AND status='registered'").bind(String(userId)).run();
   await env.DB.prepare("UPDATE appnest_apps SET downloads=downloads+1 WHERE id=?").bind(appId).run();
 }
 
@@ -313,6 +314,58 @@ async function mediaObject(env,key) {
   return await env.FILES.get(key);
 }
 
+function isTelegramUserId(value){return /^\d{5,15}$/.test(String(value||""));}
+async function activeProEntitlement(env,userId){
+  return await env.DB.prepare("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
+}
+async function runAnalyticsAutopilot(env){
+  if(!env||!env.DB)return {status:"unconfigured"};
+  const settings=await env.DB.prepare("SELECT enabled,last_run_day FROM appnest_autopilot_settings WHERE id=1").first();
+  const day=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  if(settings&&settings.last_run_day===day)return {status:"already_recorded",day};
+  const [downloads,users,active,referrals,campaigns,apps]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(*) total FROM users WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(DISTINCT user_id) total FROM appnest_downloads WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT COUNT(*) total FROM appnest_referral_attributions WHERE date(created_at)=?").bind(day).first(),
+    env.DB.prepare("SELECT SUM(CASE WHEN event_type='impression' THEN 1 ELSE 0 END) impressions,SUM(CASE WHEN event_type='click' THEN 1 ELSE 0 END) clicks FROM appnest_growth_events WHERE event_day=?").bind(day).first(),
+    env.DB.prepare("SELECT a.id,a.title,COUNT(d.id) downloads FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND date(d.created_at)=? WHERE a.status='published' GROUP BY a.id,a.title ORDER BY downloads DESC,a.id LIMIT 100").bind(day).all()
+  ]);
+  await env.DB.prepare("INSERT OR REPLACE INTO appnest_analytics_daily(day,scope_key,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks) VALUES(?,?,?,?,?,?,?,?)").bind(day,"all",Number(downloads&&downloads.total||0),Number(users&&users.total||0),Number(active&&active.total||0),Number(referrals&&referrals.total||0),Number(campaigns&&campaigns.impressions||0),Number(campaigns&&campaigns.clicks||0)).run();
+  for(const app of (apps.results||[]))await env.DB.prepare("INSERT OR REPLACE INTO appnest_analytics_daily(day,scope_key,app_id,downloads) VALUES(?,?,?,?)").bind(day,"app:"+app.id,app.id,Number(app.downloads||0)).run();
+  const trending=(apps.results||[]).filter(x=>Number(x.downloads)>=3).slice(0,3);
+  for(const app of trending){
+    const key="trending_app:"+day+":"+app.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'trending_app',?,?, 'high',?)").bind(key,"Растёт интерес к приложению «"+clean(app.title,100)+"»","За "+day+" приложение скачали "+Number(app.downloads)+" раз. Проверьте карточку и рассмотрите размещение в подборке.",JSON.stringify({app_id:app.id,downloads:Number(app.downloads),day})).run();
+  }
+  const low=(await env.DB.prepare("SELECT a.id,a.title,COUNT(d.id) downloads FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-7 days') WHERE a.status='published' AND a.created_at<=datetime('now','-7 days') GROUP BY a.id,a.title HAVING COUNT(d.id)=0 ORDER BY a.created_at ASC LIMIT 10").all()).results||[];
+  for(const app of low){
+    const key="low_downloads:"+day+":"+app.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'low_downloads',?,?, 'normal',?)").bind(key,"Мало скачиваний: «"+clean(app.title,100)+"»","У приложения не было скачиваний за последние 7 дней. Проверьте описание, иконку и категорию.",JSON.stringify({app_id:app.id,downloads_7d:0,day})).run();
+  }
+  const weak=(await env.DB.prepare("SELECT id,title,impressions,clicks FROM appnest_growth_campaigns WHERE status='active' AND impressions>=100 AND clicks*100.0/impressions<1 ORDER BY impressions DESC LIMIT 10").all()).results||[];
+  for(const campaign of weak){
+    const key="campaign_conversion:"+day+":"+campaign.id;
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_autopilot_recommendations(recommendation_key,kind,title,description,priority,metrics_json) VALUES(?,'campaign_conversion',?,?, 'normal',?)").bind(key,"Низкая конверсия кампании «"+clean(campaign.title,100)+"»","Меньше 1% переходов при 100+ показах. Проверьте текст и целевую страницу; автопилот ничего не меняет без подтверждения.",JSON.stringify({campaign_id:campaign.id,impressions:Number(campaign.impressions),clicks:Number(campaign.clicks)})).run();
+  }
+  if(Number(settings&&settings.enabled)===1)await env.DB.prepare("UPDATE appnest_growth_campaigns SET status='paused',updated_at=datetime('now') WHERE status='active' AND ends_at<datetime('now')").run();
+  await env.DB.prepare("UPDATE appnest_autopilot_settings SET last_run_day=?,updated_at=datetime('now') WHERE id=1").bind(day).run();
+  return {status:"recorded",day,apps:(apps.results||[]).length,recommendations:trending.length+low.length+weak.length,enabled:Number(settings&&settings.enabled)===1};
+}
+
+async function rebuildStarEntitlements(env,userId){
+  const payments=(await env.DB.prepare("SELECT id,product_key,paid_at,duration_hours FROM appnest_pro_payments WHERE user_id=? AND status='paid' ORDER BY paid_at,id").bind(userId).all()).results||[];
+  await env.DB.prepare("DELETE FROM appnest_pro_entitlements WHERE user_id=? AND source='stars'").bind(userId).run();
+  let cursor=null;
+  for(const payment of payments){
+    const paidAt=String(payment.paid_at||new Date().toISOString().replace("T"," ").slice(0,19));
+    const startAt=cursor&&cursor>paidAt?cursor:paidAt;
+    const startDate=new Date(startAt.replace(" ","T")+"Z");
+    const endAt=new Date(startDate.getTime()+Number(payment.duration_hours)*3600000).toISOString().replace("T"," ").slice(0,19);
+    await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,?,'stars',?,'active',?,?)").bind(userId,payment.product_key,payment.id,startAt,endAt).run();
+    cursor=endAt;
+  }
+}
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";
@@ -320,6 +373,55 @@ async function handle(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/health" && method === "GET") return json({ success: true, service: "APPNEST API", status: "online", storage: !!env.FILES, features: { admin_telegram_login: true, admin_recovery: true } });
+  if(path==="/telegram/payments-precheckout"&&method==="POST"){
+    if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
+    const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
+    if(!/^\d{10}$/.test(timestamp)||!Number.isInteger(ts)||Math.abs(now-ts)>300)return fail("Expired payment event signature",401);
+    const body=await request.text();if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
+    const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));
+    if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized payment event",403);
+    const event=safeJson(body,null),q=event&&event.pre_checkout_query,payload=clean(q&&q.invoice_payload,128),tgId=String(q&&q.from&&q.from.id||"");
+    if(!q||!q.id||!isTelegramUserId(tgId)||q.currency!=="XTR")return json({ok:false,reason:"invalid_checkout"});
+    const order=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    return json({ok:!!order,reason:order?"ready":"order_not_found_or_expired"});
+  }
+  if(path==="/telegram/payments-webhook"&&method==="POST"){
+    if(!env.BOT_TOKEN)return fail("Bot authentication is not configured",503);
+    const timestamp=request.headers.get("X-Appnest-Timestamp")||"",signature=request.headers.get("X-Appnest-Signature")||"",ts=Number(timestamp),now=Math.floor(Date.now()/1000);
+    if(!/^\d{10}$/.test(timestamp)||!Number.isInteger(ts)||Math.abs(now-ts)>300)return fail("Expired payment event signature",401);
+    const body=await request.text();if(encoder.encode(body).byteLength>MAX_JSON)return fail("Event too large",413);
+    const expected=hex(await hmac(encoder.encode(env.BOT_TOKEN),encoder.encode(timestamp+"."+body)));
+    if(!/^[a-f0-9]{64}$/i.test(signature)||!constantTimeEqual(signature.toLowerCase(),expected))return fail("Unauthorized payment event",403);
+    const event=safeJson(body,null),message=event&&event.message,payment=message&&message.successful_payment,tgId=String(message&&message.from&&message.from.id||"");
+    if(!event||!Number.isSafeInteger(event.update_id)||!payment||!isTelegramUserId(tgId)||payment.currency!=="XTR"||!payment.telegram_payment_charge_id)return fail("Invalid successful payment update",400);
+    const seen=await env.DB.prepare("SELECT update_id FROM appnest_payment_webhook_updates WHERE update_id=?").bind(event.update_id).first();
+    if(seen)return json({success:true,duplicate:true});
+    const order=await env.DB.prepare("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
+    if(!order||String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
+    const prior=await env.DB.prepare("SELECT id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
+    const alreadyPaid=prior&&prior.status==="paid"&&prior.telegram_charge_id===String(payment.telegram_payment_charge_id);
+    if(prior&&prior.status==="paid"&&!alreadyPaid)return fail("Payment charge ID does not match the stored receipt",409);
+    if(!prior||(!alreadyPaid&&prior.status!=="pending"))return fail("Payment order is not pending",409);
+    if(alreadyPaid){
+      const entitlement=await env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE payment_id=?").bind(order.id).first();
+      if(entitlement){await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();return json({success:true,duplicate:true});}
+    }else{
+      const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
+        .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
+      if(!claimed.meta||!claimed.meta.changes)return fail("Payment was already processed or does not match",409);
+    }
+    const product=await env.DB.prepare("SELECT duration_hours FROM appnest_pro_products WHERE product_key=(SELECT product_key FROM appnest_pro_payments WHERE id=?)").bind(order.id).first();
+    if(!product)return fail("Payment product is unavailable",409);
+    const nowIso=new Date().toISOString().replace("T"," ").slice(0,19);
+    const current=await env.DB.prepare("SELECT MAX(ends_at) ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active'").bind(tgId).first();
+    const startAt=current&&current.ends_at&&current.ends_at>nowIso?current.ends_at:nowIso;
+    const startDate=new Date(startAt.replace(" ","T")+"Z"),endDate=new Date(startDate.getTime()+Number(product.duration_hours)*3600000);
+    await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,(SELECT product_key FROM appnest_pro_payments WHERE id=?),'stars',?,'active',?,?)")
+      .bind(tgId,order.id,order.id,startAt,endDate.toISOString().replace("T"," ").slice(0,19)).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+    await audit(env,tgId,"payment.stars.success",String(order.id),String(payment.total_amount)+" XTR");
+    return json({success:true,activated:true});
+  }
   // Authenticated membership event forwarder from the existing Python long-polling bot.
   // The HMAC is derived from BOT_TOKEN, so no additional secret needs to be distributed.
   if(path==="/telegram/sponsors-webhook"&&method==="POST"){
@@ -394,6 +496,103 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path==="/payments/products"&&method==="GET"){
+    const [products,entitlement,trial,paidBefore]=await Promise.all([
+      env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE active=1 ORDER BY duration_hours").all(),
+      activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first(),
+      env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='paid' LIMIT 1").bind(userId).first()
+    ]);
+    return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement&&!paidBefore,can_pay:isTelegramUserId(userId)});
+  }
+  if(path==="/payments/trial"&&method==="POST"){
+    if(!isTelegramUserId(userId))return fail("Бесплатный пробный период доступен после входа через Telegram",403);
+    const active=await activeProEntitlement(env,userId);if(active)return fail("У вас уже активен APPNEST Pro",409);
+    const [old,paidBefore]=await Promise.all([env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial'").bind(userId).first(),env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='paid' LIMIT 1").bind(userId).first()]);
+    if(old||paidBefore)return fail("Пробный период уже использован или вы уже покупали Pro",409);
+    try{
+      await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,status,starts_at,ends_at) VALUES(?,'pro_trial_7d','trial','active',datetime('now'),datetime('now','+7 days'))").bind(userId).run();
+    }catch(error){if(String(error&&error.message||"").includes("UNIQUE"))return fail("Пробный период уже использован",409);throw error;}
+    await audit(env,userId,"pro.trial.activate","7-days");
+    return json({success:true,ends_at:(await activeProEntitlement(env,userId))?.ends_at});
+  }
+  if(path==="/payments/create"&&method==="POST"){
+    if(!isTelegramUserId(userId))return fail("Для оплаты Stars войдите в APPNEST через Telegram",403);
+    if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+    if(await rateLimit(env,"stars-order:"+userId,4,60))return fail("Слишком много попыток оплаты. Подождите минуту.",429);
+    await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at<datetime('now','-30 minutes')").bind(userId).run();
+    const pending=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes') LIMIT 1").bind(userId).first();
+    if(pending)return fail("У вас уже есть неоплаченный счёт. Завершите или отмените его в Telegram.",409);
+    const b=await readJson(request),key=clean(b.product_key,24);
+    const product=await env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE product_key=? AND active=1").bind(key).first();
+    if(!product)return fail("Тариф временно недоступен",404);
+    const payload="appnest:"+crypto.randomUUID();
+    const inserted=await env.DB.prepare("INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours) VALUES(?,?,?,?,?)").bind(userId,key,payload,product.price_stars,product.duration_hours).run();
+    let invoiceOk=false;
+    let invoiceData={};
+    try{
+      const invoice=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:product.title.slice(0,32),description:product.description.slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:product.title,amount:Number(product.price_stars)}]})});
+      invoiceData=await invoice.json().catch(()=>({}));
+      invoiceOk=invoice.ok;
+    }catch{invoiceData.ok=false;}
+    if(!invoiceOk||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
+    return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
+  }
+  if(path==="/payments/cancel"&&method==="POST"){
+    await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(userId).run();
+    return json({success:true,cancelled:true});
+  }
+  if(path==="/payments/status"&&method==="GET"){
+    const [entitlement,payments]=await Promise.all([
+      activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id,product_key,amount_stars,currency,status,created_at,paid_at,refunded_at FROM appnest_pro_payments WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all()
+    ]);
+    return json({success:true,entitlement:entitlement||null,payments:payments.results||[]});
+  }
+  if(path==="/growth/referral"&&method==="GET"){
+    let referral=await env.DB.prepare("SELECT code FROM appnest_referral_codes WHERE user_id=?").bind(userId).first();
+    if(!referral){
+      for(let attempt=0;attempt<4&&!referral;attempt++){
+        const code=hex(crypto.getRandomValues(new Uint8Array(6))).toUpperCase();
+        await env.DB.prepare("INSERT OR IGNORE INTO appnest_referral_codes(user_id,code) VALUES(?,?)").bind(userId,code).run();
+        referral=await env.DB.prepare("SELECT code FROM appnest_referral_codes WHERE user_id=?").bind(userId).first();
+      }
+    }
+    if(!referral)return fail("Не удалось создать реферальный код. Повторите позже.",503);
+    const stats=await env.DB.prepare("SELECT COUNT(*) total,SUM(CASE WHEN status='activated' THEN 1 ELSE 0 END) activated FROM appnest_referral_attributions WHERE referrer_id=?").bind(userId).first();
+    return json({success:true,code:referral.code,share_url:"https://appnest-ekd.pages.dev/?ref="+referral.code,total:Number(stats?.total||0),activated:Number(stats?.activated||0),reward_policy:"Учитывается только приглашение нового аккаунта; денежные или платные награды не обещаются."});
+  }
+  if(path==="/growth/referral/claim"&&method==="POST"){
+    const b=await readJson(request),code=clean(b.code,16).toUpperCase();
+    if(!/^[A-F0-9]{12}$/.test(code))return fail("Реферальный код некорректен");
+    const referrer=await env.DB.prepare("SELECT user_id FROM appnest_referral_codes WHERE code=?").bind(code).first();
+    if(!referrer)return fail("Реферальный код не найден",404);
+    if(String(referrer.user_id)===String(userId))return fail("Нельзя использовать собственный код",409);
+    const already=await env.DB.prepare("SELECT id FROM appnest_referral_attributions WHERE referred_user_id=?").bind(userId).first();
+    if(already)return json({success:true,claimed:false,reason:"already_attributed"});
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO appnest_referral_attributions(referrer_id,referred_user_id,code) VALUES(?,?,?)").bind(String(referrer.user_id),String(userId),code).run();
+    return json({success:true,claimed:!!inserted.meta?.changes});
+  }
+  if(path==="/growth/recommendations"&&method==="GET"){
+    const preferred=await env.DB.prepare("SELECT a.category,COUNT(*) score FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=? AND a.status='published' GROUP BY a.category ORDER BY score DESC LIMIT 1").bind(userId).first()
+      || await env.DB.prepare("SELECT a.category,COUNT(*) score FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=? AND a.status='published' GROUP BY a.category ORDER BY score DESC LIMIT 1").bind(userId).first();
+    const category=preferred?.category||"";
+    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.description,a.category,a.version,a.downloads,a.icon_key FROM appnest_apps a WHERE a.status='published' AND NOT EXISTS(SELECT 1 FROM appnest_favorites f WHERE f.user_id=? AND f.app_id=a.id) ORDER BY CASE WHEN ?<>'' AND a.category=? THEN 0 ELSE 1 END,a.downloads DESC,a.created_at DESC LIMIT 8").bind(userId,category,category).all();
+    return json({success:true,based_on:category?"your_activity":"popular_apps",category:category||null,apps:results.map(a=>({...a,icon_url:a.icon_key?"/api/media/"+encodeURIComponent(a.icon_key):null}))});
+  }
+  if(path==="/growth/campaigns"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=? UNION SELECT a.category FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId,userId).all();
+    return json({success:true,campaigns:results});
+  }
+  if(path==="/growth/events"&&method==="POST"){
+    const b=await readJson(request),campaignId=Number(b.campaign_id),eventType=clean(b.event_type,16);
+    if(!Number.isSafeInteger(campaignId)||campaignId<1||!["impression","click"].includes(eventType))return fail("Некорректное событие кампании");
+    const campaign=await env.DB.prepare("SELECT id,status,starts_at,ends_at FROM appnest_growth_campaigns WHERE id=?").bind(campaignId).first();
+    if(!campaign||campaign.status!=="active"||campaign.starts_at>new Date().toISOString().replace("T"," ").slice(0,19)||campaign.ends_at<new Date().toISOString().replace("T"," ").slice(0,19))return fail("Кампания сейчас неактивна",404);
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO appnest_growth_events(campaign_id,user_id,event_type) VALUES(?,?,?)").bind(campaignId,userId,eventType).run();
+    if(inserted.meta?.changes)await env.DB.prepare("UPDATE appnest_growth_campaigns SET "+(eventType==="impression"?"impressions=impressions+1":"clicks=clicks+1")+" WHERE id=?").bind(campaignId).run();
+    return json({success:true,recorded:!!inserted.meta?.changes});
+  }
   if(path==="/developer/apps"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,title,category,status FROM appnest_apps WHERE created_by=? ORDER BY created_at DESC LIMIT 100").bind(userId).all();
     return json({success:true,apps:results});
@@ -415,18 +614,11 @@ async function handle(request, env) {
   }
   if(path==="/developer/plans"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,plan_key,price_usd,status,payment_status,starts_at,ends_at,created_at FROM appnest_developer_plan_requests WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
-    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
+    const active=await activeProEntitlement(env,userId);
     return json({success:true,plans:results,active:!!active,offers:{pro_month:4.99,pro_year:49}});
   }
   if(path==="/developer/plans/request"&&method==="POST"){
-    const b=await readJson(request),plan=clean(b.plan_key,20);
-    if(!["pro_month","pro_year"].includes(plan))return fail("Неизвестный тариф",400);
-    const pending=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='pending'").bind(userId).first();
-    if(pending)return fail("У вас уже есть заявка на Premium. Дождитесь ответа администратора.",409);
-    const price=plan==="pro_month"?4.99:49;
-    const ins=await env.DB.prepare("INSERT INTO appnest_developer_plan_requests(user_id,plan_key,price_usd) VALUES(?,?,?)").bind(userId,plan,price).run();
-    await audit(env,userId,"developer.pro.request",String(ins.meta.last_row_id),plan);
-    return json({success:true,id:ins.meta.last_row_id,price_usd:price,currency:"USD",status:"pending",message:"Заявка отправлена. Оплата пока согласуется вручную."},201);
+    return fail("Ручные заявки на Developer Pro отключены. Используйте оплату APPNEST Pro через Telegram Stars.",410);
   }
 
   if(path==="/developer/analytics/summary"&&method==="GET"){
@@ -489,8 +681,10 @@ async function handle(request, env) {
   if(path==="/developer/analytics"&&method==="GET"){
     const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
     if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный Developer Pro",premium_required:true},403);
-    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC").bind(userId).all();
-    return json({success:true,apps:results});
+    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d,COUNT(DISTINCT d.user_id) users_30d,SUM(CASE WHEN d.created_at>=datetime('now','-7 days') THEN 1 ELSE 0 END) downloads_7d,(SELECT COUNT(*) FROM appnest_favorites f WHERE f.app_id=a.id) favorites FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC").bind(userId).all();
+    const daily=(await env.DB.prepare("SELECT d.app_id,date(d.created_at) day,COUNT(*) downloads FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days') GROUP BY d.app_id,date(d.created_at) ORDER BY day ASC").bind(userId).all()).results||[];
+    const summary=results.reduce((acc,a)=>({downloads_30d:acc.downloads_30d+Number(a.downloads_30d||0),downloads_7d:acc.downloads_7d+Number(a.downloads_7d||0),users_30d:acc.users_30d+Number(a.users_30d||0)}),{downloads_30d:0,downloads_7d:0,users_30d:0});
+    return json({success:true,summary,apps:results,daily});
   }
   if(path==="/sponsors"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT c.id,c.sponsor_name,c.title,c.description,c.channel_title,c.creative_url,c.pricing_model,c.subscriber_goal FROM appnest_sponsor_campaigns c WHERE c.active=1 AND c.starts_at<=datetime('now') AND c.ends_at>=datetime('now') AND (c.subscriber_goal=0 OR (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined')<c.subscriber_goal) ORDER BY c.id DESC LIMIT 20").all();
@@ -543,6 +737,7 @@ async function handle(request, env) {
     if (!Number.isSafeInteger(appId) || appId < 1) return fail("Некорректное приложение");
     if (method === "POST") {
       await env.DB.prepare("INSERT OR IGNORE INTO appnest_favorites(user_id,app_id) SELECT ?,id FROM appnest_apps WHERE id=? AND status='published'").bind(userId,appId).run();
+      await env.DB.prepare("UPDATE appnest_referral_attributions SET status='activated',activated_at=COALESCE(activated_at,datetime('now')) WHERE referred_user_id=? AND status='registered'").bind(String(userId)).run();
       return json({ success:true });
     }
     if (method === "DELETE") { await env.DB.prepare("DELETE FROM appnest_favorites WHERE user_id=? AND app_id=?").bind(userId,appId).run(); return json({success:true}); }
@@ -606,6 +801,119 @@ async function handle(request, env) {
   if (path.startsWith("/admin/")) {
     if(!session.isAdmin) return fail("Недостаточно прав",403);
     const admin = session;
+    if(path==="/admin/analytics/overview"&&method==="GET"){
+      const [totals,daily,topApps,payments,proUsers,growth]=await Promise.all([
+        env.DB.prepare("SELECT (SELECT COUNT(*) FROM appnest_apps WHERE status='published') apps,(SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM appnest_downloads) downloads,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-7 days')) downloads_7d,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-30 days')) downloads_30d,(SELECT COALESCE(SUM(amount_stars),0) FROM appnest_pro_payments WHERE status='paid') stars_revenue").first(),
+        env.DB.prepare("SELECT day,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks FROM appnest_analytics_daily WHERE scope_key='all' ORDER BY day DESC LIMIT 30").all(),
+        env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.status='published' GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC LIMIT 10").all(),
+        env.DB.prepare("SELECT COUNT(*) paid_orders,COALESCE(SUM(amount_stars),0) stars FROM appnest_pro_payments WHERE status='paid'").first(),
+        env.DB.prepare("SELECT COUNT(DISTINCT user_id) total FROM appnest_pro_entitlements WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now')").first(),
+        env.DB.prepare("SELECT COUNT(*) referrals,(SELECT COUNT(*) FROM appnest_growth_campaigns) campaigns,(SELECT COALESCE(SUM(impressions),0) FROM appnest_growth_campaigns) impressions,(SELECT COALESCE(SUM(clicks),0) FROM appnest_growth_campaigns) clicks FROM appnest_referral_attributions").first()
+      ]);
+      return json({success:true,totals:totals||{},daily:daily.results||[],top_apps:topApps.results||[],payments:payments||{},active_pro:Number(proUsers&&proUsers.total||0),growth:growth||{}});
+    }
+    if(path==="/admin/autopilot/settings"&&method==="GET"){
+      const row=await env.DB.prepare("SELECT enabled,last_run_day,updated_at FROM appnest_autopilot_settings WHERE id=1").first();
+      return json({success:true,settings:row||{enabled:0,last_run_day:null}});
+    }
+    if(path==="/admin/autopilot/settings"&&method==="PUT"){
+      const b=await readJson(request);if(typeof b.enabled!=="boolean")return fail("Укажите состояние автопилота");
+      await env.DB.prepare("UPDATE appnest_autopilot_settings SET enabled=?,updated_at=datetime('now') WHERE id=1").bind(b.enabled?1:0).run();
+      await audit(env,userId,"autopilot.toggle",b.enabled?"enabled":"disabled");
+      return json({success:true,enabled:b.enabled});
+    }
+    if(path==="/admin/autopilot/recommendations"&&method==="GET"){
+      const rows=await env.DB.prepare("SELECT id,kind,title,description,priority,status,metrics_json,created_at FROM appnest_autopilot_recommendations ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,created_at DESC LIMIT 100").all();
+      return json({success:true,recommendations:rows.results||[]});
+    }
+    if(path.startsWith("/admin/autopilot/recommendations/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["approved","dismissed","applied"].includes(b.status))return fail("Укажите корректный статус рекомендации");
+      const changed=await env.DB.prepare("UPDATE appnest_autopilot_recommendations SET status=?,updated_at=datetime('now') WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta||!changed.meta.changes)return fail("Рекомендация не найдена",404);
+      await audit(env,userId,"autopilot.recommendation",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
+    if(path==="/admin/payments/overview"&&method==="GET"){
+      const [products,payments,totals]=await Promise.all([
+        env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
+        env.DB.prepare("SELECT p.id,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_pro_payments").first()
+      ]);
+      return json({success:true,products:products.results||[],payments:payments.results||[],totals:totals||{}});
+    }
+    if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){
+      const key=clean(path.split("/")[4],24),b=await readJson(request),stars=Number(b.price_stars),active=typeof b.active==="boolean"?b.active:null;
+      if(!["pro_day","pro_30d"].includes(key)||!Number.isInteger(stars)||stars<1||stars>10000||active===null)return fail("Цена должна быть 1–10000 Stars и укажите доступность тарифа");
+      const changed=await env.DB.prepare("UPDATE appnest_pro_products SET price_stars=?,active=?,updated_at=datetime('now') WHERE product_key=?").bind(stars,active?1:0,key).run();
+      if(!changed.meta||!changed.meta.changes)return fail("Тариф не найден",404);
+      await audit(env,userId,"payments.product.update",key,String(stars)+" XTR");
+      return json({success:true,product_key:key,price_stars:stars,active});
+    }
+    if(path.startsWith("/admin/payments/")&&path.endsWith("/refund")&&method==="POST"){
+      if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+      const id=Number(path.split("/")[3]);
+      const payment=await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(id).first();
+      if(!payment)return fail("Платёж не найден",404);
+      if(payment.status!=="paid"||!payment.telegram_charge_id)return fail("Возврат доступен только для подтверждённого платежа",409);
+      const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/refundStarPayment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user_id:Number(payment.user_id),telegram_payment_charge_id:payment.telegram_charge_id})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.ok)return fail("Telegram не подтвердил возврат. Проверьте платёж и повторите позже.",502);
+      await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+      await rebuildStarEntitlements(env,payment.user_id);
+      await audit(env,userId,"payment.stars.refund",String(id));
+      return json({success:true,refunded:true});
+    }
+    if(path==="/admin/growth/overview"&&method==="GET"){
+      const [referrals,campaigns,partners]=await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) total,COUNT(DISTINCT referrer_id) inviters FROM appnest_referral_attributions").first(),
+        env.DB.prepare("SELECT id,title,status,starts_at,ends_at,impressions,clicks FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT id,name,contact_url,notes,status,permission_confirmed,created_at FROM appnest_growth_partners ORDER BY id DESC LIMIT 100").all()
+      ]);
+      return json({success:true,referrals:referrals||{total:0,inviters:0},campaigns:campaigns.results||[],partners:partners.results||[]});
+    }
+    if(path==="/admin/growth/campaigns"&&method==="POST"){
+      const b=await readJson(request),title=clean(b.title,120),message=clean(b.message,1000),cta=clean(b.cta_label,40),target=clean(b.target_url,500),category=clean(b.target_category,80),starts=clean(b.starts_at,32),ends=clean(b.ends_at,32);
+      let parsed;try{parsed=new URL(target);}catch{return fail("Укажите корректную HTTPS-ссылку");}
+      if(!title||!message||parsed.protocol!=="https:"||!starts||!ends||!Number.isFinite(Date.parse(starts))||!Number.isFinite(Date.parse(ends))||Date.parse(ends)<=Date.parse(starts))return fail("Заполните название, текст, HTTPS-ссылку и корректный период кампании");
+      const created=await env.DB.prepare("INSERT INTO appnest_growth_campaigns(title,message,cta_label,target_url,target_category,starts_at,ends_at,created_by) VALUES(?,?,?,?,?,?,?,?)").bind(title,message,cta,target,category,starts,ends,userId).run();
+      await audit(env,userId,"growth.campaign.create",String(created.meta?.last_row_id||""));
+      return json({success:true,id:created.meta?.last_row_id,status:"draft"},201);
+    }
+    if(path.startsWith("/admin/growth/campaigns/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
+      if(!["active","paused","draft","archived"].includes(b.status))return fail("Допустимые статусы: active, paused, draft, archived");
+      const changed=await env.DB.prepare("UPDATE appnest_growth_campaigns SET status=?,updated_at=datetime('now') WHERE id=?").bind(b.status,id).run();
+      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+      await audit(env,userId,"growth.campaign.status",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
+    if(path.startsWith("/admin/growth/campaigns/")&&method==="DELETE"){
+      const id=Number(path.split("/")[4]);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
+      const changed=await env.DB.prepare("DELETE FROM appnest_growth_campaigns WHERE id=?").bind(id).run();
+      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
+      await audit(env,userId,"growth.campaign.delete",String(id));
+      return json({success:true});
+    }
+    if(path==="/admin/growth/partners"&&method==="POST"){
+      const b=await readJson(request),name=clean(b.name,120),contact=clean(b.contact_url,500),notes=clean(b.notes,1000),permission= b.permission_confirmed===true;
+      if(!name)return fail("Укажите имя партнёра");
+      if(contact){try{if(new URL(contact).protocol!=="https:")return fail("Контактная ссылка должна использовать HTTPS");}catch{return fail("Некорректная контактная ссылка");}}
+      const created=await env.DB.prepare("INSERT INTO appnest_growth_partners(name,contact_url,notes,permission_confirmed) VALUES(?,?,?,?)").bind(name,contact,notes,permission?1:0).run();
+      await audit(env,userId,"growth.partner.create",String(created.meta?.last_row_id||""));
+      return json({success:true,id:created.meta?.last_row_id,status:"prospect",permission_confirmed:false},201);
+    }
+    if(path.startsWith("/admin/growth/partners/")&&method==="PATCH"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["prospect","approved","contacted","replied","active","declined"].includes(b.status)||typeof b.permission_confirmed!=="boolean")return fail("Укажите допустимый статус и подтверждение разрешения на контакт");
+      if(["contacted","active"].includes(b.status)&&!b.permission_confirmed)return fail("Перед контактом или активацией необходимо подтвердить разрешение партнёра",409);
+      const changed=await env.DB.prepare("UPDATE appnest_growth_partners SET status=?,permission_confirmed=?,updated_at=datetime('now') WHERE id=?").bind(b.status,b.permission_confirmed?1:0,id).run();
+      if(!changed.meta?.changes)return fail("Партнёр не найден",404);
+      await audit(env,userId,"growth.partner.status",String(id),b.status);
+      return json({success:true,status:b.status,permission_confirmed:b.permission_confirmed});
+    }
 
     if(path==="/admin/subscriptions-enabled"&&method==="GET"){
       const row=await env.DB.prepare("SELECT value FROM appnest_settings WHERE key='subscriptions_enabled'").first();
@@ -1084,6 +1392,100 @@ async function handle(request, env) {
       await audit(env,userId,"feedback.update",String(id)); return json({success:true});
     }
 
+
+    if(path==="/admin/promotion/status"&&method==="GET"){
+      const settings=await env.DB.prepare("SELECT enabled,channel_id,channel_title,channel_username,channel_verified_at,started_at,updated_at FROM appnest_promotion_settings WHERE id=1").first();
+      const {results=[]}=await env.DB.prepare("SELECT status,COUNT(*) AS count FROM appnest_promotion_queue GROUP BY status").all();
+      return json({success:true,settings:settings||{enabled:0,channel_id:null,channel_title:"",channel_username:""},queue_counts:Object.fromEntries(results.map(row=>[row.status,Number(row.count)])),automatic_post_limit_per_day:1,uses_ai:false});
+    }
+    if(path==="/admin/promotion/channel/verify"&&method==="POST"){
+      if(!env.BOT_TOKEN)return fail("BOT_TOKEN не настроен",503);
+      const b=await readJson(request);
+      let username=clean(b.channel,120);
+      if(username.startsWith("https://")){
+        try{
+          const parsed=new URL(username);
+          if(!["t.me","telegram.me","www.t.me","www.telegram.me"].includes(parsed.hostname))return fail("Допустима только публичная ссылка t.me");
+          username=parsed.pathname.split("/").filter(Boolean)[0]||"";
+        }catch{return fail("Некорректная ссылка канала");}
+      }
+      username=username.replace(/^@/,"").replace(/\/$/,"");
+      if(!/^[A-Za-z0-9_]{5,32}$/.test(username))return fail("Укажите публичный канал в формате @username или https://t.me/username");
+      const [chatResponse,meResponse]=await Promise.all([
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:"@"+username})}),
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
+      ]);
+      const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
+      if(!chatData.ok||!meData.ok||chatData.result?.type!=="channel")return fail("Telegram не смог подтвердить публичный канал. Проверьте @username.",502);
+      const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatData.result.id,user_id:meData.result.id})});
+      const memberData=await memberResponse.json();
+      if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return json({success:false,bot_is_admin:false,error:"Бот найден, но не является администратором канала. Публикация не включена."},409);
+      await env.DB.prepare("UPDATE appnest_promotion_settings SET channel_id=?,channel_title=?,channel_username=?,channel_verified_at=datetime('now'),enabled=0,started_at=NULL,updated_at=datetime('now') WHERE id=1").bind(String(chatData.result.id),promotionText(chatData.result.title,120),chatData.result.username||username).run();
+      await audit(env,userId,"promotion.channel.verify",String(chatData.result.id),"bot administrator verified; publishing remains disabled");
+      return json({success:true,bot_is_admin:true,enabled:false,channel:{title:promotionText(chatData.result.title,120),username:chatData.result.username||username},message:"Канал проверен и сохранён. Автопубликация пока выключена."});
+    }
+    if(path==="/admin/promotion/settings"&&method==="PUT"){
+      const b=await readJson(request);
+      if(typeof b.enabled!=="boolean")return fail("Укажите enabled: true или false");
+      const settings=await env.DB.prepare("SELECT channel_id,enabled FROM appnest_promotion_settings WHERE id=1").first();
+      if(b.enabled){
+        if(!settings?.channel_id||!env.BOT_TOKEN)return fail("Сначала проверьте канал и права бота",409);
+        const [chatResponse,meResponse]=await Promise.all([
+          fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:settings.channel_id})}),
+          fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
+        ]);
+        const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
+        if(!chatData.ok||!meData.ok)return fail("Не удалось повторно проверить канал в Telegram",502);
+        const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:settings.channel_id,user_id:meData.result.id})});
+        const memberData=await memberResponse.json();
+        if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return fail("Бот больше не является администратором канала",409);
+      }
+      await env.DB.prepare("UPDATE appnest_promotion_settings SET enabled=?,started_at=CASE WHEN ?=1 AND enabled=0 THEN datetime('now') WHEN ?=0 THEN NULL ELSE started_at END,updated_at=datetime('now') WHERE id=1").bind(b.enabled?1:0,b.enabled?1:0,b.enabled?1:0).run();
+      await audit(env,userId,"promotion.enabled",b.enabled?"true":"false");
+      return json({success:true,enabled:b.enabled});
+    }
+    if(path==="/admin/promotion/preview"&&method==="POST"){
+      const b=await readJson(request),appId=Number(b.app_id);
+      if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректный ID приложения");
+      const app=await env.DB.prepare("SELECT id,title,description,category,version,status FROM appnest_apps WHERE id=?").bind(appId).first();
+      if(!app||app.status!=="published")return fail("Опубликованное приложение не найдено",404);
+      const message=buildPromotionMessage(app);
+      if(!message)return fail("Недостаточно данных приложения для безопасной публикации",409);
+      return json({success:true,message,uses_ai:false});
+    }
+    if(path==="/admin/promotion/queue"&&method==="POST"){
+      const b=await readJson(request),appId=Number(b.app_id);
+      if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректный ID приложения");
+      const result=await queuePromotionApp(env,appId);
+      if(result.reason==="app_not_published")return fail("Опубликованное приложение не найдено",404);
+      if(result.reason==="app_data_incomplete")return fail("Недостаточно данных приложения для публикации",409);
+      await audit(env,userId,"promotion.queue",String(appId),result.duplicate?"duplicate":"queued");
+      return json({success:true,...result},result.duplicate?200:201);
+    }
+    if(path==="/admin/promotion/queue"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT id,app_id,message,status,attempts,next_attempt_at,telegram_message_id,last_error,created_at,sent_at FROM appnest_promotion_queue ORDER BY created_at DESC LIMIT 50").all();
+      return json({success:true,jobs:results});
+    }
+    if(path.startsWith("/admin/promotion/queue/")&&path.endsWith("/resolve")&&method==="POST"){
+      const id=Number(path.split("/")[4]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||typeof b.sent!=="boolean")return fail("Укажите корректный ID и результат проверки Telegram");
+      const messageId=clean(String(b.telegram_message_id||""),50);
+      const changed=b.sent
+        ? await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sent',sent_at=COALESCE(sent_at,datetime('now')),telegram_message_id=CASE WHEN ?='' THEN telegram_message_id ELSE ? END,lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='uncertain'").bind(messageId,messageId,id).run()
+        : await env.DB.prepare("UPDATE appnest_promotion_queue SET status='failed',lease_until=NULL,last_error='Administrator confirmed the message was not sent',updated_at=datetime('now') WHERE id=? AND status='uncertain'").bind(id).run();
+      if(!changed.meta?.changes)return fail("Разрешить можно только публикацию со статусом uncertain",409);
+      await audit(env,userId,"promotion.resolve",String(id),b.sent?"confirmed_sent":"confirmed_not_sent");
+      return json({success:true,status:b.sent?"sent":"failed"});
+    }
+    if(path.startsWith("/admin/promotion/queue/")&&path.endsWith("/retry")&&method==="POST"){
+      const id=Number(path.split("/")[4]);
+      if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID публикации");
+      const changed=await env.DB.prepare("UPDATE appnest_promotion_queue SET status='queued',attempts=0,next_attempt_at=datetime('now'),lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='failed'").bind(id).run();
+      if(!changed.meta?.changes)return fail("Повторить можно только публикацию со статусом failed. Неопределённые отправки требуют ручной проверки.",409);
+      await audit(env,userId,"promotion.retry",String(id));
+      return json({success:true});
+    }
+
     if (path === "/admin/users" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT telegram_id,username,first_name,is_blocked,created_at,last_seen_at AS last_seen FROM users ORDER BY last_seen_at DESC LIMIT 200").all();
       return json({success:true,users:results});
@@ -1182,6 +1584,112 @@ async function handle(request, env) {
   }
   return fail("Endpoint not found",404);
 }
+
+const PROMOTION_CATALOG_URL = "https://appnest-ekd.pages.dev";
+function promotionText(value, max = 420) {
+  return clean(value, max).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+}
+export function buildPromotionMessage(app, catalogUrl = PROMOTION_CATALOG_URL) {
+  const title = promotionText(app?.title, 100);
+  const description = promotionText(app?.description, 420);
+  const category = promotionText(app?.category, 60);
+  const version = promotionText(app?.version, 40);
+  if (!title || !version || !Number.isSafeInteger(Number(app?.id)) || Number(app.id) < 1) return null;
+  const details = description ? "\n" + description : "";
+  const categoryLine = category ? category : "—";
+  return [
+    "🇷🇺 Приложение в APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Категория: " + categoryLine + " · Версия: " + version,
+    "Открыть каталог: " + catalogUrl,
+    "",
+    "🇹🇯 Барнома дар APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Категория: " + categoryLine + " · Нусха: " + version,
+    "Каталогро кушоед: " + catalogUrl,
+    "",
+    "🇬🇧 App on APPNEST",
+    "",
+    "📱 " + title,
+    details,
+    "Category: " + categoryLine + " · Version: " + version,
+    "Open the catalog: " + catalogUrl
+  ].join("\n").replace(/\n{3,}/g, "\n\n").slice(0, 3900);
+}
+async function queuePromotionApp(env, appId) {
+  const app = await env.DB.prepare("SELECT id,title,description,category,version,status FROM appnest_apps WHERE id=?").bind(appId).first();
+  if (!app || app.status !== "published") return { queued: false, reason: "app_not_published" };
+  const message = buildPromotionMessage(app);
+  if (!message) return { queued: false, reason: "app_data_incomplete" };
+  const digest = hex(await crypto.subtle.digest("SHA-256", encoder.encode(message)));
+  const result = await env.DB.prepare("INSERT OR IGNORE INTO appnest_promotion_queue(app_id,message,content_sha256,status) VALUES(?,?,?,'queued')").bind(app.id,message,digest).run();
+  return { queued: !!result.meta?.changes, duplicate: !result.meta?.changes, app_id: app.id };
+}
+export async function runPromotionEngine(env) {
+  if (!env?.DB || !env.BOT_TOKEN) return { status: "unconfigured" };
+  const settings = await env.DB.prepare("SELECT enabled,channel_id,started_at FROM appnest_promotion_settings WHERE id=1").first();
+  if (!settings?.enabled || !settings.channel_id) return { status: "disabled" };
+
+  // An expired send lease is deliberately not retried: Telegram may have accepted the
+  // message before a network interruption. Manual review avoids accidental duplicate posts.
+  await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error='Send lease expired; check the channel before retrying',updated_at=datetime('now') WHERE status='sending' AND lease_until<=datetime('now')").run();
+
+  if (settings.started_at) {
+    const nextApp = await env.DB.prepare("SELECT a.id FROM appnest_apps a WHERE a.status='published' AND (a.created_at>=? OR a.updated_at>=?) AND NOT EXISTS(SELECT 1 FROM appnest_promotion_queue q WHERE q.app_id=a.id) ORDER BY a.created_at ASC,a.id ASC LIMIT 1").bind(settings.started_at,settings.started_at).first();
+    if (nextApp) await queuePromotionApp(env, Number(nextApp.id));
+  }
+
+  const recent = await env.DB.prepare("SELECT id FROM appnest_promotion_queue WHERE (status='sent' AND sent_at>=datetime('now','-1 day')) OR (status='uncertain' AND updated_at>=datetime('now','-1 day')) LIMIT 1").first();
+  if (recent) return { status: "daily_limit" };
+
+  const job = await env.DB.prepare("SELECT id,message,attempts FROM appnest_promotion_queue WHERE status IN ('queued','retry') AND next_attempt_at<=datetime('now') ORDER BY created_at,id LIMIT 1").first();
+  if (!job) return { status: "idle" };
+  const claim = await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sending',attempts=attempts+1,lease_until=datetime('now','+15 minutes'),updated_at=datetime('now') WHERE id=? AND status IN ('queued','retry') AND next_attempt_at<=datetime('now')").bind(job.id).run();
+  if (!claim.meta?.changes) return { status: "busy" };
+
+  const currentSettings = await env.DB.prepare("SELECT enabled,channel_id FROM appnest_promotion_settings WHERE id=1").first();
+  if (!currentSettings?.enabled || currentSettings.channel_id !== settings.channel_id) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='queued',lease_until=NULL,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(job.id).run();
+    return { status: "disabled" };
+  }
+  const attempts = Number(job.attempts || 0) + 1;
+  let response, payload;
+  try {
+    response = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: settings.channel_id, text: job.message, disable_web_page_preview: true })
+    });
+    payload = await response.json();
+  } catch {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error='Telegram request outcome is unknown; check the channel before retrying',updated_at=datetime('now') WHERE id=? AND status='sending'").bind(job.id).run();
+    return { status: "uncertain", job_id: job.id };
+  }
+
+  if (response.ok && payload?.ok && payload.result?.message_id) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='sent',sent_at=datetime('now'),telegram_message_id=?,lease_until=NULL,last_error='',updated_at=datetime('now') WHERE id=? AND status='sending'").bind(String(payload.result.message_id),job.id).run();
+    return { status: "sent", job_id: job.id };
+  }
+  const errorCode = Number(payload?.error_code || response.status);
+  const errorText = promotionText(payload?.description || ("Telegram HTTP " + response.status), 300);
+  if (errorCode === 429 && attempts < 5) {
+    const requested = Number(payload?.parameters?.retry_after);
+    const delay = Math.min(Number.isInteger(requested) && requested > 0 ? requested : 60 * (2 ** (attempts - 1)), 21600);
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='retry',next_attempt_at=datetime('now',?),lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind("+" + delay + " seconds",errorText,job.id).run();
+    return { status: "retry", job_id: job.id, retry_after: delay };
+  }
+  if (response.status >= 500) {
+    await env.DB.prepare("UPDATE appnest_promotion_queue SET status='uncertain',lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(errorText,job.id).run();
+    return { status: "uncertain", job_id: job.id };
+  }
+  await env.DB.prepare("UPDATE appnest_promotion_queue SET status='failed',lease_until=NULL,last_error=?,updated_at=datetime('now') WHERE id=? AND status='sending'").bind(errorText,job.id).run();
+  return { status: "failed", job_id: job.id };
+}
+
 async function cleanupExpired(env) {
   if(!env.DB) return;
   const now=Math.floor(Date.now()/1000);
@@ -1198,14 +1706,20 @@ async function cleanupExpired(env) {
     env.DB.prepare("DELETE FROM appnest_auth_sessions WHERE expires_at<?").bind(now),
     env.DB.prepare("DELETE FROM appnest_rate_limits WHERE expires_at<?").bind(now),
     env.DB.prepare("DELETE FROM appnest_ad_frequency WHERE day<date('now','-90 days')"),
+    env.DB.prepare("DELETE FROM appnest_payment_webhook_updates WHERE created_at<datetime('now','-90 days')"),
     env.DB.prepare("DELETE FROM appnest_upload_sessions WHERE status IN ('completed','aborted','failed') AND created_at<datetime('now','-30 days')")
   ]);
 }
 function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.isArray(x)?x:[]; } catch { return []; } }
-export { sha256Readable, cleanupExpired, mediaObject };
+export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
 export default {
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(cleanupExpired(env));
+    const tasks = Promise.allSettled([cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env)]).then(results => {
+      for (const result of results) {
+        if (result.status === "rejected") console.error("APPNEST scheduled task failed:", result.reason?.message || "unknown error");
+      }
+    });
+    ctx.waitUntil(tasks);
   },
   async fetch(request, env) {
     const origin = request.headers.get("Origin");

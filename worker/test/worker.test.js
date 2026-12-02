@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -120,7 +120,7 @@ test("user routes reject missing or forged Telegram initData", async () => {
   assert.equal((await call("/me", { initData: "user=%7B%7D&hash=bad" })).status, 401);
 });
 test("new admin security routes reject unauthenticated and non-admin callers", async () => {
-  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
+  for (const [method,path] of [["GET","/admin/diagnostics"],["POST","/admin/diagnostics/channel"],["GET","/admin/promotion/status"],["GET","/admin/promotion/queue"],["POST","/admin/promotion/channel/verify"],["PUT","/admin/promotion/settings"],["POST","/admin/promotion/preview"],["POST","/admin/promotion/queue"],["POST","/admin/promotion/queue/1/retry"],["POST","/admin/promotion/queue/1/resolve"],["GET","/admin/subscriptions-enabled"],["PUT","/admin/subscriptions-enabled"],["POST","/admin/recovery-codes"],["DELETE","/admin/recovery-codes"]]) {
     const options=method==="GET"?{method}:{method,body:{}};
     assert.equal((await call(path,options)).status,401);
     assert.equal((await call(path,{...options,initData:signedInitData(7)})).status,403);
@@ -302,7 +302,7 @@ test("scheduled cleanup aborts expired R2 multipart sessions and batches retenti
   };
   await cleanupExpired(customEnv);
   assert.equal(aborted,true);
-  assert.equal(batchCount,5);
+  assert.equal(batchCount,6);
 });
 
 test("published media lookup requires an exact referenced key and media namespace", async () => {
@@ -888,3 +888,175 @@ test("creator reward approval computes tiers server-side and rejects sub-thresho
   assert.equal(overClaim.status, 400);
 });
 
+
+
+test("promotion copy is deterministic, factual and localized in RU/TJ/EN", () => {
+  const message = buildPromotionMessage({
+    id: 17, title: "APPNEST Notes", description: "A simple notes app", category: "productivity", version: "2.4"
+  });
+  assert.ok(message);
+  assert.match(message, /🇷🇺 Приложение в APPNEST/);
+  assert.match(message, /🇹🇯 Барнома дар APPNEST/);
+  assert.match(message, /🇬🇧 App on APPNEST/);
+  assert.match(message, /APPNEST Notes/);
+  assert.match(message, /A simple notes app/);
+  assert.match(message, /Версия: 2\.4/);
+  assert.match(message, /Нусха: 2\.4/);
+  assert.match(message, /Version: 2\.4/);
+  assert.match(message, /https:\/\/appnest-ekd\.pages\.dev/);
+});
+
+test("promotion copy rejects incomplete app records and strips control characters", () => {
+  assert.equal(buildPromotionMessage({ id: 1, title: "", version: "1.0" }), null);
+  assert.equal(buildPromotionMessage({ id: 0, title: "App", version: "1.0" }), null);
+  const message = buildPromotionMessage({
+    id: 2, title: "Safe\nApp", description: "Line one\u0000\nLine two", category: "tools", version: "1.0"
+  });
+  assert.ok(message);
+  assert.doesNotMatch(message, /\u0000/);
+  assert.match(message, /Safe App/);
+  assert.match(message, /Line one Line two/);
+});
+
+
+test("promotion scheduler is inert until an admin enables it and configures a channel", async () => {
+  let telegramCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { telegramCalls++; throw new Error("must not call Telegram"); };
+  try {
+    const result = await runPromotionEngine(env());
+    assert.deepEqual(result, { status: "disabled" });
+    assert.equal(telegramCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("admin resolves uncertain promotion sends only after explicit Telegram review", async () => {
+  const environment = env();
+  const originalPrepare = environment.DB.prepare.bind(environment.DB);
+  let resolutionSql = "";
+  environment.DB.prepare = sql => {
+    if (sql.includes("SET status='failed'") && sql.includes("status='uncertain'")) {
+      resolutionSql = sql;
+      return { bind: () => ({ run: async () => ({ meta: { changes: 1 } }) }) };
+    }
+    return originalPrepare(sql);
+  };
+  const response = await call("/admin/promotion/queue/3/resolve", {
+    method: "POST", initData: signedInitData(42), body: { sent: false }, environment
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).status, "failed");
+  assert.match(resolutionSql, /status='uncertain'/);
+});
+
+test("growth endpoints require an authenticated user", async () => {
+  for (const path of ["/growth/referral","/growth/recommendations","/growth/campaigns"]) {
+    assert.equal((await call(path)).status,401,path);
+  }
+  const badCode=await call("/growth/referral/claim",{method:"POST",initData:signedInitData(7),body:{code:"bad"}});
+  assert.equal(badCode.status,400);
+});
+test("growth recommendations return a safe empty list for a new user", async () => {
+  const response=await call("/growth/recommendations",{initData:signedInitData(7)});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.success,true);
+  assert.deepEqual(data.apps,[]);
+});
+test("growth campaign creation validates HTTPS and starts as draft", async () => {
+  const invalid=await call("/admin/growth/campaigns",{method:"POST",initData:signedInitData(42),body:{title:"Test",message:"Hello",target_url:"http://unsafe.example",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-05 00:00:00"}});
+  assert.equal(invalid.status,400);
+  const valid=await call("/admin/growth/campaigns",{method:"POST",initData:signedInitData(42),body:{title:"Test campaign",message:"A factual APPNEST update",cta_label:"Open",target_url:"https://appnest-ekd.pages.dev/",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-05 00:00:00"}});
+  assert.equal(valid.status,201);
+  assert.equal((await valid.json()).status,"draft");
+});
+test("growth partner contact cannot advance without explicit permission", async () => {
+  const response=await call("/admin/growth/partners/5",{method:"PATCH",initData:signedInitData(42),body:{status:"contacted",permission_confirmed:false}});
+  assert.equal(response.status,409);
+});
+test("growth admin endpoints reject non-admin users", async () => {
+  for (const [method,path] of [["GET","/admin/growth/overview"],["POST","/admin/growth/campaigns"],["POST","/admin/growth/partners"]]) {
+    const options=method==="GET"?{method,initData:signedInitData(7)}:{method,initData:signedInitData(7),body:{}};
+    const response=await call(path,options);
+    assert.equal(response.status,403,path);
+  }
+});
+
+test("signed Stars pre-checkout endpoint rejects forged signatures and validates XTR events", async () => {
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"q1",from:{id:424242},invoice_payload:"appnest:missing",currency:"XTR",total_amount:15}});
+  const valid=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const accepted=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":valid}});
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).ok,false);
+  const forged=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"f".repeat(64)}});
+  assert.equal(forged.status,403);
+});
+test("Stars payment webhook never activates an order that is absent or mismatched", async () => {
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:123,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:unknown",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-1"}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature}});
+  assert.equal(response.status,409);
+  const forged=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"0".repeat(64)}});
+  assert.equal(forged.status,403);
+});
+test("Telegram user can activate the one-time APPNEST Pro trial", async () => {
+  const response=await call("/payments/trial",{method:"POST",initData:signedInitData(424242),body:{}});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.success,true);
+});
+test("stage 3 admin analytics, autopilot and payment panels are admin-only", async () => {
+  for(const path of ["/admin/analytics/overview","/admin/autopilot/settings","/admin/autopilot/recommendations","/admin/payments/overview"]){
+    assert.equal((await call(path)).status,401,path);
+    assert.equal((await call(path,{initData:signedInitData(7)})).status,403,path);
+  }
+});
+test("daily analytics autopilot is safe when disabled and can run without external AI", async () => {
+  const result=await runAnalyticsAutopilot(env());
+  assert.equal(result.status,"recorded");
+  assert.equal(result.enabled,false);
+  assert.equal(result.recommendations,0);
+});
+
+test("verified Telegram successful_payment activates Pro once and deduplicates webhook retries", async () => {
+  const environment=env(),state={paid:false,seen:false,entitlements:0};
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:124}:null;
+      if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return{id:1,user_id:"424242",amount_stars:15,status:state.paid?"paid":"pending"};
+      if(sql.includes("SELECT id,status,telegram_charge_id FROM appnest_pro_payments"))return{id:1,status:state.paid?"paid":"pending",telegram_charge_id:state.paid?"charge-ok":null};
+      if(sql.includes("SELECT duration_hours FROM appnest_pro_products"))return{duration_hours:24};
+      if(sql.includes("SELECT MAX(ends_at) ends_at"))return{ends_at:null};
+      if(sql.includes("SELECT id FROM appnest_pro_entitlements"))return state.entitlements?{id:1}:null;
+      return null;
+    },
+    run:async()=>{
+      if(sql.startsWith("UPDATE appnest_pro_payments SET status='paid'"))state.paid=true;
+      if(sql.startsWith("INSERT INTO appnest_pro_entitlements"))state.entitlements++;
+      if(sql.startsWith("INSERT OR IGNORE INTO appnest_payment_webhook_updates"))state.seen=true;
+      return{meta:{changes:1,last_row_id:1}};
+    },
+    all:async()=>({results:[]})
+  })});
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:124,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:valid-order",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-ok",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const first=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(first.status,200);
+  assert.equal((await first.json()).activated,true);
+  const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(retry.status,200);
+  assert.equal((await retry.json()).duplicate,true);
+  assert.equal(state.entitlements,1);
+});
+
+test("authenticated users can release an unpaid Stars invoice after cancelling checkout", async () => {
+  const response=await call("/payments/cancel",{method:"POST",initData:signedInitData(424242),body:{}});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).cancelled,true);
+});

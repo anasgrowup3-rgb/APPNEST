@@ -140,7 +140,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v3-courses-rewards", HTML)
-        self.assertIn("script.js?v=appnest-v7-courses-rewards", HTML)
+        self.assertIn("script.js?v=appnest-v8-promotion-engine", HTML)
         self.assertIn("style.css?v=appnest-v6-courses-rewards", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
@@ -148,6 +148,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
     def test_upload_completion_retry_keeps_http_status(self):
         self.assertIn('error.status = response.status', JS)
         self.assertIn('if(error.status===404||error.status===410)', JS)
+
+    def test_promotion_engine_controls_are_wired_to_admin_api(self):
+        self.assertIn('data-extra-tab="promotion"', JS)
+        self.assertIn('id="promotionChannelForm"', JS)
+        self.assertIn('id="promotionEnabled"', JS)
+        self.assertIn('/admin/promotion/status', JS)
+        self.assertIn('/admin/promotion/channel/verify', JS)
+        self.assertIn('/admin/promotion/settings', JS)
+        self.assertIn('/admin/promotion/queue', WORKER)
+        self.assertIn('buildPromotionMessage', WORKER)
+        self.assertIn('uses_ai:false', WORKER)
 
 if __name__ == "__main__":
     unittest.main()

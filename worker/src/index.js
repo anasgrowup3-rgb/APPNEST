@@ -397,11 +397,17 @@ async function handle(request, env) {
     const order=await env.DB.prepare("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
     if(!order||String(order.user_id)!==tgId||Number(order.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
     const prior=await env.DB.prepare("SELECT id,status,telegram_charge_id FROM appnest_pro_payments WHERE id=?").bind(order.id).first();
-    if(prior&&prior.status==="paid"&&prior.telegram_charge_id===String(payment.telegram_payment_charge_id))return json({success:true,duplicate:true});
-    if(!prior||prior.status!=="pending")return fail("Payment order is not pending",409);
-    const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
-      .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
-    if(!claimed.meta||!claimed.meta.changes)return fail("Payment was already processed or does not match",409);
+    const alreadyPaid=prior&&prior.status==="paid"&&prior.telegram_charge_id===String(payment.telegram_payment_charge_id);
+    if(prior&&prior.status==="paid"&&!alreadyPaid)return fail("Payment charge ID does not match the stored receipt",409);
+    if(!prior||(!alreadyPaid&&prior.status!=="pending"))return fail("Payment order is not pending",409);
+    if(alreadyPaid){
+      const entitlement=await env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE payment_id=?").bind(order.id).first();
+      if(entitlement)return json({success:true,duplicate:true});
+    }else{
+      const claimed=await env.DB.prepare("UPDATE appnest_pro_payments SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?")
+        .bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),order.id,tgId,Number(payment.total_amount)).run();
+      if(!claimed.meta||!claimed.meta.changes)return fail("Payment was already processed or does not match",409);
+    }
     const product=await env.DB.prepare("SELECT duration_hours FROM appnest_pro_products WHERE product_key=(SELECT product_key FROM appnest_pro_payments WHERE id=?)").bind(order.id).first();
     if(!product)return fail("Payment product is unavailable",409);
     const nowIso=new Date().toISOString().replace("T"," ").slice(0,19);

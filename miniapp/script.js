@@ -748,11 +748,58 @@
     }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
   }
 
+  async function loadProOffers(){
+    const statusHost=$("#proStatus"),historyHost=$("#proPaymentHistory");
+    try{
+      const [catalog,status]=await Promise.all([request("/payments/products"),request("/payments/status")]);
+      const byKey=Object.fromEntries((catalog.products||[]).map(p=>[p.product_key,p]));
+      const day=byKey.pro_day,month=byKey.pro_30d;
+      if($("#proDayPrice"))$("#proDayPrice").textContent=day?Number(day.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
+      if($("#proMonthPrice"))$("#proMonthPrice").textContent=month?Number(month.price_stars)+" ⭐ Telegram Stars":"Временно недоступно";
+      $("[data-pro-product]").forEach(button=>{const product=byKey[button.dataset.proProduct];button.disabled=!product;if(product)button.setAttribute("aria-label",button.textContent+" · "+product.price_stars+" Telegram Stars");});
+      const trial=$("#proTrialButton");if(trial){trial.hidden=!catalog.trial_available;trial.disabled=!catalog.trial_available;}
+      if(statusHost){
+        const entitlement=status.entitlement;
+        statusHost.classList.toggle("is-active",!!entitlement);
+        statusHost.textContent=entitlement?"APPNEST Pro активен до "+entitlement.ends_at+" UTC. Все покупки подтверждаются сервером Telegram.":(catalog.trial_available?"Твой пробный доступ на 7 дней ещё доступен.":"Выбери подходящий тариф, чтобы открыть Pro.");
+      }
+      if(historyHost){
+        historyHost.innerHTML=(status.payments||[]).map(p=>'<div class="pro-payment-row"><span>'+escapeHTML(p.product_key==="pro_day"?"Pro · 24 часа":"Pro · 30 дней")+'<small>'+escapeHTML(p.paid_at||p.created_at||"")+' · '+escapeHTML(p.status)+'</small></span><strong>'+Number(p.amount_stars||0)+' ⭐</strong></div>').join("");
+      }
+    }catch(error){if(statusHost){statusHost.classList.add("is-error");statusHost.textContent=error.message||"Не удалось проверить Pro";}}
+  }
+
+  async function waitForProActivation(){
+    for(let attempt=0;attempt<12;attempt++){
+      const result=await request("/payments/status");
+      if(result.entitlement){await loadProOffers();await loadDeveloperWorkspace();return true;}
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    await loadProOffers();
+    return false;
+  }
+
+  async function startStarsCheckout(productKey,button){
+    if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST через Telegram, чтобы оплатить Stars.");return;}
+    button.disabled=true;
+    try{
+      const invoice=await request("/payments/create",{method:"POST",body:JSON.stringify({product_key:productKey})});
+      tg.openInvoice(invoice.invoice_url,async paymentStatus=>{
+        if(paymentStatus==="paid"){
+          if(await waitForProActivation())toast("Покупка подтверждена. Добро пожаловать в APPNEST Pro!");
+          else toast("Telegram принял оплату. Подтверждение доступа ещё обрабатывается — повторно платить не нужно.");
+        }else if(paymentStatus==="cancelled")toast("Покупка отменена. Деньги не списаны.");
+        else if(paymentStatus==="failed")toast("Telegram не завершил оплату. Попробуйте ещё раз.");
+        button.disabled=false;
+      });
+    }catch(error){toast(error.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;}
+  }
+
   async function loadDeveloperWorkspace() {
     const host=$("#developerWorkspace");
     if(!host)return;
     try {
-      const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/developer/plans"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
+      const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
       host.hidden=false;
       const select=$("#developerAppSelect");
       if(select){
@@ -769,7 +816,7 @@
       const history=$("#developerPromotionHistory");
       if(history)history.innerHTML=(promotions.promotions||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.title)+' · '+(p.placement==="featured"?"Главная подборка":"Топ категории")+'</strong><small>'+p.duration_days+' дней · $'+Number(p.price_usd||0).toFixed(2)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.payment_status)+'</small></article>').join("")||'<p class="admin-empty">Заявок на продвижение пока нет.</p>';
       const planStatus=$("#developerPlanStatus");
-      if(planStatus)planStatus.textContent=plans.active?"Developer Pro активен":((plans.plans||[]).length?"Последняя заявка: "+plans.plans[0].status+" / "+plans.plans[0].payment_status:"Тариф пока не подключён");
+      if(planStatus)planStatus.textContent=plans.entitlement?"APPNEST Pro активен до "+plans.entitlement.ends_at:"Выбери тариф APPNEST Pro ниже."; await loadProOffers();
     } catch(error) {
       host.hidden=false;
       const status=$("#developerPlanStatus");
@@ -1307,14 +1354,15 @@
       return;
     }
     if(event.target.closest("#logoutButton")){logoutAccount();return;}
-    const proMonth=event.target.closest("#requestDeveloperProMonth");
-    const proYear=event.target.closest("#requestDeveloperProYear");
-    if(proMonth||proYear){
-      const button=proMonth||proYear;button.disabled=true;
-      request("/developer/plans/request",{method:"POST",body:JSON.stringify({plan_key:proMonth?"pro_month":"pro_year"})})
-        .then(d=>{toast(d.message||"Заявка отправлена");loadDeveloperWorkspace();})
-        .catch(e=>toast(e.message||"Не удалось отправить заявку"))
-        .finally(()=>{button.disabled=false;});
+    const proProduct=event.target.closest("[data-pro-product]");
+    if(proProduct){startStarsCheckout(proProduct.dataset.proProduct,proProduct);return;}
+    const trialButton=event.target.closest("#proTrialButton");
+    if(trialButton){
+      trialButton.disabled=true;
+      request("/payments/trial",{method:"POST",body:JSON.stringify({})})
+        .then(async()=>{toast("7 дней APPNEST Pro активированы");await loadProOffers();await loadDeveloperWorkspace();})
+        .catch(error=>toast(error.message||"Не удалось активировать пробный период"))
+        .finally(()=>{trialButton.disabled=false;});
       return;
     }
     if(event.target.closest("#developerAnalyticsButton")){

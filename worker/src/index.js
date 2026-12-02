@@ -500,8 +500,8 @@ async function handle(request, env) {
     const [products,entitlement,trial,paidBefore]=await Promise.all([
       env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE active=1 ORDER BY duration_hours").all(),
       activeProEntitlement(env,userId),
+      env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first(),
       env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE user_id=? AND status='paid' LIMIT 1").bind(userId).first()
-      env.DB.prepare("SELECT id FROM appnest_pro_entitlements WHERE user_id=? AND source='trial' LIMIT 1").bind(userId).first()
     ]);
     return json({success:true,products:products.results||[],entitlement:entitlement||null,trial_available:isTelegramUserId(userId)&&!trial&&!entitlement&&!paidBefore,can_pay:isTelegramUserId(userId)});
   }
@@ -528,13 +528,14 @@ async function handle(request, env) {
     if(!product)return fail("Тариф временно недоступен",404);
     const payload="appnest:"+crypto.randomUUID();
     const inserted=await env.DB.prepare("INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours) VALUES(?,?,?,?,?)").bind(userId,key,payload,product.price_stars,product.duration_hours).run();
+    let invoiceOk=false;
     let invoiceData={};
     try{
       const invoice=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:product.title.slice(0,32),description:product.description.slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:product.title,amount:Number(product.price_stars)}]})});
       invoiceData=await invoice.json().catch(()=>({}));
-      if(!invoice.ok)invoiceData.ok=false;
+      invoiceOk=invoice.ok;
     }catch{invoiceData.ok=false;}
-    if(!invoice.ok||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
+    if(!invoiceOk||!invoiceData||!invoiceData.ok||!invoiceData.result){await env.DB.prepare("UPDATE appnest_pro_payments SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta&&inserted.meta.last_row_id).run();return fail("Telegram не смог создать счёт. Попробуйте позже.",502);}
     return json({success:true,payment_id:inserted.meta&&inserted.meta.last_row_id,invoice_url:invoiceData.result,amount_stars:Number(product.price_stars),currency:"XTR"});
   }
   if(path==="/payments/status"&&method==="GET"){

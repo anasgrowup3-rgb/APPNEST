@@ -681,6 +681,9 @@
       card.append(heading,description,link,button,stats);about.prepend(card);
       request("/growth/referral").then(data=>{link.value=data.share_url;stats.textContent="Всего приглашено: "+data.total+" · Активировано: "+data.activated;}).catch(()=>{stats.textContent="Ссылка появится после входа в аккаунт.";});
     }
+    if(about && state.isAdmin && !$("#profileAdminWorkspaceButton")){
+      const open=document.createElement("button");open.id="profileAdminWorkspaceButton";open.type="button";open.textContent="Открыть панель управления";open.style.cssText="display:block;width:100%;margin-top:12px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:13px;background:rgba(149,101,255,.12);color:#c8bcff;font-weight:700";open.addEventListener("click",()=>navigate("admin"));about.append(open);
+    }
     if(about && initData && !state.isAdmin && !$("#profileTelegramAdminButton")){
       const adminButton=document.createElement("button");
       adminButton.id="profileTelegramAdminButton";
@@ -959,7 +962,7 @@
 
     const feedbackList = $("#adminFeedbackList");
     if (feedbackList) feedbackList.innerHTML = notice("feedback") || (feedback.feedback || []).map(item => `
-      <article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")}</small><button data-feedback-resolve="${item.id}">Закрыть обращение</button></article>`).join("") || '<div class="admin-empty">Новых обращений нет.</div>';
+      <article class="admin-feedback"><p>${escapeHTML(item.message)}</p><small>${escapeHTML(item.created_at||"")} · ${escapeHTML(item.user_id||"")} · ${escapeHTML(item.status||"open")}</small><button data-feedback-resolve="${item.id}" data-status="${item.status==="resolved"?"open":"resolved"}">${item.status==="resolved"?"Вернуть в работу":"Закрыть обращение"}</button></article>`).join("") || '<div class="admin-empty">Обращений пока нет.</div>';
 
     const daily = data.downloads_by_day || [];
     const maxDaily = Math.max(1, ...daily.map(item => Number(item.count) || 0));
@@ -983,8 +986,8 @@
     const planRows=(developerPlans.plans||[]).map(x=>`<article class="admin-data-row"><div><strong>${escapeHTML(x.first_name||x.user_id)} — ${x.plan_key==="pro_year"?"Developer Pro / год":"Developer Pro / месяц"}</strong><small>$${Number(x.price_usd||0).toFixed(2)} · ${escapeHTML(x.status)} · ${escapeHTML(x.payment_status)}</small></div><div class="admin-actions">${x.status==="pending"?`<button data-plan-action="${x.id}" data-status="rejected">Отклонить</button>`:""}${x.payment_status==="unpaid"&&x.status==="pending"?`<button data-plan-payment="${x.id}" data-payment="paid">Подтвердить оплату</button>`:""}</div></article>`).join("") || '<p class="admin-empty">Заявок Developer Pro пока нет.</p>';
     const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
     const analytics = $("#adminAnalytics");
-    if (analytics) analytics.innerHTML = notice("overview") + (result.overview ? (
-      '<div class="admin-metric-grid"><p>Пользователи: <strong>' + (Number(data.users_count)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(data.apps_count)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(data.downloads_count)||0) + '</strong></p></div><h3>Скачивания по дням</h3><div class="admin-chart">' + dailyBars + '</div><h3>Рекламные кампании</h3>' + campaignRows
+    if (analytics) analytics.innerHTML = notice("analytics") + (result.analytics ? (
+      '<div class="admin-metric-grid"><p>Пользователи: <strong>' + (Number(analyticsData.totals.users)||0) + '</strong></p><p>Опубликовано: <strong>' + (Number(analyticsData.totals.apps)||0) + '</strong></p><p>Скачивания: <strong>' + (Number(analyticsData.totals.downloads)||0) + '</strong></p><p>За 7 дней: <strong>' + (Number(analyticsData.totals.downloads_7d)||0) + '</strong></p><p>За 30 дней: <strong>' + (Number(analyticsData.totals.downloads_30d)||0) + '</strong></p><p>Выручка: <strong>' + (Number(analyticsData.totals.stars_revenue)||0) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + (analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") + '<h3>Скачивания по дням</h3>' + (analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("")
     ) : "") + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
 
     let extra = $("#adminExtras");
@@ -1141,7 +1144,7 @@
       {label:"Удалить",data:{courseDelete:String(x.id)}}
     ]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
     const enrollments=$("#adminCourseEnrollments");
-    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?[{label:"Подтвердить оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
+    if(enrollments){(coursesData.enrollments||[]).forEach(x=>addAdminRow(enrollments,x.title+" — "+(x.first_name||x.user_id),(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":"$"+Number(x.price_usd||0).toFixed(2))+" · "+x.status+" · "+x.payment_status,x.status==="pending"?(Number(x.price_stars)>0?[{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]:[{label:"Подтвердить старую оплату",data:{courseEnrollment:String(x.id),action:"paid"}},{label:"Отклонить",data:{courseEnrollment:String(x.id),action:"rejected"}}]):[]));if(!enrollments.children.length)enrollments.textContent="Заявок на оплату нет.";}
     const rewardsList=$("#adminCreatorRewardsList");
     if(rewardsList){(creatorRewards.submissions||[]).forEach(x=>addAdminRow(rewardsList,x.app_title+" — "+(x.first_name||x.owner_id),x.platform+" · заявлено "+Number(x.claimed_views||0)+" просмотров · "+x.status+" · "+x.reward_placement,x.status==="pending"?[{label:"Подтвердить",data:{creatorReview:String(x.id),status:"approved"}},{label:"Отклонить",data:{creatorReview:String(x.id),status:"rejected"}}]:[],x.video_url));if(!rewardsList.children.length)rewardsList.textContent="Заявок Creator Rewards пока нет.";}
     applyTranslations(extra);
@@ -1451,6 +1454,7 @@
         .finally(()=>{if(button)button.disabled=false;});
       return;
     }
+    if(event.target.closest("#adminExitButton")){navigate("profile");return;}
     if(event.target.closest("#logoutButton")){logoutAccount();return;}
     const proProduct=event.target.closest("[data-pro-product]");
     if(proProduct){startStarsCheckout(proProduct.dataset.proProduct,proProduct);return;}
@@ -1666,7 +1670,7 @@
     const userBlock=event.target.closest("[data-user-block]");
     if(userBlock){request("/admin/users/"+userBlock.dataset.userBlock,{method:"PATCH",body:JSON.stringify({blocked:userBlock.dataset.blocked==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const feedbackResolve=event.target.closest("[data-feedback-resolve]");
-    if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if(feedbackResolve){request("/admin/feedback/"+feedbackResolve.dataset.feedbackResolve,{method:"PATCH",body:JSON.stringify({status:feedbackResolve.dataset.status||"resolved"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const extraTab = event.target.closest("[data-extra-tab]");
     if (extraTab) {
       const host = $("#adminExtras");

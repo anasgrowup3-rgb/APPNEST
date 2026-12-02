@@ -342,9 +342,9 @@ def choose_language(call):
 def payment_support(message):
     language = get_language(message.from_user.id)
     messages = {
-        "ru": "Поддержка платежей APPNEST: напишите @Appnest1_bot и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
-        "tj": "Дастгирии пардохтҳои APPNEST: ба @Appnest1_bot нависед ва сана, маблағи Stars ва мушкилро нишон диҳед. Рамз ё парол нафиристед.",
-        "en": "APPNEST payment support: message @Appnest1_bot with the date, Stars amount and issue. Never share login codes or passwords.",
+        "ru": "Поддержка платежей APPNEST: откройте мини-приложение → Профиль → Обратная связь и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
+        "tj": "Дастгирии пардохтҳои APPNEST: мини-барномаро кушоед → Профил → Алоқа ва сана, маблағи Stars ва мушкилро нависед. Рамз ё парол нафиристед.",
+        "en": "APPNEST payment support: open the Mini App → Profile → Feedback and include the date, Stars amount and issue. Never share login codes or passwords.",
     }
     bot.send_message(message.chat.id, messages.get(language, messages["ru"]))
 

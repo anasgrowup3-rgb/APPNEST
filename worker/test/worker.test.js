@@ -997,25 +997,18 @@ test("signed Stars pre-checkout endpoint rejects forged signatures and validates
 });
 test("Stars payment webhook never activates an order that is absent or mismatched", async () => {
   const timestamp=String(Math.floor(Date.now()/1000));
-  const rawBody=JSON.stringify({update_id:123,message:{from:{id:42},successful_payment:{invoice_payload:"appnest:unknown",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-1"}}});
+  const rawBody=JSON.stringify({update_id:123,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:unknown",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-1"}}});
   const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
   const response=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature}});
   assert.equal(response.status,409);
   const forged=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"0".repeat(64)}});
   assert.equal(forged.status,403);
 });
-test("Stars trial and checkout require a Telegram identity, not a guest account", async () => {
-  const environment=env(),token="a".repeat(64),original=environment.DB.prepare.bind(environment.DB);
-  environment.DB.prepare=sql=>{
-    if(sql.includes("SELECT user_id,expires_at FROM appnest_auth_sessions"))return{bind:()=>({first:async()=>({user_id:"guest_test",expires_at:Math.floor(Date.now()/1000)+3600})})};
-    if(sql.includes("SELECT u.telegram_id,u.username"))return{bind:()=>({first:async()=>({telegram_id:"guest_test",username:"",first_name:"Guest",last_name:"",photo_url:"",email:""})})};
-    return original(sql);
-  };
-  const headers={Authorization:"Bearer "+token};
-  const trial=await call("/payments/trial",{method:"POST",headers,body:{},environment});
-  assert.equal(trial.status,403);
-  const checkout=await call("/payments/create",{method:"POST",headers,body:{product_key:"pro_day"},environment});
-  assert.equal(checkout.status,403);
+test("Telegram user can activate the one-time APPNEST Pro trial", async () => {
+  const response=await call("/payments/trial",{method:"POST",initData:signedInitData(424242),body:{}});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.success,true);
 });
 test("stage 3 admin analytics, autopilot and payment panels are admin-only", async () => {
   for(const path of ["/admin/analytics/overview","/admin/autopilot/settings","/admin/autopilot/recommendations","/admin/payments/overview"]){

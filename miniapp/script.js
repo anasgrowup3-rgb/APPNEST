@@ -1422,7 +1422,12 @@
     }
     if(event.target.closest("#developerAnalyticsButton")){
       const button=$("#developerAnalyticsButton"),host=$("#developerAnalyticsResults");button.disabled=true;
-      request("/developer/analytics").then(d=>{host.innerHTML=(d.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего скачиваний: '+Number(a.downloads||0)+' · За 30 дней: '+Number(a.downloads_30d||0)+'</small></article>').join("")||'<p>Пока нет статистики.</p>';})
+      request("/developer/analytics").then(d=>{
+        const summary=d.summary||{};
+        const apps=(d.apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>Всего: '+Number(a.downloads||0)+' · 7 дней: '+Number(a.downloads_7d||0)+' · 30 дней: '+Number(a.downloads_30d||0)+' · аудитория: '+Number(a.users_30d||0)+' · избранное: '+Number(a.favorites||0)+'</small></article>').join("");
+        const daily=(d.daily||[]).slice(-30).map(x=>'<article class="admin-data-row"><strong>'+escapeHTML(x.day)+'</strong><small>App #'+Number(x.app_id)+' · '+Number(x.downloads)+' скачиваний</small></article>').join("");
+        host.innerHTML='<div class="admin-metric-grid"><p>Скачивания за 7 дней: <strong>'+Number(summary.downloads_7d||0)+'</strong></p><p>За 30 дней: <strong>'+Number(summary.downloads_30d||0)+'</strong></p><p>Аудитория за 30 дней: <strong>'+Number(summary.users_30d||0)+'</strong></p></div><h4>По приложениям</h4>'+(apps||'<p>Пока нет статистики.</p>')+'<h4>Динамика по дням</h4>'+(daily||'<p>Пока нет дневных данных.</p>');
+      })
         .catch(e=>{host.textContent=e.message||"Нужен активный Developer Pro";})
         .finally(()=>{button.disabled=false;});
       return;

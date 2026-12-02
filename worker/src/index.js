@@ -427,7 +427,7 @@ async function handle(request, env) {
     return json({success:true,based_on:category?"your_activity":"popular_apps",category:category||null,apps:results.map(a=>({...a,icon_url:a.icon_key?"/api/media/"+encodeURIComponent(a.icon_key):null}))});
   }
   if(path==="/growth/campaigns"&&method==="GET"){
-    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId,userId).all();
+    const {results=[]}=await env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category FROM appnest_growth_campaigns WHERE status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') AND (target_category='' OR target_category IN (SELECT a.category FROM appnest_favorites f JOIN appnest_apps a ON a.id=f.app_id WHERE f.user_id=? UNION SELECT a.category FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=?)) ORDER BY created_at DESC LIMIT 10").bind(userId,userId).all();
     return json({success:true,campaigns:results});
   }
   if(path==="/growth/events"&&method==="POST"){

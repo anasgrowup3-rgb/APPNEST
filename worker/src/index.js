@@ -677,8 +677,10 @@ async function handle(request, env) {
   if(path==="/developer/analytics"&&method==="GET"){
     const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
     if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный Developer Pro",premium_required:true},403);
-    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC").bind(userId).all();
-    return json({success:true,apps:results});
+    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d,COUNT(DISTINCT d.user_id) users_30d,SUM(CASE WHEN d.created_at>=datetime('now','-7 days') THEN 1 ELSE 0 END) downloads_7d,(SELECT COUNT(*) FROM appnest_favorites f WHERE f.app_id=a.id) favorites FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC").bind(userId).all();
+    const daily=(await env.DB.prepare("SELECT d.app_id,date(d.created_at) day,COUNT(*) downloads FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days') GROUP BY d.app_id,date(d.created_at) ORDER BY day ASC").bind(userId).all()).results||[];
+    const summary=results.reduce((acc,a)=>({downloads_30d:acc.downloads_30d+Number(a.downloads_30d||0),downloads_7d:acc.downloads_7d+Number(a.downloads_7d||0),users_30d:acc.users_30d+Number(a.users_30d||0)}),{downloads_30d:0,downloads_7d:0,users_30d:0});
+    return json({success:true,summary,apps:results,daily});
   }
   if(path==="/sponsors"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT c.id,c.sponsor_name,c.title,c.description,c.channel_title,c.creative_url,c.pricing_model,c.subscriber_goal FROM appnest_sponsor_campaigns c WHERE c.active=1 AND c.starts_at<=datetime('now') AND c.ends_at>=datetime('now') AND (c.subscriber_goal=0 OR (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined')<c.subscriber_goal) ORDER BY c.id DESC LIMIT 20").all();

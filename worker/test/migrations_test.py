@@ -68,7 +68,7 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_appnest_courses_public", "idx_course_enrollments_admin",
             "idx_creator_rewards_active", "idx_creator_rewards_owner",
             "idx_creator_rewards_one_pending_per_app", "idx_promotion_queue_due",
-            "idx_promotion_queue_sent"
+            "idx_promotion_queue_sent", "idx_promotion_queue_content"
         } <= indexes)
 
     def test_worker_compatibility_tables_and_default_categories(self):
@@ -247,6 +247,15 @@ class MigrationSmokeTest(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT status FROM appnest_promotion_queue WHERE app_id=1"
         ).fetchone()[0], "queued")
+        self.db.execute("""
+            INSERT INTO appnest_apps(title,description,category,version,apk_key,apk_sha256,status)
+            VALUES('Second app','Description','tools','1.0','apk/second.apk','c','published')
+        """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO appnest_promotion_queue(app_id,message,content_sha256) VALUES(?,?,?)",
+                (2, "Same draft", "b" * 64),
+            )
 
 if __name__ == "__main__":
     unittest.main()

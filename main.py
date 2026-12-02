@@ -31,7 +31,7 @@ parsed_webapp_url = urlsplit(WEBAPP_URL)
 if (
     parsed_webapp_url.scheme == "https"
     and parsed_webapp_url.hostname
-    and re.fullmatch(r"[a-f0-9]{8}\\.appnest-ekd\\.pages\\.dev", parsed_webapp_url.hostname, re.IGNORECASE)
+    and re.fullmatch(r"[a-f0-9]{8}\.appnest-ekd\.pages\.dev", parsed_webapp_url.hostname, re.IGNORECASE)
 ):
     WEBAPP_URL = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"
     parsed_webapp_url = urlsplit(WEBAPP_URL)

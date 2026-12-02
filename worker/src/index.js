@@ -1747,15 +1747,18 @@ async function handle(request, env) {
         }catch{return fail("Некорректная ссылка канала");}
       }
       channelInput=channelInput.replace(/^@/,"").replace(/\/$/,"");
-      if(/^-100\d{5,16}$/.test(channelInput))chatId=channelInput;
-      else if(/^[A-Za-z0-9_]{5,32}$/.test(channelInput))chatId="@"+channelInput;
+      if(/^-100\d{5,16}$/.test(channelInput)){
+        const numericId=Number(channelInput);
+        if(!Number.isSafeInteger(numericId))return fail("ID приватного канала имеет неверный формат");
+        chatId=numericId;
+      }else if(/^[A-Za-z0-9_]{5,32}$/.test(channelInput))chatId="@"+channelInput;
       else return fail("Укажите @username, ссылку https://t.me/username или ID приватного канала вида -100…");
       const [chatResponse,meResponse]=await Promise.all([
         fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId})}),
         fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
       ]);
       const [chatData,meData]=await Promise.all([chatResponse.json(),meResponse.json()]);
-      if(!chatData.ok||!meData.ok||chatData.result?.type!=="channel")return fail("Telegram не смог подтвердить публичный канал. Проверьте @username.",502);
+      if(!chatData.ok||!meData.ok||chatData.result?.type!=="channel")return fail("Telegram не смог найти канал. Проверьте ID или @username и убедитесь, что бот добавлен в канал.",502);
       const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatData.result.id,user_id:meData.result.id})});
       const memberData=await memberResponse.json();
       if(!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return json({success:false,bot_is_admin:false,error:"Бот найден, но не является администратором канала. Публикация не включена."},409);

@@ -834,11 +834,16 @@ async function handle(request, env) {
     if(!isTelegramUserId(userId)||!env.BOT_TOKEN)return fail("Для оплаты продвижения откройте APPNEST через Telegram",403);
     if(await rateLimit(env,"promotion-order:"+userId,3,60))return fail("Слишком много заявок. Подождите минуту.",429);
     await ensurePromotionProducts(env);
+    await env.DB.prepare("UPDATE appnest_promotion_payments SET status='failed' WHERE user_id=? AND status='pending' AND created_at<datetime('now','-30 minutes')").bind(userId).run();
+    const pendingPromotion=await env.DB.prepare("SELECT id FROM appnest_promotion_payments WHERE user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes') LIMIT 1").bind(userId).first();
+    if(pendingPromotion)return fail("У вас уже есть неоплаченный счёт за продвижение. Завершите или отмените его в Telegram.",409);
     const b=await readJson(request),appId=Number(b.app_id),placement=clean(b.placement,20),days=Number(b.duration_days);
     if(!Number.isSafeInteger(appId)||appId<1||!["featured","category_top"].includes(placement)||![7,30].includes(days))return fail("Выберите приложение, место и срок продвижения",400);
     const app=await env.DB.prepare("SELECT id,title,status FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
     if(!app)return fail("Приложение не найдено среди ваших приложений",404);
     if(app.status!=="published")return fail("Продвигать можно только опубликованное приложение",409);
+    const existingPromotion=await env.DB.prepare("SELECT id FROM appnest_app_promotions WHERE app_id=? AND status IN ('pending','approved') AND (status='pending' OR ends_at IS NULL OR ends_at>=datetime('now')) LIMIT 1").bind(appId).first();
+    if(existingPromotion)return fail("Для этого приложения уже есть заявка или активное продвижение",409);
     const productKey="promo_"+(placement==="featured"?"featured":"category")+"_"+days;
     const product=await env.DB.prepare("SELECT price_stars,active FROM appnest_promotion_products WHERE product_key=?").bind(productKey).first();
     if(!product||!product.active||!Number.isSafeInteger(Number(product.price_stars))||Number(product.price_stars)<1)return fail("Этот тариф продвижения временно недоступен",409);

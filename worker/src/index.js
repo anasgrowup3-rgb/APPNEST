@@ -322,7 +322,7 @@ async function ensurePromotionProducts(env){
     ["promo_category_7","Продвижение · Категория · 7 дней","Поднять приложение в категории APPNEST на 7 дней",50,168],
     ["promo_category_30","Продвижение · Категория · 30 дней","Поднять приложение в категории APPNEST на 30 дней",150,720]
   ];
-  for(const p of products)await env.DB.prepare("INSERT OR IGNORE INTO appnest_pro_products(product_key,title,description,price_stars,duration_hours,active,created_at,updated_at) VALUES(?,?,?,?,?,1,datetime('now'),datetime('now'))").bind(...p).run();
+  for(const p of products)await env.DB.prepare("INSERT OR IGNORE INTO appnest_pro_products(product_key,title,description,price_stars,duration_hours,active,updated_at) VALUES(?,?,?,?,?,1,datetime('now'))").bind(...p).run();
 }
 async function activeProEntitlement(env,userId){
   return await env.DB.prepare("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements WHERE user_id=? AND status='active' AND starts_at<=datetime('now') AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();

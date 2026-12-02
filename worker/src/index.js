@@ -514,7 +514,7 @@ async function handleTelegramUpdate(request, env) {
     const forwarded = await signedInternalTelegramEvent(env, "/telegram/payments-webhook", update);
     const language = await telegramUserLanguage(env, update.message.from);
     const text = forwarded.response.ok && forwarded.data?.success
-      ? TELEGRAM_BOT_TEXT[language].paid
+      ? (forwarded.data?.promotion ? "Оплата продвижения APPNEST подтверждена ⭐ Заявка передана администратору на проверку." : TELEGRAM_BOT_TEXT[language].paid)
       : TELEGRAM_BOT_TEXT[language].pending;
     await telegramSend(env, update.message.chat.id, text);
     return json({ success: true, payment_forwarded: !!forwarded.data?.success });

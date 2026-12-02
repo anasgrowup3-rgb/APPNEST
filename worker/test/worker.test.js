@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -983,4 +983,45 @@ test("growth admin endpoints reject non-admin users", async () => {
     const response=await call(path,options);
     assert.equal(response.status,403,path);
   }
+});
+
+test("signed Stars pre-checkout endpoint rejects forged signatures and validates XTR events", async () => {
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"q1",from:{id:42},invoice_payload:"appnest:missing",currency:"XTR",total_amount:15}});
+  const valid=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const accepted=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":valid}});
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).ok,false);
+  const forged=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"f".repeat(64)}});
+  assert.equal(forged.status,403);
+});
+test("Stars payment webhook never activates an order that is absent or mismatched", async () => {
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:123,message:{from:{id:42},successful_payment:{invoice_payload:"appnest:unknown",currency:"XTR",total_amount:15,telegram_payment_charge_id:"charge-1"}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature}});
+  assert.equal(response.status,409);
+  const forged=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":"0".repeat(64)}});
+  assert.equal(forged.status,403);
+});
+test("Stars trial and checkout require a Telegram identity, not a guest account", async () => {
+  const guest=await call("/auth/guest",{method:"POST",body:{}});
+  const cookie=guest.headers.get("set-cookie");
+  const token=decodeURIComponent(cookie.split(";")[0].split("=")[1]);
+  const trial=await call("/payments/trial",{method:"POST",headers:{Authorization:"Bearer "+token},body:{}});
+  assert.equal(trial.status,403);
+  const checkout=await call("/payments/create",{method:"POST",headers:{Authorization:"Bearer "+token},body:{product_key:"pro_day"}});
+  assert.equal(checkout.status,403);
+});
+test("stage 3 admin analytics, autopilot and payment panels are admin-only", async () => {
+  for(const path of ["/admin/analytics/overview","/admin/autopilot/settings","/admin/autopilot/recommendations","/admin/payments/overview"]){
+    assert.equal((await call(path)).status,401,path);
+    assert.equal((await call(path,{initData:signedInitData(7)})).status,403,path);
+  }
+});
+test("daily analytics autopilot is safe when disabled and can run without external AI", async () => {
+  const result=await runAnalyticsAutopilot(env());
+  assert.equal(result.status,"recorded");
+  assert.equal(result.enabled,false);
+  assert.equal(result.recommendations,0);
 });

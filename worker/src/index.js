@@ -1554,6 +1554,12 @@ async function handle(request, env) {
       await env.DB.prepare("INSERT INTO appnest_upload_sessions(id,owner_id,app_id,object_key,r2_upload_id,metadata_json,expected_size,client_sha256,expires_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id,userId,appId,key,mp.uploadId,JSON.stringify(meta),size,clean(b.sha256,64).toLowerCase(),expiry).run();
       return json({success:true,upload_id:id,object_key:key,part_size:8388608,expires_at:expiry},201);
     }
+    if(path.startsWith("/admin/uploads/")&&method==="GET"&&!path.endsWith("/parts")&&!path.endsWith("/complete")){
+      const id=path.split("/")[3],session=await uploadOwner(env,id,userId);
+      if(!session)return fail("Загрузка не найдена или истекла",404);
+      const {results=[]}=await env.DB.prepare("SELECT part_number,size_bytes FROM appnest_upload_parts WHERE upload_id=? ORDER BY part_number").bind(id).all();
+      return json({success:true,upload_id:id,status:session.status,expected_size:session.expected_size,part_size:8388608,parts:results.map(p=>Number(p.part_number))});
+    }
     if (path.startsWith("/admin/uploads/") && path.endsWith("/parts") && method === "PUT") {
       if(!env.FILES) return fail("R2 binding FILES не настроен",503);
       const bits=path.split("/"),id=bits[3],part=Number(url.searchParams.get("part_number"));

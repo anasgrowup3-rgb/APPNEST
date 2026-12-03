@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "appnest_course_payments", "appnest_autopilot_settings", "appnest_autopilot_recommendations",
     "appnest_page_visits", "appnest_app_reviews", "appnest_manual_promotions",
     "appnest_app_price_history", "appnest_app_purchases", "appnest_monetization_settings",
+    "appnest_user_preferences", "appnest_user_notifications",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -83,9 +84,24 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
-            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status"
+            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status", "idx_user_notifications_inbox"
         } <= indexes)
 
+
+    def test_stage5_user_preferences_notifications_and_foreign_keys(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('stage5-user','Stage 5')")
+        self.db.execute("INSERT INTO appnest_user_preferences(user_id,theme,telegram_blocked) VALUES('stage5-user','dark',1)")
+        self.db.execute("""INSERT INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
+                           VALUES('stage5-user','purchase','Purchase confirmed','App is ready','app','7','purchase:app:7:stage5-user')""")
+        preference = self.db.execute("SELECT theme,telegram_blocked FROM appnest_user_preferences WHERE user_id='stage5-user'").fetchone()
+        self.assertEqual(preference, ('dark', 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_user_preferences(user_id,theme) VALUES('stage5-user','purple')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
+                               VALUES('stage5-user','purchase','Duplicate','Duplicate','app','7','purchase:app:7:stage5-user')""")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_catalog_reviews_and_manual_promotions_constraints(self):
         self.apply_all()

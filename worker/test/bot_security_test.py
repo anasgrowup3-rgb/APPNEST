@@ -38,7 +38,7 @@ class BotSecurityAcceptanceTest(unittest.TestCase):
         self.assertIn("X-Appnest-Signature", BOT)
         self.assertIn("X-Appnest-Timestamp", BOT)
         self.assertNotIn("SPONSOR_WEBHOOK_SECRET", BOT)
-        self.assertIn('allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member"]', WORKER)
+        self.assertIn('allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member", "my_chat_member"]', WORKER)
         self.assertIn("if (update.chat_member)", WORKER)
         self.assertIn('if __name__ == "__main__":', BOT)
         self.assertIn("Cloudflare Worker webhook", BOT)

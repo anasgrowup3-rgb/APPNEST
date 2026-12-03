@@ -408,6 +408,7 @@
             <span class="app-meta">
               ${escapeHTML(app.category || "Приложение")}
               ${app.version ? " · v" + escapeHTML(app.version) : ""}
+              · ${app.distribution_mode==="paid" ? "⭐ "+Number(app.price_stars||0) : "Бесплатно"}
             </span>
             <span class="app-platforms">${platformBadges}</span>
           </div>
@@ -630,7 +631,8 @@
           ${app.web_version ? `<span>Web: v${escapeHTML(app.web_version)}</span>` : ""}
           ${app.size ? `<span>Размер APK: ${escapeHTML(app.size)}</span>` : ""}
         </div>
-        ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать для Android</button>` : ""}
+        ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? (app.distribution_mode==="paid" ? `<button class="primary-button full-button" data-purchase="${escapeHTML(app.id ?? app.code)}">Купить · ⭐ ${Number(app.price_stars||0)}</button>` : `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать бесплатно</button>`) : ""}
+        <p class="app-price-label">${app.distribution_mode==="paid"?"Цена приложения: ⭐ "+Number(app.price_stars||0):"Бесплатное приложение"}</p>
         ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ((Array.isArray(app.platforms)?app.platforms:[]).includes("ios") ? `<span class="app-platform-coming-soon">iOS-версия скоро появится</span>` : "")}
         ${app.web_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.web_url)}" target="_blank" rel="noopener noreferrer">Открыть Web-версию ↗</a>` : ""}
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
@@ -697,6 +699,30 @@
       }
       toast(error.message || "Не удалось скачать приложение");
     }
+  }
+
+  async function purchaseApp(id){
+    if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST внутри Telegram, чтобы оплатить Stars.");return;}
+    const buttons=[...document.querySelectorAll('[data-purchase="'+CSS.escape(String(id))+'"]')];buttons.forEach(b=>b.disabled=true);
+    try{
+      const order=await request("/apps/"+encodeURIComponent(id)+"/purchase",{method:"POST",body:JSON.stringify({})});
+      if(order.owned||order.free){toast(order.owned?"Это приложение уже куплено.":"Приложение бесплатное.");await downloadApp(id);return;}
+      if(!order.invoice_url)throw new Error("Telegram не вернул ссылку на счёт.");
+      tg.openInvoice(order.invoice_url,async status=>{
+        if(status==="paid"){
+          try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}
+          let confirmed=false;
+          for(let attempt=0;attempt<15;attempt++){
+            try{const result=await request("/apps/"+encodeURIComponent(id)+"/purchase-status");if(result.owned){confirmed=true;break;}}catch{}
+            await new Promise(resolve=>setTimeout(resolve,1000));
+          }
+          if(confirmed){toast("Покупка подтверждена сервером. Приложение доступно!");await downloadApp(id);}
+          else toast("Telegram сообщил об оплате. Ждём подтверждение сервера — повторно платить не нужно.");
+        }else if(status==="cancelled")toast("Оплата отменена. Приложение не разблокировано.");
+        else if(status==="failed")toast("Telegram не завершил оплату. Попробуйте ещё раз.");
+        buttons.forEach(b=>b.disabled=false);
+      });
+    }catch(error){toast(error.message||"Не удалось создать счёт Stars");buttons.forEach(b=>b.disabled=false);}
   }
 
   async function toggleFavorite(id) {
@@ -1643,6 +1669,8 @@
     const retryButton = event.target.closest("[data-retry-download]");
     if (retryButton) { const retryId = retryButton.dataset.retryDownload; closeModal(); downloadApp(retryId); return; }
 
+    const purchaseButton=event.target.closest("[data-purchase]");
+    if(purchaseButton){purchaseApp(purchaseButton.dataset.purchase);return;}
     const downloadButton = event.target.closest("[data-download]");
     if (downloadButton) {
       downloadApp(downloadButton.dataset.download);

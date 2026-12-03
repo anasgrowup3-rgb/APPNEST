@@ -417,7 +417,7 @@ test("multipart image upload streams a part, completes, and attaches media using
               if (sql.includes("SELECT is_blocked")) return {is_blocked:0};
               if (sql.includes("SELECT count FROM appnest_rate_limits")) return {count:1};
               if (sql.includes("SELECT * FROM appnest_upload_sessions")) return session;
-              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by FROM appnest_apps") || sql.includes("SELECT id,created_by FROM appnest_apps")) return {id:5,version_code:1,created_by:"42"};
+              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by,status FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by FROM appnest_apps") || sql.includes("SELECT id,created_by FROM appnest_apps")) return {id:5,version_code:1,created_by:"42",status:"published"};
               if (sql.includes("SELECT screenshots_json")) return {screenshots_json:"[]"};
               if (sql.includes("COALESCE(SUM(size_bytes)")) return {n:0};
               return null;

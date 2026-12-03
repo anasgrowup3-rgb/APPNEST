@@ -1219,7 +1219,7 @@ test("paid app Stars pre-checkout validates the exact buyer, XTR amount and pend
   const environment=env(),base=environment.DB.prepare.bind(environment.DB);
   environment.DB.prepare=sql=>{
     if(sql.includes("SELECT id FROM appnest_pro_payments WHERE invoice_payload"))return{bind:()=>({first:async()=>null})};
-    if(sql.includes("SELECT id FROM appnest_app_purchases WHERE invoice_payload"))return{bind:(payload,user,cur,amount)=>({first:async()=>payload==="appnest:app:1:unique"&&user==="424242"&&cur==="XTR"&&amount===80?{id:12}:null})};
+    if(sql.includes("SELECT id FROM appnest_app_purchases WHERE invoice_payload"))return{bind:(payload,user,amount)=>({first:async()=>payload==="appnest:app:1:unique"&&user==="424242"&&amount===80?{id:12}:null})};
     return base(sql);
   };
   const timestamp=String(Math.floor(Date.now()/1000));

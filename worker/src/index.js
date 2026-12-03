@@ -580,7 +580,7 @@ async function handleTelegramUpdate(request, env) {
 
   if (update.my_chat_member) {
     const change=update.my_chat_member,chat=change.chat||{},userId=String(chat.id||"");
-    if(chat.type==="private"&&/^\\d{1,20}$/.test(userId)){
+    if(chat.type==="private"&&/^\d{1,20}$/.test(userId)){
       const status=change.new_chat_member?.status;
       const blocked=["kicked","left"].includes(status)?1:["member","administrator"].includes(status)?0:null;
       if(blocked!==null){
@@ -1245,7 +1245,7 @@ async function handle(request, env) {
     if(b.language===undefined&&b.theme===undefined)return fail("No supported profile settings supplied");
     return json(result);
   }
-  const readNotification=path.match(/^\\/notifications\\/(\\d+)\\/read$/);
+  const readNotification=path.match(/^\/notifications\/(\d+)\/read$/);
   if(readNotification&&method==="POST"){
     const changed=await env.DB.prepare("UPDATE appnest_user_notifications SET read_at=COALESCE(read_at,datetime('now')) WHERE id=? AND user_id=?").bind(Number(readNotification[1]),userId).run();
     if(!changed.meta?.changes)return fail("Уведомление не найдено",404);

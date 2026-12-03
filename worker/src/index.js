@@ -588,6 +588,13 @@ async function handleTelegramUpdate(request, env) {
     await telegramSend(env, message.chat.id, t.language, telegramLanguageKeyboard());
   } else if (command === "/help") {
     await telegramSend(env, message.chat.id, t.help, telegramKeyboard(language));
+  } else if(command==="/terms"){
+    const termsUrl=env.TERMS_URL||"";
+    const text=language==="en"?"APPNEST digital goods terms: paid digital apps are sold only in Telegram Stars (XTR). Access is granted only after the bot receives and verifies successful_payment. Developer earnings are recorded after the platform fee; payouts are not automatic and remain subject to manual processing. Refund and purchase disputes: use /paysupport.":language==="tj"?"Шартҳои APPNEST: барномаҳои рақамӣ танҳо бо Telegram Stars (XTR) фурӯхта мешаванд. Дастрасӣ танҳо баъди тасдиқи successful_payment дода мешавад. Даромади таҳиягар пас аз комиссия ҳисоб мешавад; пардохт автоматӣ нест ва дастӣ баррасӣ мешавад. Барои масъалаи пардохт /paysupport-ро истифода баред.":"Шартҳои APPNEST: цифровые приложения продаются только за Telegram Stars (XTR). Доступ выдаётся только после проверки successful_payment сервером. Доход разработчика учитывается за вычетом комиссии платформы; автоматических выплат пока нет, начисления ожидают ручной обработки. По возвратам и спорам используйте /paysupport.";
+    await telegramSend(env,message.chat.id,text+(termsUrl?"\n\n"+termsUrl:""));
+  } else if(command==="/paysupport"){
+    const text=language==="en"?"APPNEST payment support: open the Mini App → Profile → Feedback and include the purchase ID, app name and approximate payment date. Do not send passwords or card details.":language==="tj"?"Дастгирии пардохти APPNEST: Mini App-ро кушоед → Профил → Бозхӯрд ва ID-и харид, номи барнома ва санаи тахминии пардохтро фиристед. Парол ё маълумоти кортро нафиристед.":"Поддержка платежей APPNEST: открой Mini App → Профиль → Обратная связь и укажи ID покупки, название приложения и примерную дату оплаты. Не отправляй пароли и данные карт.";
+    await telegramSend(env,message.chat.id,text);
   } else if (command === "/id") {
     const idText = language === "tj" ? "Telegram ID-и шумо: " : language === "en" ? "Your Telegram ID: " : "Твой Telegram ID: ";
     await telegramSend(env, message.chat.id, idText + String(message.from.id));
@@ -854,7 +861,7 @@ async function handle(request, env) {
     const inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,platform_fee_stars,developer_net_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,payload,amount,fee,developerNet).run();
     let invoiceData={};
     try{
-      const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Покупка приложения "+app.title).slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:app.title.slice(0,32),amount}]})});
+      const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Покупка приложения "+app.title).slice(0,255),payload,currency:"XTR",prices:[{label:app.title.slice(0,32),amount}]})});
       invoiceData=await response.json().catch(()=>({}));
       if(!response.ok||!invoiceData.ok||!invoiceData.result)throw new Error("invoice");
     }catch{

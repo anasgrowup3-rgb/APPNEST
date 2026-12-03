@@ -718,7 +718,7 @@
     const buttons=[...document.querySelectorAll('[data-purchase="'+CSS.escape(String(id))+'"]')];buttons.forEach(b=>b.disabled=true);
     try{
       const order=await request("/apps/"+encodeURIComponent(id)+"/purchase",{method:"POST",body:JSON.stringify({})});
-      if(order.owned||order.free){toast(order.owned?"Это приложение уже куплено.":"Приложение бесплатное.");await downloadApp(id);return;}
+      if(order.owned||order.free){buttons.forEach(b=>b.disabled=false);toast(order.owned?"Это приложение уже куплено.":"Приложение бесплатное.");await downloadApp(id);return;}
       if(!order.invoice_url)throw new Error("Telegram не вернул ссылку на счёт.");
       tg.openInvoice(order.invoice_url,async status=>{
         if(status==="paid"){
@@ -957,7 +957,7 @@
       const [apps,promotions,plans,summary,rewards,earnings]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards"),request("/developer/earnings")]);
       host.hidden=false;
       const developerAppsHost=$("#developerAppsList");
-      if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button>':'')+'<button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
+      if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button><button data-dev-app-edit="'+a.id+'" data-title="'+escapeHTML(a.title)+'" data-description="'+escapeHTML(a.description||"")+'" data-category="'+escapeHTML(a.category||"")+'" data-developer="'+escapeHTML(a.developer||"")+'">Изменить</button>':'')+'<button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
       const earningTotals=earnings.totals||{};
       if(developerAppsHost)developerAppsHost.insertAdjacentHTML("afterbegin",'<div class="admin-metric-grid"><p>Продажи: <strong>'+Number(earningTotals.purchases||0)+'</strong></p><p>Начислено: <strong>'+Number(earningTotals.developer_net_stars||0)+' ⭐</strong></p><p>Комиссия APPNEST: <strong>'+Number(earningTotals.platform_fee_stars||0)+' ⭐</strong></p><p>Выплаты: <strong>Ожидают ручной обработки</strong></p></div>');
       const select=$("#developerAppSelect");
@@ -1112,7 +1112,8 @@
       <article class="app-card admin-app-row">
         <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
         <div class="admin-actions">
-          <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":"Опубликовать"}</button>
+          <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":app.status==="pending_review"?"Одобрить":"Опубликовать"}</button>
+          ${app.status==="pending_review"?`<button data-app-status="${app.id}" data-status="rejected">Отклонить</button>`:""}
           <button data-app-edit="${app.id}" data-title="${escapeHTML(app.title)}" data-description="${escapeHTML(app.description||"")}" data-developer="${escapeHTML(app.developer||"")}" data-category="${escapeHTML(app.category||"other")}" data-platforms="${escapeHTML(app.platforms_json||'["android"]')}" data-ios-url="${escapeHTML(app.ios_url||"")}" data-ios-version="${escapeHTML(app.ios_version||"")}" data-web-url="${escapeHTML(app.web_url||"")}" data-web-version="${escapeHTML(app.web_version||"")}">Изменить</button>
           <button data-app-versions="${app.id}">Версии</button><button data-app-update="${app.id}">Обновить APK</button>
         </div>
@@ -1727,6 +1728,8 @@
     const redownload=event.target.closest("[data-purchase-redownload]");
     if(redownload){downloadApp(redownload.dataset.purchaseRedownload);return;}
     if(event.target.closest("#retryPurchaseHistory")){loadPurchaseHistory();return;}
+    const devEdit=event.target.closest("[data-dev-app-edit]");
+    if(devEdit){openModal('<h2>Редактировать черновик</h2><form id="developerAppEditForm" data-app-id="'+devEdit.dataset.devAppEdit+'"><label>Название<input name="title" maxlength="100" required value="'+escapeHTML(devEdit.dataset.title||"")+'"></label><label>Описание<textarea name="description" maxlength="5000" required>'+escapeHTML(devEdit.dataset.description||"")+'</textarea></label><label>Разработчик<input name="developer" maxlength="120" value="'+escapeHTML(devEdit.dataset.developer||"")+'"></label><label>Категория<input name="category" maxlength="80" required value="'+escapeHTML(devEdit.dataset.category||"")+'"></label><button class="primary-button full-button">Сохранить черновик</button></form>');return;}
     const devSubmit=event.target.closest("[data-dev-app-submit]");
     if(devSubmit){devSubmit.disabled=true;request("/developer/apps/"+devSubmit.dataset.devAppSubmit+"/submit",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Отправлено на модерацию");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{devSubmit.disabled=false;});return;}
     const devPrice=event.target.closest("[data-dev-app-price]");
@@ -2080,6 +2083,11 @@
       event.preventDefault();const data=new FormData(form),d={app_min_price_stars:Number(data.get("app_min_price_stars")),app_commission_percent:Number(data.get("app_commission_percent")),paid_apps_enabled:data.get("paid_apps_enabled")==="on",free_apps_enabled:data.get("free_apps_enabled")==="on"};
       const button=form.querySelector("button");button.disabled=true;
       request("/admin/monetization/settings",{method:"PUT",body:JSON.stringify(d)}).then(()=>{toast("Правила монетизации сохранены");loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="developerAppEditForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form)),button=form.querySelector("button");button.disabled=true;
+      request("/developer/apps/"+form.dataset.appId,{method:"PATCH",body:JSON.stringify(d)}).then(()=>{toast("Черновик сохранён");closeModal();loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
       return;
     }
     if(form.id==="developerAppPriceForm"){

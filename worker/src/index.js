@@ -552,7 +552,7 @@ async function handleTelegramUpdate(request, env) {
       try{
         const app=await env.DB.prepare("SELECT title,created_by FROM appnest_apps WHERE id=?").bind(forwarded.data.app_id).first();
         const developerId=String(app?.created_by||"");
-        if(app&&/^\\d{5,15}$/.test(developerId)&&developerId!==String(update.message.from.id)){
+        if(app&&/^\d{5,15}$/.test(developerId)&&developerId!==String(update.message.from.id)){
           await telegramSend(env,Number(developerId),"Твоё приложение «"+app.title+"» купили за "+Number(update.message.successful_payment?.total_amount||0)+" ⭐. Покупка подтверждена сервером. Начисление после комиссии отражено в кабинете разработчика.");
         }
       }catch{console.warn("APPNEST developer purchase notification unavailable");}

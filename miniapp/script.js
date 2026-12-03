@@ -1744,6 +1744,17 @@
     const redownload=event.target.closest("[data-purchase-redownload]");
     if(redownload){downloadApp(redownload.dataset.purchaseRedownload);return;}
     if(event.target.closest("#retryPurchaseHistory")){loadPurchaseHistory();return;}
+    const saveDraftButton=event.target.closest("#saveAppDraft");
+    if(saveDraftButton){const form=saveDraftButton.closest("form");if(form)submitApp(form,{submitForReview:false});return;}
+    const cancelUploadButton=event.target.closest("#cancelAppUpload");
+    if(cancelUploadButton){
+      const id=activeUploadSessionId;activeUploadXhr?.abort();
+      if(id){try{await request("/developer/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
+      if(activeUploadStorageKey){try{localStorage.removeItem(activeUploadStorageKey);}catch{}}
+      activeUploadSessionId=null;activeUploadStorageKey=null;activeUploadXhr=null;cancelUploadButton.hidden=true;
+      const status=$("#uploadStatus");if(status)status.textContent="Загрузка отменена. Незавершённая multipart-сессия закрыта.";
+      toast("Загрузка отменена");return;
+    }
     const devUpdate=event.target.closest("[data-dev-app-update]");
     if(devUpdate){openModal('<h2>Новое обновление APK</h2><form id="updateApkForm" data-app-id="'+devUpdate.dataset.devAppUpdate+'"><label>Версия<input name="version" required></label><label>Version code<input name="version_code" type="number" min="1" required></label><label>Минимальный Android<input name="min_android"></label><label>Что нового<textarea name="release_notes"></textarea></label><label>APK<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive" required></label><progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden></p><button class="primary-button full-button" type="submit">Загрузить обновление</button></form>');return;}
     const devEdit=event.target.closest("[data-dev-app-edit]");

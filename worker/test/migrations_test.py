@@ -83,7 +83,7 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
-            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending"
+            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status"
         } <= indexes)
 
 

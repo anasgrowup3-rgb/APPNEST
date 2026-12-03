@@ -69,9 +69,25 @@ Implementation changes are committed on `feat/appnest-stable-api`; this section 
 - [x] Keep free/paid purchase entitlements and subscription checks on server-side download paths.
 - [x] Add user-scoped notifications for purchases, course payments and published app versions, including deduplication/read state.
 - [x] Track Telegram bot blocked/unblocked updates through my_chat_member.
-- [ ] Run the updated Worker and migration tests in GitHub Actions and inspect their logs.
-- [ ] Test live Telegram initData, membership matrix and bot block/unblock with disposable test identities.
+- [x] Run the updated Worker and migration tests in GitHub Actions and inspect their logs (run #745: 94/94 Worker tests, 48 Python tests; all workflow steps successful).
+- [ ] Test live Telegram initData, membership matrix and bot block/unblock with disposable test identities (the integration D1 currently has no required-channel fixtures; `BOT_TOKEN` secret binding exists but token validity has not been probed).
 - [ ] Test Android Telegram WebView, Android Chrome and regular browser on real devices.
 - [ ] Complete end-to-end user/admin interaction and security acceptance.
 
 A source-level implementation checkbox does not mean the corresponding real Telegram or device acceptance item has passed.
+
+
+### Stage 5 automated acceptance record — 2026-12-03
+
+- [x] GitHub Actions run #745 succeeded on the current Stage 5 code checkpoint.
+- [x] Worker tests: 94 passed, 0 failed.
+- [x] Python migration/frontend/security tests: 48 passed.
+- [x] Integration Worker health: D1 read-only query and R2 list passed.
+- [x] Public integration API smoke: `/categories` and `/apps` returned valid responses.
+- [x] Integration D1 schema reconciled with repository migrations 0014, 0015 and 0016; 72/72 expected application tables present; foreign-key check returned zero violations; existing user count remained 2; no user preferences or notifications were inserted.
+- [x] New-version notification SQL query passed an integration D1 EXPLAIN check and includes paid purchasers as recipients.
+- [ ] Live Telegram Bot API `getChatMember` test with disposable channel/member fixtures.
+- [ ] Real Telegram Mini App initData and bot blocked/unblocked webhook test.
+- [ ] Physical-device Telegram Android WebView and Android Chrome acceptance.
+
+Important: the current Stage 5 Worker source has not been deployed to `appnest-integration-api`. The successful Worker health/API smoke steps test the existing isolated integration Worker and its D1/R2 bindings, while Stage 5 handler behavior is covered by the CI unit/regression suite. Production Worker, production D1/R2, production Pages and `main` remain untouched.

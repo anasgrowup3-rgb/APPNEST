@@ -1157,9 +1157,11 @@ async function handle(request, env) {
     }
     if(Number(course.price_usd)>0){
       await env.DB.prepare("INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status) VALUES(?,?,'pending','unpaid') ON CONFLICT(course_id,user_id) DO NOTHING").bind(id,userId).run();
+      await notifyUser(env,userId,"course","Заявка на курс отправлена","Заявка на курс «"+clean(course.title,100)+"» ожидает подтверждения администратора.","course_enrollment",id);
       return json({success:true,enrollment:{status:"pending",payment_status:"unpaid"},message:"Для этого старого курса требуется ручное подтверждение оплаты администратором."},202);
     }
     await env.DB.prepare("INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status) VALUES(?,?,'active','paid') ON CONFLICT(course_id,user_id) DO UPDATE SET status='active',payment_status='paid',updated_at=datetime('now')").bind(id,userId).run();
+    await notifyUser(env,userId,"course","Вы записаны на курс","Запись на бесплатный курс «"+clean(course.title,100)+"» подтверждена.","course_enrollment",id);
     return json({success:true,enrollment:{status:"active",payment_status:"paid"},message:"Вы записаны на бесплатный курс."});
   }
   if(path==="/developer/creator-rewards"&&method==="GET"){

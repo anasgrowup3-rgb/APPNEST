@@ -85,6 +85,25 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app"
         } <= indexes)
 
+
+    def test_catalog_reviews_and_manual_promotions_constraints(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('reviewer','Reviewer')")
+        self.db.execute("""INSERT INTO appnest_apps(title,description,category,apk_key,apk_sha256,status,created_by)
+                           VALUES('Catalog app','Description','tools','','','published','reviewer')""")
+        app_id = self.db.execute("SELECT id FROM appnest_apps").fetchone()[0]
+        self.db.execute("INSERT INTO appnest_app_reviews(app_id,user_id,rating,review_text) VALUES(?,?,5,'Great app')", (app_id, "reviewer"))
+        review = self.db.execute("SELECT rating,status FROM appnest_app_reviews WHERE app_id=? AND user_id='reviewer'", (app_id,)).fetchone()
+        self.assertEqual(review, (5, "pending"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_app_reviews(app_id,user_id,rating) VALUES(?,?,6)", (app_id, "reviewer"))
+        self.db.execute("""INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by)
+                           VALUES(?,'home_featured',100,'2026-12-01 00:00:00','2026-12-10 00:00:00','reviewer')""", (app_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by)
+                               VALUES(?,'top',100,'2026-12-10 00:00:00','2026-12-01 00:00:00','reviewer')""", (app_id,))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_worker_compatibility_tables_and_default_categories(self):
         self.apply_all()
         categories = {row[0] for row in self.db.execute("SELECT slug FROM appnest_categories")}

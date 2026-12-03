@@ -957,7 +957,7 @@
       const [apps,promotions,plans,summary,rewards,earnings]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards"),request("/developer/earnings")]);
       host.hidden=false;
       const developerAppsHost=$("#developerAppsList");
-      if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button><button data-dev-app-edit="'+a.id+'" data-title="'+escapeHTML(a.title)+'" data-description="'+escapeHTML(a.description||"")+'" data-category="'+escapeHTML(a.category||"")+'" data-developer="'+escapeHTML(a.developer||"")+'">Изменить</button>':'')+'<button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
+      if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button><button data-dev-app-edit="'+a.id+'" data-title="'+escapeHTML(a.title)+'" data-description="'+escapeHTML(a.description||"")+'" data-category="'+escapeHTML(a.category||"")+'" data-developer="'+escapeHTML(a.developer||"")+'">Изменить</button>':'')+'<button data-dev-app-update="'+a.id+'">Обновить APK</button><button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
       const earningTotals=earnings.totals||{};
       if(developerAppsHost)developerAppsHost.insertAdjacentHTML("afterbegin",'<div class="admin-metric-grid"><p>Продажи: <strong>'+Number(earningTotals.purchases||0)+'</strong></p><p>Начислено: <strong>'+Number(earningTotals.developer_net_stars||0)+' ⭐</strong></p><p>Комиссия APPNEST: <strong>'+Number(earningTotals.platform_fee_stars||0)+' ⭐</strong></p><p>Выплаты: <strong>Ожидают ручной обработки</strong></p></div>');
       const select=$("#developerAppSelect");
@@ -1375,12 +1375,13 @@
         <progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden>Подготовка загрузки</p>
         <button type="button" class="secondary-button full-button" id="previewNewApp">Предпросмотр</button>
         <button type="button" class="secondary-button full-button" id="cancelAppUpload" hidden>Отменить загрузку</button>
-        <button class="primary-button full-button" type="submit">Сохранить черновик и отправить на проверку</button>
+        <button type="button" class="secondary-button full-button" id="saveAppDraft">Сохранить черновик</button>
+        <button class="primary-button full-button" type="submit">Отправить на проверку</button>
       </form>
     `);
   }
 
-  async function submitApp(form) {
+  async function submitApp(form, options = {}) {
     const data=new FormData(form),apk=data.get("apk"),icon=data.get("icon"),banner=data.get("banner"),screens=[...(data.getAll("screenshots")||[])].filter(x=>x instanceof File&&x.size);
     const button=form.querySelector('button[type="submit"]');if(button)button.disabled=true;
     const status=$("#uploadStatus");if(status)status.hidden=false;
@@ -1408,11 +1409,12 @@
         if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);
         form.dataset.mediaIndex=String(next+1);
       }
-      if(!form.dataset.submitted){
+      if(options.submitForReview!==false&&!form.dataset.submitted){
         await request("/developer/apps/"+appId+"/submit",{method:"POST",body:JSON.stringify({})});
         form.dataset.submitted="1";
       }
-      closeModal();toast("Черновик отправлен на модерацию. Публикация появится после проверки.");
+      closeModal();
+      toast(options.submitForReview===false?"Черновик сохранён. Его можно отредактировать и отправить позже.":"Черновик отправлен на модерацию. Публикация появится после проверки.");
       await loadApps();await loadAdmin();
     }catch(error){
       if(status)status.textContent="Ошибка: "+error.message+" · Повторите загрузку — завершённые этапы будут пропущены";
@@ -1728,6 +1730,8 @@
     const redownload=event.target.closest("[data-purchase-redownload]");
     if(redownload){downloadApp(redownload.dataset.purchaseRedownload);return;}
     if(event.target.closest("#retryPurchaseHistory")){loadPurchaseHistory();return;}
+    const devUpdate=event.target.closest("[data-dev-app-update]");
+    if(devUpdate){openModal('<h2>Новое обновление APK</h2><form id="updateApkForm" data-app-id="'+devUpdate.dataset.devAppUpdate+'"><label>Версия<input name="version" required></label><label>Version code<input name="version_code" type="number" min="1" required></label><label>Минимальный Android<input name="min_android"></label><label>Что нового<textarea name="release_notes"></textarea></label><label>APK<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive" required></label><progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden></p><button class="primary-button full-button" type="submit">Загрузить обновление</button></form>');return;}
     const devEdit=event.target.closest("[data-dev-app-edit]");
     if(devEdit){openModal('<h2>Редактировать черновик</h2><form id="developerAppEditForm" data-app-id="'+devEdit.dataset.devAppEdit+'"><label>Название<input name="title" maxlength="100" required value="'+escapeHTML(devEdit.dataset.title||"")+'"></label><label>Описание<textarea name="description" maxlength="5000" required>'+escapeHTML(devEdit.dataset.description||"")+'</textarea></label><label>Разработчик<input name="developer" maxlength="120" value="'+escapeHTML(devEdit.dataset.developer||"")+'"></label><label>Категория<input name="category" maxlength="80" required value="'+escapeHTML(devEdit.dataset.category||"")+'"></label><button class="primary-button full-button">Сохранить черновик</button></form>');return;}
     const devSubmit=event.target.closest("[data-dev-app-submit]");
@@ -1971,6 +1975,7 @@
     toast("Загрузка отменена");
   });
   $("#developerAddAppButton")?.addEventListener("click",adminAddAppForm);
+  $("#saveAppDraft")?.addEventListener("click",()=>{const form=$("#addAppForm");if(form)submitApp(form,{submitForReview:false});});
 
   document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});
 

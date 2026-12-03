@@ -1044,10 +1044,11 @@
     $("#notificationsEmpty") && ($("#notificationsEmpty").hidden = items.length > 0);
 
     element.innerHTML = items.map(item => `
-      <article class="notification-item">
+      <article class="notification-item ${Number(item.is_read) ? "is-read" : "is-unread"}">
         <h3>${escapeHTML(item.title || "Обновление")}</h3>
         <p>${escapeHTML(item.message || "")}</p>
         <small>${item.created_at ? new Date(item.created_at).toLocaleString() : ""}</small>
+        ${item.user_specific && !Number(item.is_read) ? `<button type="button" class="text-button" data-notification-read="${Number(item.id)}">Отметить прочитанным</button>` : ""}
       </article>
     `).join("");
   }
@@ -1902,6 +1903,8 @@
     if(categoryEdit){const title=prompt("Название категории",categoryEdit.dataset.title);if(title)request("/admin/categories/"+categoryEdit.dataset.categoryEdit,{method:"PATCH",body:JSON.stringify({title,icon:categoryEdit.dataset.icon})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const categoryDelete=event.target.closest("[data-category-delete]");
     if(categoryDelete){if(confirm("Удалить категорию?"))request("/admin/categories/"+categoryDelete.dataset.categoryDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    const notificationRead=event.target.closest("[data-notification-read]");
+    if(notificationRead){notificationRead.disabled=true;request("/notifications/"+notificationRead.dataset.notificationRead+"/read",{method:"POST",body:JSON.stringify({})}).then(loadProfileData).catch(e=>{notificationRead.disabled=false;toast(e.message);});return;}
     const channelDelete=event.target.closest("[data-channel-delete]");
     if(channelDelete){if(confirm("Удалить канал из обязательных?"))request("/admin/channels/"+channelDelete.dataset.channelDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const adEdit=event.target.closest("[data-ad-edit]");

@@ -14,7 +14,7 @@ Branch: `feat/appnest-stable-api`
 - Existing media uploads and version history were retained.
 
 ### Paid apps and Telegram Stars
-- Each app has `distribution_mode` and `price_stars`; free is 0 Stars, paid prices are whole Stars.
+- Each app has `distribution_mode` and `price_stars`; free is 0 Stars, paid prices are whole Stars. Paid listings must include an Android APK; an invoice is not created until the published app has an APK.
 - Admin settings persist minimum paid-app price (default 50 Stars), APPNEST percentage commission (default 15%), optional fixed commission (disabled by default), and free/paid publication switches.
 - Percentage commission is rounded to the nearest whole Star; an enabled fixed fee is added, capped at the purchase amount, and snapshotted per purchase. Each purchase stores gross price, platform fee, developer net, XTR currency, invoice payload, Telegram charge ID, provider charge ID, buyer terms acceptance and status.
 - Developer price changes are stored in an immutable price-history table and do not alter prior purchase receipts.

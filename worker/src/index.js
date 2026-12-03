@@ -1252,15 +1252,17 @@ async function handle(request, env) {
     }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
-      const [products,promotionProducts,payments,promotionPayments,totals]=await Promise.all([
+      const [products,promotionProducts,payments,promotionPayments,appPurchases,appTotals,totals]=await Promise.all([
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments)").first()
+        env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_app_purchases)").first()
       ]);
       const totalOrders=Number(totals?.orders||0),totalStars=Number(totals?.stars||0),buyers=Number(totals?.buyers||0);
-      return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,50),totals:{orders:totalOrders,stars:totalStars,buyers}});
+      return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[]),...(appPurchases.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,100),app_totals:appTotals||{orders:0,stars:0,buyers:0},totals:{orders:totalOrders,stars:totalStars,buyers}});
     }
     if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){
       const key=clean(path.split("/")[4],24),b=await readJson(request),stars=Number(b.price_stars),active=typeof b.active==="boolean"?b.active:null;
@@ -1275,24 +1277,28 @@ async function handle(request, env) {
     }
     if(path.startsWith("/admin/payments/")&&path.endsWith("/refund")&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
-      const paymentRef=path.split("/")[3],promotionPayment=paymentRef.startsWith("promo-"),id=Number(promotionPayment?paymentRef.slice(6):paymentRef);
+      const paymentRef=path.split("/")[3],appPayment=paymentRef.startsWith("app-"),promotionPayment=paymentRef.startsWith("promo-"),id=Number(appPayment?paymentRef.slice(4):promotionPayment?paymentRef.slice(6):paymentRef);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный платёж",400);
-      const payment=promotionPayment
-        ? await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key,promotion_id FROM appnest_promotion_payments WHERE id=?").bind(id).first()
-        : await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key FROM appnest_pro_payments WHERE id=?").bind(id).first();
+      const payment=appPayment
+        ? await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,app_id FROM appnest_app_purchases WHERE id=?").bind(id).first()
+        : promotionPayment
+          ? await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key,promotion_id FROM appnest_promotion_payments WHERE id=?").bind(id).first()
+          : await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key FROM appnest_pro_payments WHERE id=?").bind(id).first();
       if(!payment)return fail("Платёж не найден",404);
       if(payment.status!=="paid"||!payment.telegram_charge_id)return fail("Возврат доступен только для подтверждённого платежа",409);
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/refundStarPayment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user_id:Number(payment.user_id),telegram_payment_charge_id:payment.telegram_charge_id})});
       const data=await response.json().catch(()=>({}));
       if(!response.ok||!data.ok)return fail("Telegram не подтвердил возврат. Проверьте платёж и повторите позже.",502);
-      if(promotionPayment){
+      if(appPayment){
+        await env.DB.prepare("UPDATE appnest_app_purchases SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+      }else if(promotionPayment){
         await env.DB.prepare("UPDATE appnest_promotion_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
         await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='refunded',status='rejected',ends_at=datetime('now'),updated_at=datetime('now') WHERE id=?").bind(payment.promotion_id).run();
       }else{
         await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
         await rebuildStarEntitlements(env,payment.user_id);
       }
-      await audit(env,userId,"payment.stars.refund",String(id),promotionPayment?"promotion":"pro");
+      await audit(env,userId,"payment.stars.refund",String(id),appPayment?"app_purchase":promotionPayment?"promotion":"pro");
       return json({success:true,refunded:true});
     }
     if(path==="/admin/growth/overview"&&method==="GET"){

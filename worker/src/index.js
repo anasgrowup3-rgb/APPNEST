@@ -690,12 +690,13 @@ async function handle(request, env) {
       }
       const appOrder=await env.DB.prepare("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
       if(appOrder){
-        if(String(appOrder.user_id)!==tgId||Number(appOrder.amount_stars)!==Number(payment.total_amount))return fail("Paid app receipt does not match the order",409);
-        const sameReceipt=appOrder.status==="paid"&&appOrder.telegram_charge_id===String(payment.telegram_payment_charge_id);
+        const chargeId=clean(payment.telegram_payment_charge_id,200);
+        if(payment.currency!=="XTR"||!chargeId||String(appOrder.user_id)!==tgId||Number(appOrder.amount_stars)!==Number(payment.total_amount))return fail("Paid app receipt does not match the order",409);
+        const sameReceipt=appOrder.status==="paid"&&appOrder.telegram_charge_id===chargeId;
         if(appOrder.status==="paid"&&!sameReceipt)return fail("Paid app charge ID does not match",409);
         if(!["pending","cancelled"].includes(appOrder.status)&&!sameReceipt)return fail("Paid app order is not pending",409);
         if(!sameReceipt){
-          const claimed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status IN ('pending','cancelled') AND amount_stars=?").bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),appOrder.id,tgId,Number(payment.total_amount)).run();
+          const claimed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status IN ('pending','cancelled') AND amount_stars=?").bind(chargeId,clean(payment.provider_payment_charge_id,200),appOrder.id,tgId,Number(payment.total_amount)).run();
           if(!claimed.meta?.changes)return fail("Paid app order was already processed",409);
         }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();

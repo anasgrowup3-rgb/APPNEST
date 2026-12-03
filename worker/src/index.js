@@ -1208,7 +1208,8 @@ async function handle(request, env) {
   }
   if (path === "/subscription/status" && method === "GET") return json({success:true,...await subscriptionCheck(env,userId)});
   if (path.startsWith("/admin/")) {
-    if(!session.isAdmin) return fail("Недостаточно прав",403);
+    const developerRoute=!session.isAdmin&&(path==="/admin/uploads"||path.startsWith("/admin/uploads/")||path==="/admin/apps/catalog"||/^\/admin\/apps\/\d+$/.test(path));
+    if(!session.isAdmin&&!developerRoute) return fail("Недостаточно прав",403);
     const admin = session;
     if(path==="/admin/analytics/overview"&&method==="GET"){
       const safeFirst=async(sql)=>{try{return await env.DB.prepare(sql).first()||{};}catch{return {};}};
@@ -1470,8 +1471,8 @@ async function handle(request, env) {
       if(isImage && size>10*1024*1024) return fail("Изображение превышает 10 МБ",413);
       if(appId && (!Number.isSafeInteger(appId)||appId<1)) return fail("Некорректный app_id");
       if(appId){
-        const app=await env.DB.prepare("SELECT id,version_code FROM appnest_apps WHERE id=?").bind(appId).first();
-        if(!app) return fail("Приложение не найдено",404);
+        const app=await env.DB.prepare("SELECT id,version_code,created_by FROM appnest_apps WHERE id=?").bind(appId).first();
+        if(!app||(!session.isAdmin&&String(app.created_by)!==String(userId))) return fail("Приложение не найдено среди ваших",404);
         if(isApk&&meta.version_code<=Number(app.version_code||0)) return fail("version_code должен быть больше текущей версии",409);
       }
       const key=(isApk?"apk/":"media/")+crypto.randomUUID()+(isApk?".apk":mime==="image/png"?".png":mime==="image/webp"?".webp":".jpg");
@@ -1519,8 +1520,8 @@ async function handle(request, env) {
       }
       if(meta.kind!=="apk"&&!session.app_id) return fail("Для медиафайла нужен app_id");
       if(session.app_id){
-        const existing=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=?").bind(session.app_id).first();
-        if(!existing) return fail("Приложение не найдено",404);
+        const existing=await env.DB.prepare("SELECT id,created_by FROM appnest_apps WHERE id=?").bind(session.app_id).first();
+        if(!existing||(!session.isAdmin&&String(existing.created_by)!==String(userId))) return fail("Приложение не найдено среди ваших",404);
       }
       const {results:parts=[]}=await env.DB.prepare("SELECT part_number,etag,size_bytes FROM appnest_upload_parts WHERE upload_id=? ORDER BY part_number").bind(id).all();
       const total=parts.reduce((n,p)=>n+p.size_bytes,0);
@@ -1548,7 +1549,8 @@ async function handle(request, env) {
           if(!known) await env.DB.prepare("INSERT INTO appnest_app_versions(app_id,version,version_code,min_android,size_bytes,apk_key,sha256,release_notes) VALUES(?,?,?,?,?,?,?,?)").bind(session.app_id,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,meta.release_notes).run();
           await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,session.app_id).run();
         } else {
-          const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80);
+          const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80),distributionMode=data.distribution_mode==="paid"?"paid":"free",priceStars=distributionMode==="paid"?Number(data.price_stars):0;
+          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&priceStars<50))return fail("Цена платного приложения должна быть от 50 до 100000 Stars");
           if(!title||!description||!category){ await env.FILES.delete(session.object_key); return fail("Для нового приложения нужны title, description и category"); }
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();
           if(existingApp) session.app_id=existingApp.id;
@@ -1557,7 +1559,7 @@ async function handle(request, env) {
             const iosUrl=clean(data.ios_url,1000),webUrl=clean(data.web_url,1000);
             if(platforms.includes("ios")&&iosUrl&&!validHttpUrl(iosUrl))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
             if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите HTTPS-ссылку");
-            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40)).run();
+            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40),distributionMode,priceStars).run();
             session.app_id=ins.meta.last_row_id;
           }
           await env.DB.prepare("UPDATE appnest_upload_sessions SET app_id=? WHERE id=?").bind(session.app_id,id).run();
@@ -1996,11 +1998,14 @@ async function handle(request, env) {
       if(platforms.includes("android"))return fail("Для Android-загрузки используйте форму APK. iOS/Web можно добавить отдельно.");
       if(platforms.includes("ios")&&iosUrl&&!validHttpUrl(iosUrl))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
       if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите корректную HTTPS-ссылку");
-      const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?)")
-        .bind(title,description,developer,category,version,"published",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40)).run();
+      const mode=b.distribution_mode==="paid"?"paid":"free",price=mode==="paid"?Number(b.price_stars):0;
+      if(!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&(price<50||b.terms_accepted!==true)))return fail("Для платной публикации укажите цену от 50 Stars и подтвердите условия продажи");
+      const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?,?,?)")
+        .bind(title,description,developer,category,version,"draft",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40),mode,price).run();
       const id=inserted.meta.last_row_id;
-      await audit(env,userId,"app.create",String(id),"platforms="+platforms.join(","));
-      return json({success:true,id,platforms},201);
+      if(mode==="paid")await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,'free',0,'paid',?)").bind(id,userId,price).run();
+      await audit(env,userId,"app.create",String(id),"platforms="+platforms.join(",")+"; mode="+mode);
+      return json({success:true,id,platforms,status:"draft",distribution_mode:mode,price_stars:price},201);
     }
     if (path === "/admin/apps" && method === "POST") {
       const form=await request.formData(); const title=clean(form.get("title"),100), description=clean(form.get("description"),5000), developer=clean(form.get("developer"),120), category=clean(form.get("category"),80), version=clean(form.get("version"),40), minAndroid=clean(form.get("min_android"),40);
@@ -2037,6 +2042,9 @@ async function handle(request, env) {
       const id=Number(path.split("/")[3]);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const body=await readJson(request);
+      const ownedApp=await env.DB.prepare("SELECT id,created_by FROM appnest_apps WHERE id=?").bind(id).first();
+      if(!ownedApp||(!session.isAdmin&&String(ownedApp.created_by)!==String(userId)))return fail("Приложение не найдено среди ваших",404);
+      if(!session.isAdmin&&body.status!==undefined)return fail("Разработчик не может самостоятельно публиковать приложение",403);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",ios_url:"ios_url",ios_version:"ios_version",web_url:"web_url",web_version:"web_version"};
       const sets=[],values=[];
       for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:500); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); if(["ios_url","web_url"].includes(key)&&value&&!validHttpUrl(value)) return fail("Ссылка "+key+" должна быть корректным HTTPS/HTTP URL"); sets.push(col+"=?"); values.push(value); }

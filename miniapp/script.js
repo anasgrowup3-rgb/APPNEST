@@ -1128,7 +1128,7 @@
     const appsList = $("#adminAppsList");
     if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `
       <article class="app-card admin-app-row">
-        <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
+        <div class="app-card-info"><h3>${escapeHTML(app.title)}</h3><p>${escapeHTML(app.category)} · v${escapeHTML(app.version)} · ${escapeHTML(app.status)} · ${app.distribution_mode==="paid"?"⭐ "+Number(app.price_stars||0):"Бесплатно"}</p><small>${Number(app.downloads)||0} скачиваний</small></div>
         <div class="admin-actions">
           <button data-app-status="${app.id}" data-status="${app.status==="published"?"archived":"published"}">${app.status==="published"?"Снять с публикации":app.status==="pending_review"?"Одобрить":"Опубликовать"}</button>
           ${app.status==="pending_review"?`<button data-app-status="${app.id}" data-status="rejected">Отклонить</button>`:""}

@@ -40,3 +40,7 @@ These items are deliberately **not marked complete** until tested against real c
 - Security checks using dedicated test identities, including non-admin route rejection and cross-user session isolation.
 
 No production deployment, production database changes, production R2 writes, real payment, merge to `main`, or device acceptance is claimed by this checkpoint.
+
+## Regression follow-up
+
+The first CI run caught two static contract expectations (webhook update list and explicit notification route recognition); those checks were updated to the new behavior. A subsequent syntax run caught and corrected a temporarily missing favorites-route guard. The latest source parses successfully in the Worker, Mini App and Worker test files. The next GitHub Actions result remains the authority for the full automated suite.

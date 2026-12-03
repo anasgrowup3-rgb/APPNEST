@@ -1113,7 +1113,7 @@
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
     const reviewsData = result.reviews || { reviews: [] };
     const manualPromotionsData = result.manualPromotions || { promotions: [] };
-    const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1,free_apps_enabled:1};
+    const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:0,fixed_fee_stars:0,paid_apps_enabled:1,free_apps_enabled:1};
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -1296,9 +1296,11 @@
   <form id="monetizationSettingsForm">
     <label>Минимальная цена приложения (Stars)<input name="app_min_price_stars" type="number" min="1" max="100000" step="1" value="${Number(monetizationSettings.app_min_price_stars||50)}" required></label>
     <label>Комиссия APPNEST (%)<input name="app_commission_percent" type="number" min="0" max="50" step="1" value="${Number(monetizationSettings.app_commission_percent??15)}" required></label>
+    <label class="setting-row"><input name="fixed_fee_enabled" type="checkbox" ${Number(monetizationSettings.fixed_fee_enabled)===1?"checked":""}> Включить фиксированную комиссию</label>
+    <label>Фиксированная комиссия (Stars)<input name="fixed_fee_stars" type="number" min="0" max="100000" step="1" value="${Number(monetizationSettings.fixed_fee_stars||0)}" required></label>
     <label class="setting-row"><input name="paid_apps_enabled" type="checkbox" ${Number(monetizationSettings.paid_apps_enabled)===1?"checked":""}> Разрешить платные приложения</label>
     <label class="setting-row"><input name="free_apps_enabled" type="checkbox" ${Number(monetizationSettings.free_apps_enabled)===1?"checked":""}> Разрешить бесплатные публикации</label>
-    <p>Комиссия округляется до ближайшего целого Stars. Остаток учитывается как задолженность разработчику; автоматическая выплата не заявляется.</p>
+    <p>Процентная комиссия округляется до ближайшего целого Stars; при включении к ней добавляется фиксированная комиссия. Остаток учитывается как задолженность разработчику; автоматическая выплата не заявляется.</p>
     <button class="primary-button">Сохранить правила монетизации</button>
   </form>
   <hr>
@@ -2121,7 +2123,7 @@
         .catch(e=>{toast(e.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;});
     }
     if(form.id==="monetizationSettingsForm"){
-      event.preventDefault();const data=new FormData(form),d={app_min_price_stars:Number(data.get("app_min_price_stars")),app_commission_percent:Number(data.get("app_commission_percent")),paid_apps_enabled:data.get("paid_apps_enabled")==="on",free_apps_enabled:data.get("free_apps_enabled")==="on"};
+      event.preventDefault();const data=new FormData(form),d={app_min_price_stars:Number(data.get("app_min_price_stars")),app_commission_percent:Number(data.get("app_commission_percent")),fixed_fee_enabled:data.get("fixed_fee_enabled")==="on",fixed_fee_stars:Number(data.get("fixed_fee_stars")||0),paid_apps_enabled:data.get("paid_apps_enabled")==="on",free_apps_enabled:data.get("free_apps_enabled")==="on"};
       const button=form.querySelector("button");button.disabled=true;
       request("/admin/monetization/settings",{method:"PUT",body:JSON.stringify(d)}).then(()=>{toast("Правила монетизации сохранены");loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
       return;

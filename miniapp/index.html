@@ -253,7 +253,9 @@
         <section class="settings-section developer-workspace" id="developerWorkspace" hidden>
           <span class="eyebrow">FOR APP CREATORS</span>
           <h3>Инструменты разработчика</h3>
-          <p>Продвигай опубликованные приложения и смотри расширенную статистику.</p>
+          <p>Публикуй приложения, управляй ценами и смотри статистику.</p>
+          <button type="button" class="primary-button full-button" id="developerAddAppButton">＋ Опубликовать приложение</button>
+          <div id="developerAppsList" class="developer-request-list" aria-live="polite">Загрузка твоих приложений…</div>
           <form id="developerPromotionForm">
             <label>Моё приложение<select name="app_id" id="developerAppSelect" required><option value="">Загрузка…</option></select></label>
             <label>Место размещения<select name="placement"><option value="featured">Главная подборка — $10 / 7 дней или $30 / 30 дней</option><option value="category_top">Топ категории — $5 / 7 дней или $15 / 30 дней</option></select></label>

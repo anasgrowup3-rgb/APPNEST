@@ -44,3 +44,6 @@ CREATE TABLE IF NOT EXISTS appnest_monetization_settings (
 );
 INSERT OR IGNORE INTO appnest_monetization_settings(id,app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled)
 VALUES(1,50,15,1,1);
+
+ALTER TABLE appnest_app_versions ADD COLUMN status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('pending','published','archived','rejected'));
+CREATE INDEX IF NOT EXISTS idx_app_versions_status ON appnest_app_versions(app_id,status,version_code DESC);

@@ -650,9 +650,9 @@ async function handle(request, env) {
         if(String(appOrder.user_id)!==tgId||Number(appOrder.amount_stars)!==Number(payment.total_amount))return fail("Paid app receipt does not match the order",409);
         const sameReceipt=appOrder.status==="paid"&&appOrder.telegram_charge_id===String(payment.telegram_payment_charge_id);
         if(appOrder.status==="paid"&&!sameReceipt)return fail("Paid app charge ID does not match",409);
-        if(appOrder.status!=="pending"&&!sameReceipt)return fail("Paid app order is not pending",409);
+        if(!["pending","cancelled"].includes(appOrder.status)&&!sameReceipt)return fail("Paid app order is not pending",409);
         if(!sameReceipt){
-          const claimed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?").bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),appOrder.id,tgId,Number(payment.total_amount)).run();
+          const claimed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status IN ('pending','cancelled') AND amount_stars=?").bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),appOrder.id,tgId,Number(payment.total_amount)).run();
           if(!claimed.meta?.changes)return fail("Paid app order was already processed",409);
         }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
@@ -776,6 +776,11 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path.startsWith("/apps/")&&path.endsWith("/purchase-cancel")&&method==="POST"){
+    const appId=Number(path.split("/")[2]);
+    const changed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='cancelled' WHERE app_id=? AND user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(appId,userId).run();
+    return json({success:true,cancelled:Number(changed.meta?.changes||0)>0});
+  }
   if(path.startsWith("/apps/")&&path.endsWith("/purchase-status")&&method==="GET"){
     const appId=Number(path.split("/")[2]);
     const purchase=await env.DB.prepare("SELECT id,amount_stars,status,paid_at,refunded_at FROM appnest_app_purchases WHERE app_id=? AND user_id=? ORDER BY id DESC LIMIT 1").bind(appId,userId).first();

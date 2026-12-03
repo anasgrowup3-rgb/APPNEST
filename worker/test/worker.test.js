@@ -1200,3 +1200,60 @@ test("authenticated users can release an unpaid Stars invoice after cancelling c
   assert.equal(response.status,200);
   assert.equal((await response.json()).cancelled,true);
 });
+
+test("paid APK download endpoints deny access until a server-confirmed purchase exists", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,apk_key,distribution_mode,price_stars FROM appnest_apps"))return{bind:()=>({first:async()=>({id:1,apk_key:"apk/private.apk",distribution_mode:"paid",price_stars:80})})};
+    if(sql.includes("FROM appnest_app_purchases"))return{bind:()=>({first:async()=>null,all:async()=>({results:[]}),run:async()=>({meta:{changes:0}})})};
+    return base(sql);
+  };
+  const ticket=await call("/apps/1/download-ticket",{method:"POST",initData:signedInitData(424242),body:{},environment});
+  assert.equal(ticket.status,402);
+  assert.equal((await ticket.json()).payment_required,true);
+  const direct=await call("/apps/1/download",{method:"POST",initData:signedInitData(424242),body:{},environment});
+  assert.equal(direct.status,402);
+});
+
+test("paid app Stars pre-checkout validates the exact buyer, XTR amount and pending invoice", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_pro_payments WHERE invoice_payload"))return{bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT id FROM appnest_app_purchases WHERE invoice_payload"))return{bind:(payload,user,cur,amount)=>({first:async()=>payload==="appnest:app:1:unique"&&user==="424242"&&cur==="XTR"&&amount===80?{id:12}:null})};
+    return base(sql);
+  };
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"app-q",from:{id:424242},invoice_payload:"appnest:app:1:unique",currency:"XTR",total_amount:80}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ok,true);
+});
+
+test("paid app successful_payment creates one entitlement receipt and ignores webhook retries", async () => {
+  const environment=env(),state={status:"pending",charge:null,seen:false};
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:126}:null;
+      if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return null;
+      if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return null;
+      if(sql.includes("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases"))return{id:12,app_id:1,user_id:"424242",amount_stars:80,status:state.status,telegram_charge_id:state.charge};
+      return null;
+    },
+    run:async()=>{
+      if(sql.startsWith("UPDATE appnest_app_purchases SET status='paid'")){state.status="paid";state.charge=args[0];}
+      if(sql.startsWith("INSERT OR IGNORE INTO appnest_payment_webhook_updates"))state.seen=true;
+      return{meta:{changes:1,last_row_id:12}};
+    },
+    all:async()=>({results:[]})
+  })});
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:126,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:app:1:unique",currency:"XTR",total_amount:80,telegram_payment_charge_id:"app-charge-1",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const first=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(first.status,200);
+  assert.equal((await first.json()).app_purchase,true);
+  assert.equal(state.status,"paid");
+  const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal((await retry.json()).duplicate,true);
+});

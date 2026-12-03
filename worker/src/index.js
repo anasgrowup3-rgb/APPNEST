@@ -19,13 +19,17 @@ async function hmac(key, data) {
   return new Uint8Array(await crypto.subtle.sign("HMAC", imported, data));
 }
 async function verifyTelegram(initData, token, maxAge = 86400) {
-  if (!initData || !token || initData.length > 8192) return null;
+  if (typeof initData !== "string" || !initData || typeof token !== "string" || !token || initData.length > 8192) return null;
+  const ageLimit = Number(maxAge);
+  if (!Number.isSafeInteger(ageLimit) || ageLimit < 60 || ageLimit > 86400) return null;
   const params = new URLSearchParams(initData);
+  const seen = new Set();
+  for (const [key] of params) { if (seen.has(key)) return null; seen.add(key); }
   const hash = params.get("hash");
   const authDate = Number(params.get("auth_date"));
-  if (!hash || !/^[a-f0-9]{64}$/i.test(hash) || !Number.isInteger(authDate)) return null;
+  if (!hash || !/^[a-f0-9]{64}$/i.test(hash) || !Number.isSafeInteger(authDate) || authDate <= 0) return null;
   const now = Math.floor(Date.now() / 1000);
-  if (authDate > now + 60 || now - authDate > maxAge) return null;
+  if (authDate > now + 30 || now - authDate > ageLimit) return null;
   params.delete("hash");
   const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k,v]) => `${k}=${v}`).join("\n");
   const secret = await hmac(encoder.encode("WebAppData"), encoder.encode(token));
@@ -33,8 +37,9 @@ async function verifyTelegram(initData, token, maxAge = 86400) {
   if (!constantTimeEqual(expected, hash.toLowerCase())) return null;
   try {
     const user = JSON.parse(params.get("user") || "null");
-    if (!user || !Number.isSafeInteger(Number(user.id))) return null;
-    return { id: String(user.id), username: clean(user.username, 64), first_name: clean(user.first_name, 128), last_name: clean(user.last_name, 128), photo_url: clean(user.photo_url, 1024) };
+    const telegramId = Number(user?.id);
+    if (!user || !Number.isSafeInteger(telegramId) || telegramId <= 0) return null;
+    return { id: String(telegramId), username: clean(user.username, 64), first_name: clean(user.first_name, 128), last_name: clean(user.last_name, 128), photo_url: clean(user.photo_url, 1024) };
   } catch { return null; }
 }
 
@@ -207,6 +212,19 @@ async function adminAuth(request, env) {
 }
 async function audit(env, actor, action, target, details = "") {
   await env.DB.prepare("INSERT INTO appnest_admin_audit (actor_id, action, target, details) VALUES (?, ?, ?, ?)").bind(actor, action, target, clean(details, 1000)).run();
+}
+async function notifyUser(env, userId, kind, title, message, referenceType = "", referenceId = "") {
+  const uid=String(userId||""); if(!uid||!["version","purchase","course","system"].includes(kind))return;
+  const refType=clean(referenceType,40),refId=clean(String(referenceId||""),100);
+  const dedupe=refType&&refId?`${kind}:${refType}:${refId}:${uid}`:`${kind}:${crypto.randomUUID()}:${uid}`;
+  await env.DB.prepare("INSERT OR IGNORE INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key) VALUES(?,?,?,?,?,?,?)")
+    .bind(uid,kind,clean(title,120),clean(message,2000),refType,refId,dedupe).run();
+}
+async function notifyAppAudience(env, appId, versionId, title, version) {
+  await env.DB.prepare(`INSERT OR IGNORE INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
+    SELECT audience.user_id,'version',?,?, 'app', ?, 'app-version:'||?||':'||audience.user_id
+    FROM (SELECT user_id FROM appnest_downloads WHERE app_id=? UNION SELECT user_id FROM appnest_favorites WHERE app_id=?) audience`)
+    .bind("Доступно обновление: "+clean(title,100),"Опубликована новая версия "+clean(version,40)+". Открой APPNEST, чтобы посмотреть историю версий.",String(versionId),String(versionId),appId,appId).run();
 }
 async function subscriptionCheck(env, userId) {
   const { results = [] } = await env.DB.prepare("SELECT chat_id, title, invite_url FROM appnest_required_channels WHERE enabled=1").all();
@@ -438,7 +456,7 @@ async function ensureTelegramWebhook(env) {
   await telegramApi(env, "setWebhook", {
     url: TELEGRAM_WEBHOOK_URL,
     secret_token: secret,
-    allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member"],
+    allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member", "my_chat_member"],
     drop_pending_updates: false,
     max_connections: 40
   });
@@ -560,6 +578,18 @@ async function handleTelegramUpdate(request, env) {
     return json({ success: true, payment_forwarded: !!forwarded.data?.success });
   }
 
+  if (update.my_chat_member) {
+    const change=update.my_chat_member,chat=change.chat||{},userId=String(chat.id||"");
+    if(chat.type==="private"&&/^\\d{1,20}$/.test(userId)){
+      const status=change.new_chat_member?.status;
+      const blocked=["kicked","left"].includes(status)?1:["member","administrator"].includes(status)?0:null;
+      if(blocked!==null){
+        await env.DB.prepare("INSERT INTO users(telegram_id,first_name) VALUES(?,?) ON CONFLICT(telegram_id) DO NOTHING").bind(userId,"Telegram user").run();
+        await env.DB.prepare("INSERT INTO appnest_user_preferences(user_id,telegram_blocked) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET telegram_blocked=excluded.telegram_blocked,updated_at=datetime('now')").bind(userId,blocked).run();
+      }
+    }
+    return json({success:true,bot_access_updated:true});
+  }
   if (update.chat_member) {
     const forwarded = await signedInternalTelegramEvent(env, "/telegram/sponsors-webhook", update);
     if (!forwarded.response.ok) throw new Error("Could not process Telegram channel membership update");
@@ -692,6 +722,7 @@ async function handle(request, env) {
         await env.DB.prepare("UPDATE appnest_course_enrollments SET status='active',payment_status='paid',reviewed_by=NULL,updated_at=datetime('now') WHERE id=? AND user_id=?")
           .bind(courseOrder.enrollment_id,tgId).run();
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+        await notifyUser(env,tgId,"course","Оплата курса подтверждена","Оплата курса подтверждена. Доступ к материалам открыт.","course",courseOrder.course_id);
         await audit(env,tgId,"course.stars.success",String(courseOrder.course_id),String(payment.total_amount)+" XTR");
         return json({success:true,activated:true,course:true});
       }
@@ -707,6 +738,8 @@ async function handle(request, env) {
           if(!claimed.meta?.changes)return fail("Paid app order was already processed",409);
         }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+        const purchasedApp=await env.DB.prepare("SELECT title FROM appnest_apps WHERE id=?").bind(appOrder.app_id).first();
+        await notifyUser(env,tgId,"purchase","Покупка подтверждена","Покупка приложения «"+clean(purchasedApp?.title,100)+"» подтверждена. Теперь оно доступно в разделе покупок.","app",appOrder.app_id);
         await audit(env,tgId,"app.purchase.success",String(appOrder.app_id),String(payment.total_amount)+" XTR");
         return json({success:true,activated:true,app_purchase:true,app_id:appOrder.app_id});
       }
@@ -749,6 +782,7 @@ async function handle(request, env) {
     await env.DB.prepare("INSERT INTO appnest_pro_entitlements(user_id,product_key,source,payment_id,status,starts_at,ends_at) VALUES(?,(SELECT product_key FROM appnest_pro_payments WHERE id=?),'stars',?,'active',?,?)")
       .bind(tgId,order.id,order.id,startAt,endDate.toISOString().replace("T"," ").slice(0,19)).run();
     await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+    await notifyUser(env,tgId,"purchase","APPNEST Pro активирован","Платёж Telegram Stars подтверждён. Подписка APPNEST Pro активирована.","pro",order.id);
     await audit(env,tgId,"payment.stars.success",String(order.id),String(payment.total_amount)+" XTR");
     return json({success:true,activated:true});
   }
@@ -1191,18 +1225,31 @@ async function handle(request, env) {
   }
 
   if (path === "/me" && method === "GET") {
-    const [favs, history, notes, language] = await Promise.all([
+    const [favs, history, notes, language, preferences] = await Promise.all([
       env.DB.prepare("SELECT app_id FROM appnest_favorites WHERE user_id=?").bind(userId).all(),
       env.DB.prepare("SELECT d.app_id,a.title,d.created_at FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=? ORDER BY d.created_at DESC LIMIT 100").bind(userId).all(),
-      env.DB.prepare("SELECT id,title,message,created_at FROM appnest_notifications WHERE active=1 ORDER BY created_at DESC LIMIT 30").all(),
-      env.DB.prepare("SELECT language FROM users WHERE telegram_id=?").bind(userId).first()
+      env.DB.prepare(`SELECT id,title,message,created_at,kind,is_read FROM (
+        SELECT id,title,message,created_at,'system' AS kind,0 AS is_read FROM appnest_notifications WHERE active=1
+        UNION ALL
+        SELECT id,title,message,created_at,kind,CASE WHEN read_at IS NULL THEN 0 ELSE 1 END AS is_read FROM appnest_user_notifications WHERE user_id=?
+      ) ORDER BY created_at DESC LIMIT 50`).bind(userId).all(),
+      env.DB.prepare("SELECT language FROM users WHERE telegram_id=?").bind(userId).first(),
+      env.DB.prepare("SELECT theme,telegram_blocked FROM appnest_user_preferences WHERE user_id=?").bind(userId).first()
     ]);
-    return json({ success:true, user:session.user, language:language?.language || "ru", is_admin:session.isAdmin, favorites:(favs.results||[]).map(x=>String(x.app_id)), history:history.results||[], notifications:notes.results||[] });
+    return json({success:true,user:session.user,language:language?.language||"ru",theme:preferences?.theme||"system",telegram_blocked:!!preferences?.telegram_blocked,is_admin:session.isAdmin,favorites:(favs.results||[]).map(x=>String(x.app_id)),history:history.results||[],notifications:notes.results||[]});
   }
   if (path === "/me" && method === "PATCH") {
-    const b=await readJson(request); if(!["ru","tj","en"].includes(b.language)) return fail("Unsupported language");
-    await env.DB.prepare("UPDATE users SET language=? WHERE telegram_id=?").bind(b.language,userId).run();
-    return json({success:true,language:b.language});
+    const b=await readJson(request),result={success:true};
+    if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Unsupported language");await env.DB.prepare("UPDATE users SET language=? WHERE telegram_id=?").bind(b.language,userId).run();result.language=b.language;}
+    if(b.theme!==undefined){if(!["system","light","dark"].includes(b.theme))return fail("Unsupported theme");await env.DB.prepare("INSERT INTO appnest_user_preferences(user_id,theme) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme,updated_at=datetime('now')").bind(userId,b.theme).run();result.theme=b.theme;}
+    if(b.language===undefined&&b.theme===undefined)return fail("No supported profile settings supplied");
+    return json(result);
+  }
+  const readNotification=path.match(/^\\/notifications\\/(\\d+)\\/read$/);
+  if(readNotification&&method==="POST"){
+    const changed=await env.DB.prepare("UPDATE appnest_user_notifications SET read_at=COALESCE(read_at,datetime('now')) WHERE id=? AND user_id=?").bind(Number(readNotification[1]),userId).run();
+    if(!changed.meta?.changes)return fail("Уведомление не найдено",404);
+    return json({success:true});
   }
   if (path.startsWith("/favorites/")) {
     const appId = Number(path.split("/")[2]);
@@ -1731,6 +1778,8 @@ async function handle(request, env) {
         await env.DB.prepare("UPDATE appnest_app_versions SET status='archived' WHERE app_id=? AND status='published'").bind(appId).run();
         await env.DB.prepare("UPDATE appnest_app_versions SET status='published' WHERE id=? AND app_id=? AND status='pending'").bind(versionId,appId).run();
         await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(version.version,version.version_code,version.min_android,version.size_bytes,version.apk_key,version.sha256,appId).run();
+        const appInfo=await env.DB.prepare("SELECT title FROM appnest_apps WHERE id=?").bind(appId).first();
+        await notifyAppAudience(env,appId,versionId,appInfo?.title||"Приложение",version.version);
       }
       await audit(env,userId,"app.version.moderate",String(versionId),body.status);
       return json({success:true,status:body.status});

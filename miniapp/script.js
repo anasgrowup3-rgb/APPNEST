@@ -284,6 +284,10 @@
 
     const item = document.createElement("div");
     item.className = "toast";
+    const notice = String(message || "");
+    if (/подтвержд|оплата подтвержд|доступ открыт|покупка подтвержд|аккаунт создан|вход выполнен|успеш/i.test(notice)) item.classList.add("success");
+    else if (/не удалось|ошиб|не завершил оплат|временно недоступ|повторите попытку|не найден/i.test(notice)) item.classList.add("error");
+    item.setAttribute("role", "status");
     item.textContent = translations?.[state.language]?.[message] || message;
     container.append(item);
 

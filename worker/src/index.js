@@ -223,8 +223,12 @@ async function notifyUser(env, userId, kind, title, message, referenceType = "",
 async function notifyAppAudience(env, appId, versionId, title, version) {
   await env.DB.prepare(`INSERT OR IGNORE INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
     SELECT audience.user_id,'version',?,?, 'app', ?, 'app-version:'||?||':'||audience.user_id
-    FROM (SELECT user_id FROM appnest_downloads WHERE app_id=? UNION SELECT user_id FROM appnest_favorites WHERE app_id=?) audience`)
-    .bind("Доступно обновление: "+clean(title,100),"Опубликована новая версия "+clean(version,40)+". Открой APPNEST, чтобы посмотреть историю версий.",String(versionId),String(versionId),appId,appId).run();
+    FROM (
+      SELECT user_id FROM appnest_downloads WHERE app_id=?
+      UNION SELECT user_id FROM appnest_favorites WHERE app_id=?
+      UNION SELECT user_id FROM appnest_app_purchases WHERE app_id=? AND status='paid'
+    ) audience`)
+    .bind("Доступно обновление: "+clean(title,100),"Опубликована новая версия "+clean(version,40)+". Открой APPNEST, чтобы посмотреть историю версий.",String(versionId),String(versionId),appId,appId,appId).run();
 }
 async function subscriptionCheck(env, userId) {
   const { results = [] } = await env.DB.prepare("SELECT chat_id, title, invite_url FROM appnest_required_channels WHERE enabled=1").all();

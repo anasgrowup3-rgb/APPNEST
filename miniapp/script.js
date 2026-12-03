@@ -946,10 +946,12 @@
     const host=$("#developerWorkspace");
     if(!host)return;
     try {
-      const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
+      const [apps,promotions,plans,summary,rewards,earnings]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards"),request("/developer/earnings")]);
       host.hidden=false;
       const developerAppsHost=$("#developerAppsList");
       if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button>':'')+'<button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
+      const earningTotals=earnings.totals||{};
+      if(developerAppsHost)developerAppsHost.insertAdjacentHTML("afterbegin",'<div class="admin-metric-grid"><p>Продажи: <strong>'+Number(earningTotals.purchases||0)+'</strong></p><p>Начислено: <strong>'+Number(earningTotals.developer_net_stars||0)+' ⭐</strong></p><p>Комиссия APPNEST: <strong>'+Number(earningTotals.platform_fee_stars||0)+' ⭐</strong></p><p>Выплаты: <strong>Ожидают ручной обработки</strong></p></div>');
       const select=$("#developerAppSelect");
       if(select){
         const eligible=(apps.apps||[]).filter(a=>a.status==="published");
@@ -1045,6 +1047,7 @@
       ["autopilot", "/admin/autopilot/settings"],
       ["recommendations", "/admin/autopilot/recommendations"],
       ["payments", "/admin/payments/overview"],
+      ["monetizationSettings", "/admin/monetization/settings"],
       ["reviews", "/admin/reviews"],
       ["manualPromotions", "/admin/manual-promotions"]
     ];
@@ -1084,6 +1087,7 @@
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
     const reviewsData = result.reviews || { reviews: [] };
     const manualPromotionsData = result.manualPromotions || { promotions: [] };
+    const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1,free_apps_enabled:1};
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -1261,12 +1265,22 @@
 </section>
 <section data-extra-panel="payments" hidden>
   ${notice("payments")}
+  <h3>APPNEST Paid Apps — правила продаж</h3>
+  <form id="monetizationSettingsForm">
+    <label>Минимальная цена приложения (Stars)<input name="app_min_price_stars" type="number" min="1" max="100000" step="1" value="${Number(monetizationSettings.app_min_price_stars||50)}" required></label>
+    <label>Комиссия APPNEST (%)<input name="app_commission_percent" type="number" min="0" max="50" step="1" value="${Number(monetizationSettings.app_commission_percent??15)}" required></label>
+    <label class="setting-row"><input name="paid_apps_enabled" type="checkbox" ${Number(monetizationSettings.paid_apps_enabled)===1?"checked":""}> Разрешить платные приложения</label>
+    <label class="setting-row"><input name="free_apps_enabled" type="checkbox" ${Number(monetizationSettings.free_apps_enabled)===1?"checked":""}> Разрешить бесплатные публикации</label>
+    <p>Комиссия округляется до ближайшего целого Stars. Остаток учитывается как задолженность разработчику; автоматическая выплата не заявляется.</p>
+    <button class="primary-button">Сохранить правила монетизации</button>
+  </form>
+  <hr>
   <h3>Telegram Stars — тарифы и продвижение</h3>
   <p>Здесь настраиваются цены APPNEST Pro и продвижения. Оплата подтверждается серверным событием Telegram.</p>
   ${(paymentsData.products||[]).map(p=>'<form class="pro-admin-product" data-pro-product-form="'+escapeHTML(p.product_key)+'"><strong>'+escapeHTML(p.title)+'</strong><label>Цена в Stars<input name="price_stars" type="number" min="1" max="10000" step="1" value="'+Number(p.price_stars)+'" required></label><label class="setting-row"><input name="active" type="checkbox" '+(Number(p.active)===1?'checked':'')+'> Тариф доступен</label><button class="secondary-button">Сохранить тариф</button></form>').join("")||'<p class="admin-empty">Тарифы не загружены.</p>'}
-  <div class="admin-metric-grid"><p>Платежей: <strong>${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>${Number(paymentsData.totals.buyers)||0}</strong></p></div>
+  <div class="admin-metric-grid"><p>Платежей: <strong>${Number(paymentsData.totals.orders)||0}</strong></p><p>Оплачено: <strong>${Number(paymentsData.totals.stars)||0} ⭐</strong></p><p>Покупателей: <strong>${Number(paymentsData.totals.buyers)||0}</strong></p><p>Продажи приложений: <strong>${Number(paymentsData.app_totals?.stars)||0} ⭐</strong></p><p>Комиссия APPNEST: <strong>${Number(paymentsData.app_totals?.platform_fee_stars)||0} ⭐</strong></p><p>Начислено разработчикам: <strong>${Number(paymentsData.app_totals?.developer_net_stars)||0} ⭐</strong></p></div>
   <h4>Последние платежи</h4>
-  ${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key)+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small></div>'+(p.status==="paid"?'<button data-stars-refund="'+escapeHTML(p.payment_ref||p.id)+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
+  ${(paymentsData.payments||[]).map(p=>'<article class="admin-data-row"><div><strong>#'+Number(p.id)+' · '+escapeHTML(p.app_title||p.first_name||p.user_id)+' · '+Number(p.amount_stars)+' ⭐</strong><small>'+escapeHTML(p.product_key||"Покупка приложения")+' · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||'')+'</small>'+(p.app_title?'<small>Комиссия: '+Number(p.platform_fee_stars||0)+' ⭐ · Разработчику: '+Number(p.developer_net_stars||0)+' ⭐</small>':'')+'</div>'+(p.status==="paid"?'<button data-stars-refund="'+escapeHTML(p.payment_ref||p.id)+'">Вернуть Stars</button>':'')+'</article>').join("")||'<p class="admin-empty">Платежей пока нет.</p>'}
 </section>`;
 
     extra.insertAdjacentHTML("beforeend", "<section data-extra-panel=\"courses\" hidden>\n<h3>Курсы: бесплатные и платные</h3>\n<form id=\"courseForm\">\n<label>Название<input name=\"title\" maxlength=\"140\" required></label>\n<label>Краткое описание<input name=\"summary\" maxlength=\"300\" required></label>\n<label>Полное описание<textarea name=\"description\" maxlength=\"5000\" required></textarea></label>\n<label>Категория<input name=\"category\" maxlength=\"60\" value=\"general\"></label>\n<label>Уровень<select name=\"level\"><option value=\"beginner\">Начальный</option><option value=\"intermediate\">Средний</option><option value=\"advanced\">Продвинутый</option><option value=\"all\">Любой</option></select></label>\n<label>Язык<select name=\"language\"><option value=\"ru\">Русский</option><option value=\"tj\">Тоҷикӣ</option><option value=\"en\">English</option></select></label>\n<label>Цена в Telegram Stars (0 = бесплатно)<input name=\"price_stars\" type=\"number\" min=\"0\" max=\"10000\" step=\"1\" value=\"0\" required></label>\n<label>URL обложки (HTTPS)<input name=\"cover_url\" type=\"url\"></label>\n<label>URL материалов (HTTPS)<input name=\"content_url\" type=\"url\" required></label>\n<label>Статус<select name=\"status\"><option value=\"draft\">Черновик</option><option value=\"published\">Опубликован</option></select></label>\n<button class=\"primary-button full-button\">Создать курс</button></form>\n<h3>Каталог курсов</h3><div id=\"adminCoursesList\"></div><h3>Заявки на платные курсы</h3><div id=\"adminCourseEnrollments\"></div></section>\n<section data-extra-panel=\"creator-rewards\" hidden><h3>Creator Rewards — ручная модерация</h3>\n<p>Награда: 500 → 3 дня, 2 000 → 7, 5 000 → 14, 10 000 → 30, 25 000 → 60 дней.</p><div id=\"adminCreatorRewardsList\"></div></section>");
@@ -2044,6 +2058,12 @@
           });
         })
         .catch(e=>{toast(e.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;});
+    }
+    if(form.id==="monetizationSettingsForm"){
+      event.preventDefault();const data=new FormData(form),d={app_min_price_stars:Number(data.get("app_min_price_stars")),app_commission_percent:Number(data.get("app_commission_percent")),paid_apps_enabled:data.get("paid_apps_enabled")==="on",free_apps_enabled:data.get("free_apps_enabled")==="on"};
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/monetization/settings",{method:"PUT",body:JSON.stringify(d)}).then(()=>{toast("Правила монетизации сохранены");loadAdmin();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
     }
     if(form.id==="developerAppPriceForm"){
       event.preventDefault();const d=Object.fromEntries(new FormData(form));d.terms_accepted=d.terms_accepted==="on";d.price_stars=Number(d.price_stars);

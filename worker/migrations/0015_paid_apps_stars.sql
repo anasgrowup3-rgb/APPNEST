@@ -47,3 +47,8 @@ VALUES(1,50,15,1,1);
 
 ALTER TABLE appnest_app_versions ADD COLUMN status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('pending','published','archived','rejected'));
 CREATE INDEX IF NOT EXISTS idx_app_versions_status ON appnest_app_versions(app_id,status,version_code DESC);
+
+ALTER TABLE appnest_app_purchases ADD COLUMN terms_accepted_at TEXT;
+ALTER TABLE appnest_app_purchases ADD COLUMN terms_version TEXT NOT NULL DEFAULT '2026-12-03';
+ALTER TABLE appnest_apps ADD COLUMN seller_terms_accepted_at TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_app_purchase_one_pending_user_app ON appnest_app_purchases(app_id,user_id) WHERE status='pending';

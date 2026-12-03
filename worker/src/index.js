@@ -2123,7 +2123,8 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const body=await readJson(request);
       const ownedApp=await env.DB.prepare("SELECT id,created_by FROM appnest_apps WHERE id=?").bind(id).first();
-      if(!ownedApp||(!session.isAdmin&&String(ownedApp.created_by)!==String(userId)))return fail("Приложение не найдено среди ваших",404);
+      if(!ownedApp)return fail("Приложение не найдено",404);
+      if(!session.isAdmin&&String(ownedApp.created_by)!==String(userId))return fail("Приложение не найдено среди ваших",404);
       if(!session.isAdmin&&body.status!==undefined)return fail("Разработчик не может самостоятельно публиковать приложение",403);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",ios_url:"ios_url",ios_version:"ios_version",web_url:"web_url",web_version:"web_version"};
       const sets=[],values=[];

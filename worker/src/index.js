@@ -1086,6 +1086,26 @@ async function handle(request, env) {
     await logDownload(env,userId,appId);
     return new Response(object.body,{headers:{"content-type":"application/vnd.android.package-archive","content-disposition":`attachment; filename="${app.id}.apk"`,"content-length":String(object.size),"x-content-type-options":"nosniff","cache-control":"private, no-store","etag":object.httpEtag || ""}});
   }
+  if(path.startsWith("/apps/")&&path.endsWith("/reviews")&&method==="GET"){
+    const appId=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
+    const app=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    if(!app)return fail("Приложение не найдено",404);
+    const [rows,summary]=await Promise.all([
+      env.DB.prepare("SELECT r.id,r.rating,r.review_text,r.created_at,u.first_name,u.username FROM appnest_app_reviews r JOIN users u ON u.telegram_id=r.user_id WHERE r.app_id=? AND r.status='approved' ORDER BY r.created_at DESC LIMIT 50").bind(appId).all(),
+      env.DB.prepare("SELECT COUNT(*) count,ROUND(AVG(rating),1) average FROM appnest_app_reviews WHERE app_id=? AND status='approved'").bind(appId).first()
+    ]);
+    return json({success:true,reviews:rows.results||[],summary:{count:Number(summary?.count||0),average:Number(summary?.average||0)}});
+  }
+  if(path.startsWith("/apps/")&&path.endsWith("/reviews")&&method==="POST"){
+    const appId=Number(path.split("/")[2]),body=await readJson(request),rating=Number(body.rating),review=clean(body.review_text,1200);
+    if(!Number.isSafeInteger(appId)||appId<1||!Number.isInteger(rating)||rating<1||rating>5)return fail("Оценка должна быть от 1 до 5");
+    if(review.length<3)return fail("Напишите отзыв минимум из 3 символов");
+    const app=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+    if(!app)return fail("Приложение не найдено",404);
+    await env.DB.prepare("INSERT INTO appnest_app_reviews(app_id,user_id,rating,review_text,status) VALUES(?,?,?,?, 'pending') ON CONFLICT(app_id,user_id) DO UPDATE SET rating=excluded.rating,review_text=excluded.review_text,status='pending',updated_at=datetime('now')").bind(appId,userId,rating,review).run();
+    return json({success:true,status:"pending",message:"Отзыв отправлен на модерацию."},201);
+  }
   if (path === "/feedback" && method === "POST") {
     const body = await readJson(request); const message = clean(body.message,2000);
     if (message.length < 3) return fail("Сообщение слишком короткое");
@@ -1631,6 +1651,39 @@ async function handle(request, env) {
         if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
       }else return fail("Неизвестное действие");
       await audit(env,userId,"course.enrollment.review",String(id),JSON.stringify(b));
+      return json({success:true});
+    }
+    if(path==="/admin/reviews"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT r.id,r.app_id,a.title app_title,r.user_id,u.first_name,u.username,r.rating,r.review_text,r.status,r.created_at FROM appnest_app_reviews r JOIN appnest_apps a ON a.id=r.app_id LEFT JOIN users u ON u.telegram_id=r.user_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.id DESC LIMIT 200").all();
+      return json({success:true,reviews:results});
+    }
+    if(path.startsWith("/admin/reviews/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),body=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["approved","rejected"].includes(body.status))return fail("Некорректное решение по отзыву");
+      const result=await env.DB.prepare("UPDATE appnest_app_reviews SET status=?,updated_at=datetime('now') WHERE id=?").bind(body.status,id).run();
+      if(!result.meta?.changes)return fail("Отзыв не найден",404);
+      await audit(env,userId,"review.moderate",String(id),body.status);
+      return json({success:true});
+    }
+    if(path==="/admin/manual-promotions"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT p.*,a.title app_title FROM appnest_manual_promotions p JOIN appnest_apps a ON a.id=p.app_id ORDER BY p.active DESC,p.priority DESC,p.id DESC LIMIT 200").all();
+      return json({success:true,promotions:results});
+    }
+    if(path==="/admin/manual-promotions"&&method==="POST"){
+      const body=await readJson(request),appId=Number(body.app_id),placement=clean(body.placement,30),priority=Number(body.priority)||0,starts=clean(body.starts_at,32),ends=clean(body.ends_at,32);
+      if(!Number.isSafeInteger(appId)||appId<1||!["home_featured","top","editors_choice","recommended","search_boost"].includes(placement)||!Number.isInteger(priority)||priority<0||priority>1000||!starts||!ends||ends<=starts)return fail("Проверьте приложение, место, приоритет и даты");
+      const app=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=? AND status='published'").bind(appId).first();
+      if(!app)return fail("Опубликованное приложение не найдено",404);
+      const inserted=await env.DB.prepare("INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by) VALUES(?,?,?,?,?,?)").bind(appId,placement,priority,starts,ends,String(userId)).run();
+      await audit(env,userId,"promotion.manual.create",String(appId),placement);
+      return json({success:true,id:inserted.meta?.last_row_id},201);
+    }
+    if(path.startsWith("/admin/manual-promotions/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),body=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||typeof body.active!=="boolean")return fail("Некорректное состояние продвижения");
+      const result=await env.DB.prepare("UPDATE appnest_manual_promotions SET active=?,updated_at=datetime('now') WHERE id=?").bind(body.active?1:0,id).run();
+      if(!result.meta?.changes)return fail("Продвижение не найдено",404);
+      await audit(env,userId,"promotion.manual.toggle",String(id),body.active?"active":"paused");
       return json({success:true});
     }
     if(path==="/admin/creator-rewards"&&method==="GET"){

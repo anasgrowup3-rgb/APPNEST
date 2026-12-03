@@ -79,3 +79,20 @@ CI also runs Worker/Mini App syntax, isolated integration Worker health, public 
 ## Safety
 
 No merge to `main`, no production deployment, no production D1/R2 changes and no real user payments were performed.
+
+## Final Stage 4 verification — 2026-12-03
+
+### Automated acceptance on the working branch
+- Branch: `feat/appnest-stable-api`.
+- Verified head: `ae9910793aa47a85a19fcf164d589bab7b4f9f99`.
+- GitHub Actions run: [47143056645](https://github.com/anasgrowup3-rgb/APPNEST/actions/runs/47143056645) — **success**.
+- All workflow steps passed: Worker/Mini App/Python syntax; isolated integration Worker health; public categories/apps API smoke tests; Worker tests; D1 migration smoke tests.
+- The Worker test suite completed with 91/91 passing tests. The Python suite completed with 47/47 passing tests, including migration constraints, preservation of an existing user row, integration-harness safety preflight and Mini App static acceptance.
+- The isolated integration Worker health endpoint returned online with both read-only checks `DB=true` and `FILES=true`; public API smoke tests returned successful categories/apps responses with the exact preview origin. This is a real read-only check of the configured integration Worker bindings, not a write/multipart/payment test.
+- The earlier failed test runs were caused by test fixture expectations/mocks for the fixed commission and paid APK invoice path. The current head's complete suite passes; no failure is being hidden or skipped.
+
+### Stage 4 implementation decision
+The paid-app publishing, Stars invoice/receipt/entitlement/refund paths, commission snapshots, APK eligibility checks, migration and admin/buyer/developer surfaces are implemented in the branch and pass the current automated suite. **Stage 4 implementation and automated validation are complete.**
+
+### External release acceptance remains separate
+These are not falsely counted as completed by CI: real Telegram Stars test-bot invoice/pre-checkout/success/refund; real R2 multipart APK upload and cancellation/retry in the integration bucket; and Android Chrome/Telegram WebView end-to-end acceptance. No real charge/refund, production migration, production deployment or production data mutation was performed. Keep paid apps disabled in production until the dedicated Telegram test flow and device acceptance are completed.

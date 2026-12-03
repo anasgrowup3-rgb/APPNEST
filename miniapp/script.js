@@ -47,7 +47,7 @@
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();
       activeUploadXhr=xhr;
-      xhr.open("PUT",API+`/admin/uploads/${encodeURIComponent(uploadId)}/parts?part_number=${partNumber}`);
+      xhr.open("PUT",API+`/developer/uploads/${encodeURIComponent(uploadId)}/parts?part_number=${partNumber}`);
       xhr.withCredentials=true;
       xhr.setRequestHeader("X-Telegram-Init-Data",initData);
       try { const token=localStorage.getItem("appnest-session-token"); if(token) xhr.setRequestHeader("Authorization","Bearer "+token); } catch {}

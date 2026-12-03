@@ -1229,9 +1229,9 @@ async function handle(request, env) {
       env.DB.prepare("SELECT app_id FROM appnest_favorites WHERE user_id=?").bind(userId).all(),
       env.DB.prepare("SELECT d.app_id,a.title,d.created_at FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE d.user_id=? ORDER BY d.created_at DESC LIMIT 100").bind(userId).all(),
       env.DB.prepare(`SELECT id,title,message,created_at,kind,is_read FROM (
-        SELECT id,title,message,created_at,'system' AS kind,0 AS is_read FROM appnest_notifications WHERE active=1
+        SELECT id,title,message,created_at,'system' AS kind,0 AS is_read,0 AS user_specific FROM appnest_notifications WHERE active=1
         UNION ALL
-        SELECT id,title,message,created_at,kind,CASE WHEN read_at IS NULL THEN 0 ELSE 1 END AS is_read FROM appnest_user_notifications WHERE user_id=?
+        SELECT id,title,message,created_at,kind,CASE WHEN read_at IS NULL THEN 0 ELSE 1 END AS is_read,1 AS user_specific FROM appnest_user_notifications WHERE user_id=?
       ) ORDER BY created_at DESC LIMIT 50`).bind(userId).all(),
       env.DB.prepare("SELECT language FROM users WHERE telegram_id=?").bind(userId).first(),
       env.DB.prepare("SELECT theme,telegram_blocked FROM appnest_user_preferences WHERE user_id=?").bind(userId).first()

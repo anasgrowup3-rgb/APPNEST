@@ -30,3 +30,17 @@ CREATE TABLE IF NOT EXISTS appnest_app_purchases (
 CREATE INDEX IF NOT EXISTS idx_app_purchases_user ON appnest_app_purchases(user_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_app_purchases_app ON appnest_app_purchases(app_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_app_purchases_pending ON appnest_app_purchases(status,created_at);
+
+ALTER TABLE appnest_app_purchases ADD COLUMN platform_fee_stars INTEGER NOT NULL DEFAULT 0 CHECK(platform_fee_stars>=0);
+ALTER TABLE appnest_app_purchases ADD COLUMN developer_net_stars INTEGER NOT NULL DEFAULT 0 CHECK(developer_net_stars>=0);
+CREATE TABLE IF NOT EXISTS appnest_monetization_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  app_min_price_stars INTEGER NOT NULL DEFAULT 50 CHECK(app_min_price_stars BETWEEN 1 AND 100000),
+  app_commission_percent INTEGER NOT NULL DEFAULT 15 CHECK(app_commission_percent BETWEEN 0 AND 50),
+  paid_apps_enabled INTEGER NOT NULL DEFAULT 1 CHECK(paid_apps_enabled IN (0,1)),
+  free_apps_enabled INTEGER NOT NULL DEFAULT 1 CHECK(free_apps_enabled IN (0,1)),
+  updated_by TEXT REFERENCES users(telegram_id),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT OR IGNORE INTO appnest_monetization_settings(id,app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled)
+VALUES(1,50,15,1,1);

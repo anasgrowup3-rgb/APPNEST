@@ -524,7 +524,8 @@
     const campaignHost=$("#growthCampaigns");
     try{
       const [recommendations,campaigns]=await Promise.all([request("/growth/recommendations"),request("/growth/campaigns")]);
-      if(recommendationHost)renderList(recommendationHost,recommendations.apps||[]);
+      const curated=state.apps.filter(app=>Number(app.is_manually_promoted)===1&&["home_featured","editors_choice","recommended"].includes(app.manual_placement)).sort((a,b)=>Number(b.manual_priority||0)-Number(a.manual_priority||0));
+      if(recommendationHost)renderList(recommendationHost,curated.length?curated.slice(0,8):(recommendations.apps||[]));
       if(campaignHost){
         campaignHost.replaceChildren();
         (campaigns.campaigns||[]).forEach(c=>{
@@ -543,7 +544,7 @@
 
   function renderHome() {
     const popular = [...state.apps]
-      .sort((a, b) => (b.downloads || 0) - (a.downloads || 0))
+      .sort((a, b) => Number(b.is_manually_promoted||0)-Number(a.is_manually_promoted||0) || Number(b.manual_priority||0)-Number(a.manual_priority||0) || (b.downloads || 0) - (a.downloads || 0))
       .slice(0, 5);
 
     const recent = [...state.apps]
@@ -582,6 +583,7 @@
       );
     }
 
+    result.sort((a,b)=>Number(b.is_manually_promoted||0)-Number(a.is_manually_promoted||0)||Number(b.manual_priority||0)-Number(a.manual_priority||0));
     return result;
   }
 

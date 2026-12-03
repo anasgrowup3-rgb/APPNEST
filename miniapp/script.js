@@ -1757,7 +1757,7 @@
     const cancelUploadButton=event.target.closest("#cancelAppUpload");
     if(cancelUploadButton){
       const id=activeUploadSessionId;activeUploadXhr?.abort();
-      if(id){try{await request("/developer/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
+      if(id)request("/developer/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})}).catch(()=>{});
       if(activeUploadStorageKey){try{localStorage.removeItem(activeUploadStorageKey);}catch{}}
       activeUploadSessionId=null;activeUploadStorageKey=null;activeUploadXhr=null;cancelUploadButton.hidden=true;
       const status=$("#uploadStatus");if(status)status.textContent="Загрузка отменена. Незавершённая multipart-сессия закрыта.";

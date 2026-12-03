@@ -722,8 +722,8 @@
           }
           if(confirmed){toast("Покупка подтверждена сервером. Приложение доступно!");await downloadApp(id);}
           else toast("Telegram сообщил об оплате. Ждём подтверждение сервера — повторно платить не нужно.");
-        }else if(status==="cancelled")toast("Оплата отменена. Приложение не разблокировано.");
-        else if(status==="failed")toast("Telegram не завершил оплату. Попробуйте ещё раз.");
+        }else if(status==="cancelled"){request("/apps/"+encodeURIComponent(id)+"/purchase-cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Оплата отменена. Приложение не разблокировано.");}
+        else if(status==="failed"){request("/apps/"+encodeURIComponent(id)+"/purchase-cancel",{method:"POST",body:JSON.stringify({})}).catch(()=>{});toast("Telegram не завершил оплату. Попробуйте ещё раз.");}
         buttons.forEach(b=>b.disabled=false);
       });
     }catch(error){toast(error.message||"Не удалось создать счёт Stars");buttons.forEach(b=>b.disabled=false);}

@@ -26,6 +26,7 @@ EXPECTED_TABLES = {
     "appnest_promotion_products", "appnest_promotion_payments",
     "appnest_course_payments", "appnest_autopilot_settings", "appnest_autopilot_recommendations",
     "appnest_page_visits", "appnest_app_reviews", "appnest_manual_promotions",
+    "appnest_app_price_history", "appnest_app_purchases",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -102,6 +103,31 @@ class MigrationSmokeTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("""INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by)
                                VALUES(?,'top',100,'2026-12-10 00:00:00','2026-12-01 00:00:00','reviewer')""", (app_id,))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_paid_app_pricing_purchase_and_price_history_constraints(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('seller','Seller'),('buyer','Buyer')")
+        self.db.execute("""INSERT INTO appnest_apps(title,description,category,apk_key,apk_sha256,status,created_by,distribution_mode,price_stars)
+                           VALUES('Paid app','Description','tools','apk/key','abc','published','seller','paid',75)""")
+        app_id = self.db.execute("SELECT id FROM appnest_apps").fetchone()[0]
+        self.db.execute("""INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars)
+                           VALUES(?,'seller','free',0,'paid',75)""", (app_id,))
+        self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars)
+                           VALUES(?,'buyer','invoice-1',75)""", (app_id,))
+        self.db.execute("""UPDATE appnest_app_purchases SET status='paid',telegram_charge_id='charge-1',paid_at=datetime('now')
+                           WHERE invoice_payload='invoice-1' AND status='pending'""")
+        purchase = self.db.execute("SELECT status,amount_stars,currency,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone()
+        self.assertEqual(purchase, ('paid',75,'XTR','charge-1'))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars)
+                               VALUES(?,'buyer-2','invoice-2',75)""", (app_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,telegram_charge_id,status)
+                               VALUES(?,'buyer','invoice-3',75,'charge-1','paid')""", (app_id,))
+        self.db.execute("""UPDATE appnest_apps SET distribution_mode='free',price_stars=0 WHERE id=?""", (app_id,))
+        # A later price change does not mutate the immutable receipt amount.
+        self.assertEqual(self.db.execute("SELECT amount_stars,status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone(), (75,'paid'))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_worker_compatibility_tables_and_default_categories(self):

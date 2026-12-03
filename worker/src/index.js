@@ -2122,10 +2122,11 @@ async function handle(request, env) {
       const id=Number(path.split("/")[3]);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const body=await readJson(request);
-      const ownedApp=await env.DB.prepare("SELECT id,created_by FROM appnest_apps WHERE id=?").bind(id).first();
+      const ownedApp=await env.DB.prepare("SELECT id,created_by,status FROM appnest_apps WHERE id=?").bind(id).first();
       if(!ownedApp)return fail("Приложение не найдено",404);
       if(!session.isAdmin&&String(ownedApp.created_by)!==String(userId))return fail("Приложение не найдено среди ваших",404);
       if(!session.isAdmin&&body.status!==undefined)return fail("Разработчик не может самостоятельно публиковать приложение",403);
+      if(!session.isAdmin&&!["draft","rejected","archived"].includes(ownedApp.status))return fail("Редактировать можно только черновик или отклонённое приложение",409);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",ios_url:"ios_url",ios_version:"ios_version",web_url:"web_url",web_version:"web_version"};
       const sets=[],values=[];
       for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:500); if(key==="status"&&!["draft","pending_review","published","rejected","suspended","archived"].includes(value)) return fail("Недопустимый статус"); if(["ios_url","web_url"].includes(key)&&value&&!validHttpUrl(value)) return fail("Ссылка "+key+" должна быть корректным HTTPS/HTTP URL"); sets.push(col+"=?"); values.push(value); }

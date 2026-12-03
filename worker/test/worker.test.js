@@ -1279,7 +1279,7 @@ test("paid app invoice requires buyer terms and snapshots APPNEST commission", a
       if(sql.includes("SELECT is_blocked"))return{is_blocked:0};
       if(sql.includes("SELECT language FROM users"))return{language:"ru"};
       if(sql.includes("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps"))return{id:1,title:"Paid app",status:"published",distribution_mode:"paid",price_stars:80};
-      if(sql.includes("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled"))return{app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1};
+      if(sql.includes("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled"))return{app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:1,fixed_fee_stars:3,paid_apps_enabled:1};
       if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid'"))return null;
       if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='pending'"))return null;
       if(sql.includes("SELECT count FROM appnest_rate_limits"))return{count:0};
@@ -1298,8 +1298,8 @@ test("paid app invoice requires buyer terms and snapshots APPNEST commission", a
     assert.equal(created.status,200);
     const result=await created.json();
     assert.equal(result.invoice_url,"https://t.me/$test-invoice");
-    assert.equal(result.platform_fee_stars,12);
-    assert.equal(result.developer_net_stars,68);
+    assert.equal(result.platform_fee_stars,15);
+    assert.equal(result.developer_net_stars,65);
     assert.equal(inserted.length,1);
     assert.equal(invoiceBody.currency,"XTR");
     assert.equal(invoiceBody.provider_token,undefined);

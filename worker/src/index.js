@@ -1245,13 +1245,13 @@ async function handle(request, env) {
     if(b.language===undefined&&b.theme===undefined)return fail("No supported profile settings supplied");
     return json(result);
   }
-  const readNotification=path.match(/^\/notifications\/(\d+)\/read$/);
-  if(readNotification&&method==="POST"){
-    const changed=await env.DB.prepare("UPDATE appnest_user_notifications SET read_at=COALESCE(read_at,datetime('now')) WHERE id=? AND user_id=?").bind(Number(readNotification[1]),userId).run();
+  if(path.startsWith("/notifications/")&&path.endsWith("/read")&&method==="POST"){
+    const id=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID уведомления");
+    const changed=await env.DB.prepare("UPDATE appnest_user_notifications SET read_at=COALESCE(read_at,datetime('now')) WHERE id=? AND user_id=?").bind(id,userId).run();
     if(!changed.meta?.changes)return fail("Уведомление не найдено",404);
     return json({success:true});
   }
-  if (path.startsWith("/favorites/")) {
     const appId = Number(path.split("/")[2]);
     if (!Number.isSafeInteger(appId) || appId < 1) return fail("Некорректное приложение");
     if (method === "POST") {

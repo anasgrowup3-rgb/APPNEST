@@ -647,10 +647,27 @@
           <h3>Что нового</h3>
           <p>${escapeHTML(app.release_notes)}</p>
         </div>` : ""}
+      <section class="release-notes app-reviews" id="appReviews" aria-live="polite">
+        <h3>Оценки и отзывы</h3><p>Загружаем отзывы…</p>
+      </section>
     `;
 
     navigate("details");
+    loadAppReviews(id);
     request("/apps/"+encodeURIComponent(id)+"/versions").then(data=>{const host=$("#appDetailsContent");if(!host||!data.versions?.length)return;const section=document.createElement("section");section.className="release-notes";section.innerHTML="<h3>История версий</h3>"+data.versions.map(v=>`<p><strong>v${escapeHTML(v.version)}</strong> · ${escapeHTML(v.created_at||"")}<br>${escapeHTML(v.release_notes||"")}</p>`).join("");host.append(section);}).catch(()=>{});
+  }
+
+  async function loadAppReviews(appId) {
+    const host=$("#appReviews");
+    if(!host)return;
+    host.innerHTML="<h3>Оценки и отзывы</h3><p>Загружаем отзывы…</p>";
+    try{
+      const data=await request("/apps/"+encodeURIComponent(appId)+"/reviews");
+      const summary=data.summary||{};
+      const rows=(data.reviews||[]).map(item=>'<article class="admin-data-row"><div><strong>'+ "★".repeat(Number(item.rating)||0) +'</strong><p>'+escapeHTML(item.review_text||"")+'</p><small>'+escapeHTML(item.first_name||item.username||"Пользователь")+' · '+escapeHTML(item.created_at||"")+'</small></div></article>').join("");
+      host.innerHTML='<h3>Оценки и отзывы</h3><p><strong>'+Number(summary.average||0).toFixed(1)+'/5</strong> · '+Number(summary.count||0)+' подтверждённых отзывов</p>'+(rows||'<p class="admin-empty">Пока нет опубликованных отзывов. Будь первым.</p>')+'<form id="appReviewForm"><label>Твоя оценка<select name="rating" required><option value="5">5 — Отлично</option><option value="4">4 — Хорошо</option><option value="3">3 — Нормально</option><option value="2">2 — Плохо</option><option value="1">1 — Очень плохо</option></select></label><label>Отзыв<textarea name="review_text" minlength="3" maxlength="1200" required placeholder="Поделись впечатлением…"></textarea></label><button class="secondary-button full-button" type="submit">Отправить на модерацию</button><small>Отзыв появится после проверки модератором. Один отзыв на приложение; повторная отправка обновит заявку.</small></form>';
+      const form=$("#appReviewForm");if(form)form.dataset.appId=String(appId);
+    }catch(error){host.innerHTML='<h3>Оценки и отзывы</h3><p class="admin-load-error">'+escapeHTML(error.message||"Не удалось загрузить отзывы")+'</p><button type="button" class="secondary-button" id="retryAppReviews">Повторить</button>';}
   }
 
   async function downloadApp(id) {
@@ -983,7 +1000,9 @@
       ["analytics", "/admin/analytics/overview"],
       ["autopilot", "/admin/autopilot/settings"],
       ["recommendations", "/admin/autopilot/recommendations"],
-      ["payments", "/admin/payments/overview"]
+      ["payments", "/admin/payments/overview"],
+      ["reviews", "/admin/reviews"],
+      ["manualPromotions", "/admin/manual-promotions"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
     const result = Object.fromEntries(sectionRequests.map(([name], index) => [
@@ -1019,6 +1038,8 @@
     const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
     const autopilotRecommendations = result.recommendations || { recommendations: [] };
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
+    const reviewsData = result.reviews || { reviews: [] };
+    const manualPromotionsData = result.manualPromotions || { promotions: [] };
     const subscriptionSetting = result.subscription || {};
     if (result.categories) {
       state.categories = Array.isArray(categories.categories) ? categories.categories : [];
@@ -1081,8 +1102,10 @@
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо. Если данных ещё нет, здесь будет показан ноль или пустое состояние.</p><p id="adminLoadStatus" class="admin-hint" aria-live="polite"></p></div>
       <div class="admin-tabs admin-extra-tabs">
-        <button type="button" data-extra-tab="categories">Категории</button><button type="button" data-extra-tab="channels">Каналы и публикация</button><button type="button" data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button>
+        <button type="button" data-extra-tab="categories">Категории</button><button type="button" data-extra-tab="channels">Каналы и публикация</button><button type="button" data-extra-tab="ads">Реклама</button><button data-extra-tab="sponsors">Спонсоры</button><button data-extra-tab="monetization">Монетизация</button><button data-extra-tab="courses">Курсы</button><button data-extra-tab="creator-rewards">Creator Rewards</button><button data-extra-tab="users">Пользователи</button><button data-extra-tab="notifications">Уведомления</button><button data-extra-tab="audit">Журнал</button><button data-extra-tab="telegram">Telegram</button><button data-extra-tab="promotion">Автопродвижение</button><button data-extra-tab="growth">Рост</button><button data-extra-tab="analytics">Аналитика</button><button data-extra-tab="autopilot">Автопилот</button><button data-extra-tab="payments">Stars / платежи</button><button data-extra-tab="reviews">Отзывы</button><button data-extra-tab="manual-promotions">Ручное продвижение</button>
       </div>
+      <section data-extra-panel="reviews" hidden><h3>Модерация отзывов</h3>${notice("reviews")}${(reviewsData.reviews||[]).map(r=>'<article class="admin-data-row"><div><strong>'+escapeHTML(r.app_title)+' · '+Number(r.rating)+'/5</strong><p>'+escapeHTML(r.review_text||"")+'</p><small>'+escapeHTML(r.first_name||r.user_id)+' · '+escapeHTML(r.created_at||"")+' · '+escapeHTML(r.status)+'</small></div><div class="admin-actions">'+(r.status==="pending"?'<button data-review-action="'+r.id+'" data-status="approved">Опубликовать</button><button data-review-action="'+r.id+'" data-status="rejected">Отклонить</button>':'')+'</div></article>').join("")||(failures.reviews?"":'<p class="admin-empty">Отзывов пока нет.</p>')}</section>
+      <section data-extra-panel="manual-promotions" hidden><h3>Ручное продвижение</h3><p>Выбирай опубликованное приложение, задавай место, приоритет и срок. Ручное размещение имеет приоритет над обычной сортировкой каталога.</p>${notice("manualPromotions")}<form id="manualPromotionForm"><label>Приложение<select name="app_id" required><option value="">Выбрать приложение</option>${(data.apps||[]).filter(a=>a.status==="published").map(a=>'<option value="'+a.id+'">'+escapeHTML(a.title)+'</option>').join("")}</select></label><label>Размещение<select name="placement"><option value="home_featured">Главная — избранное</option><option value="top">Топ каталога</option><option value="editors_choice">Выбор редакции</option><option value="recommended">Рекомендуем</option><option value="search_boost">Приоритет в поиске</option></select></label><label>Приоритет (0–1000)<input name="priority" type="number" min="0" max="1000" value="100" required></label><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button class="primary-button full-button">Создать продвижение</button></form><h4>Активные и прошлые размещения</h4>${(manualPromotionsData.promotions||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.app_title)+'</strong><small>'+escapeHTML(p.placement)+' · приоритет '+Number(p.priority)+' · '+escapeHTML(p.starts_at)+' — '+escapeHTML(p.ends_at)+'</small><small>'+ (Number(p.active)===1?"Активно":"Остановлено")+'</small></div><button data-manual-promotion-toggle="'+p.id+'" data-active="'+(Number(p.active)===1?"0":"1")+'">'+(Number(p.active)===1?"Остановить":"Включить")+'</button></article>').join("")||'<p class="admin-empty">Ручных размещений пока нет.</p>'}</section>
       <section data-extra-panel="categories"><h3>Категории</h3>${notice("categories")}<form id="categoryForm"><input name="slug" placeholder="slug" required><input name="title" placeholder="Название" required><input name="icon" placeholder="Иконка"><button>Добавить</button></form><div>${(categories.categories||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>(${escapeHTML(c.slug)})</small></strong><div class="admin-actions"><button data-category-edit="${c.id}" data-title="${escapeHTML(c.title)}" data-icon="${escapeHTML(c.icon||"")}">Изменить</button><button data-category-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.categories ? "" : '<p class="admin-empty">Категорий пока нет.</p>')}</div></section>
       <section data-extra-panel="channels" hidden><h3>Канал публикации APPNEST</h3><p>Здесь можно заменить @app_1m на любой публичный канал, которым управляет бот. Изменение не требует правки кода.</p><p><strong>Сейчас:</strong> ${promotionConfig.channel_title?escapeHTML(promotionConfig.channel_title)+(promotionConfig.channel_username?" · @"+escapeHTML(promotionConfig.channel_username):""):"канал ещё не подключён"}</p><form id="promotionChannelForm"><label>Новый канал APPNEST<input name="channel" value="${escapeHTML(promotionConfig.channel_username ? "@"+promotionConfig.channel_username : promotionConfig.channel_id || "")}" placeholder="@username, https://t.me/username или ID -100…" required></label><button type="submit" class="secondary-button">Проверить и сохранить канал</button></form><div id="promotionChannelResult" role="status" aria-live="polite"></div><p class="admin-hint">Бот должен быть администратором выбранного канала. После смены канала автопубликация выключается до повторного включения.</p><hr><h3>Обязательные каналы для скачивания</h3>${notice("overview")}<form id="channelForm"><input name="chat_id" placeholder="@channel или -100…" required><input name="title" placeholder="Название" required><input name="invite_url" placeholder="https://t.me/..." required><button>Добавить канал</button></form><label>Условие подписки<select id="subscriptionMode"><option value="all">На все каналы</option><option value="any">На любой канал</option></select></label><label class="setting-row"><input id="subscriptionsEnabled" type="checkbox"> Требовать подписку при скачивании</label><div>${(data.channels||[]).map(c=>`<article class="admin-data-row"><strong>${escapeHTML(c.title)} <small>· ${c.enabled?"включён":"выключен"}</small></strong><div class="admin-actions"><button data-channel-toggle="${c.id}" data-enabled="${c.enabled?0:1}">${c.enabled?"Отключить":"Включить"}</button><button data-channel-delete="${c.id}">Удалить</button></div></article>`).join("") || (failures.overview ? "" : '<p class="admin-empty">Каналы не добавлены.</p>')}</div></section>
       <section data-extra-panel="ads" hidden><h3>Рекламная кампания</h3><form id="adForm"><input name="title" placeholder="Название кампании" required><select name="kind"><option value="banner">Баннер</option><option value="channel">Telegram-канал</option><option value="task">Задание</option></select><input name="creative_url" placeholder="URL изображения (необязательно)"><input name="target_url" placeholder="HTTPS ссылка" required><label>Начало<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label><button>Создать кампанию</button></form><p>Частота: не более 3 показов одного объявления пользователю в день.</p>${notice("overview")}<h3>Текущие кампании</h3><div class="admin-record-list">${campaignRows}</div></section>
@@ -1576,6 +1599,11 @@
       return;
     }
 
+    const reviewAction=event.target.closest("[data-review-action]");
+    if(reviewAction){request("/admin/reviews/"+reviewAction.dataset.reviewAction,{method:"PATCH",body:JSON.stringify({status:reviewAction.dataset.status})}).then(()=>{toast("Решение по отзыву сохранено");loadAdmin();}).catch(e=>toast(e.message));return;}
+    const manualPromotionToggle=event.target.closest("[data-manual-promotion-toggle]");
+    if(manualPromotionToggle){request("/admin/manual-promotions/"+manualPromotionToggle.dataset.manualPromotionToggle,{method:"PATCH",body:JSON.stringify({active:manualPromotionToggle.dataset.active==="1"})}).then(loadAdmin).catch(e=>toast(e.message));return;}
+    if(event.target.closest("#retryAppReviews")){if(state.selectedApp)loadAppReviews(state.selectedApp.id);return;}
     const promotionAction=event.target.closest("[data-promotion-action]");
     if(promotionAction){request("/admin/promotions/"+promotionAction.dataset.promotionAction,{method:"PATCH",body:JSON.stringify({status:promotionAction.dataset.status})}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const promotionPayment=event.target.closest("[data-promotion-payment]");
@@ -1951,6 +1979,22 @@
           });
         })
         .catch(e=>{toast(e.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;});
+    }
+    if(form.id==="appReviewForm"){
+      event.preventDefault();
+      const d=Object.fromEntries(new FormData(form));d.rating=Number(d.rating);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/apps/"+encodeURIComponent(form.dataset.appId)+"/reviews",{method:"POST",body:JSON.stringify(d)})
+        .then(()=>{toast("Отзыв отправлен на модерацию");loadAppReviews(form.dataset.appId);})
+        .catch(error=>toast(error.message||"Не удалось отправить отзыв"))
+        .finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="manualPromotionForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.priority=Number(d.priority);d.starts_at=new Date(d.starts_at).toISOString().replace("T"," ").slice(0,19);d.ends_at=new Date(d.ends_at).toISOString().replace("T"," ").slice(0,19);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/admin/manual-promotions",{method:"POST",body:JSON.stringify(d)}).then(()=>{toast("Ручное продвижение создано");form.reset();loadAdmin();}).catch(e=>toast(e.message||"Не удалось создать размещение")).finally(()=>{button.disabled=false;});
+      return;
     }
     if(form.id==="creatorRewardForm"){
       event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.claimed_views=Number(d.claimed_views);

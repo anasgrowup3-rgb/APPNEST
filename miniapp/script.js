@@ -1009,7 +1009,7 @@
     const promotionQueue = result.promotionQueue || { jobs: [] };
     const promotionConfig = promotionSettings.settings || { enabled: 0 };
     const growthData = result.growth || { referrals: { total: 0, inviters: 0 }, campaigns: [], partners: [] };
-    const analyticsData = result.analytics || { totals: {}, daily: [], top_apps: [], payments: {}, growth: {} };
+    const analyticsData = { ...(result.analytics || {}), totals: result.analytics?.totals || {}, daily: result.analytics?.daily || [], top_apps: result.analytics?.top_apps || [], payments: result.analytics?.payments || {}, growth: result.analytics?.growth || {} };
     // Distinguish a real zero from a failed analytics request.
     const analyticsMetric = value => failures.analytics ? "—" : (Number(value) || 0);
     const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
@@ -1024,7 +1024,7 @@
     setText("#adminAppsCount", result.overview ? (data.apps_count ?? "0") : "—");
     setText("#adminUsersCount", result.overview ? (data.users_count ?? "0") : "—");
     setText("#adminDownloadsCount", result.overview ? (data.downloads_count ?? "0") : "—");
-    setText("#adminVisitsCount", Number(result.analytics?.totals?.visits_total)||0);
+    setText("#adminVisitsCount", analyticsMetric(analyticsData.totals.visits_total));
 
     const appsList = $("#adminAppsList");
     if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `

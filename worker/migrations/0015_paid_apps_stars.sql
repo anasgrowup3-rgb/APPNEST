@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS appnest_monetization_settings (
   id INTEGER PRIMARY KEY CHECK(id=1),
   app_min_price_stars INTEGER NOT NULL DEFAULT 50 CHECK(app_min_price_stars BETWEEN 1 AND 100000),
   app_commission_percent INTEGER NOT NULL DEFAULT 15 CHECK(app_commission_percent BETWEEN 0 AND 50),
+  fixed_fee_enabled INTEGER NOT NULL DEFAULT 0 CHECK(fixed_fee_enabled IN (0,1)),
+  fixed_fee_stars INTEGER NOT NULL DEFAULT 0 CHECK(fixed_fee_stars BETWEEN 0 AND 100000),
   paid_apps_enabled INTEGER NOT NULL DEFAULT 1 CHECK(paid_apps_enabled IN (0,1)),
   free_apps_enabled INTEGER NOT NULL DEFAULT 1 CHECK(free_apps_enabled IN (0,1)),
   updated_by TEXT REFERENCES users(telegram_id),

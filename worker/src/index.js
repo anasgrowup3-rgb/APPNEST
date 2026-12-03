@@ -855,7 +855,7 @@ async function handle(request, env) {
     if(app.distribution_mode!=="paid"||Number(app.price_stars)<1)return json({success:true,free:true,price_stars:0});
     const purchaseBody=await readJson(request);
     if(purchaseBody.terms_accepted!==true)return fail("Перед покупкой подтвердите условия цифровых товаров APPNEST",400);
-    const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
+    const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
     if(settings&&Number(settings.paid_apps_enabled)!==1)return fail("Покупка платных приложений временно отключена",503);
     const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();
     if(owned)return json({success:true,owned:true,app_id:appId});
@@ -866,7 +866,8 @@ async function handle(request, env) {
     const amount=Number(app.price_stars);
     const minPrice=Number(settings?.app_min_price_stars||50),commission=Math.max(0,Math.min(50,Number(settings?.app_commission_percent??15)));
     if(!Number.isSafeInteger(amount)||amount<minPrice||amount>100000)return fail("Цена приложения меньше установленного минимума или настроена некорректно",409);
-    const fee=Math.min(amount,Math.round(amount*commission/100)),developerNet=amount-fee;
+    const fixedFee=settings&&Number(settings.fixed_fee_enabled)===1?Math.max(0,Number(settings.fixed_fee_stars)||0):0;
+    const fee=Math.min(amount,Math.round(amount*commission/100)+fixedFee),developerNet=amount-fee;
     const payload="appnest:app:"+appId+":"+crypto.randomUUID();
     let inserted;
     try{
@@ -1331,15 +1332,15 @@ async function handle(request, env) {
       return json({success:true,status:b.status});
     }
     if(path==="/admin/monetization/settings"&&method==="GET"){
-      const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled,updated_at FROM appnest_monetization_settings WHERE id=1").first();
+      const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled,free_apps_enabled,updated_at FROM appnest_monetization_settings WHERE id=1").first();
       return json({success:true,settings:settings||{app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1,free_apps_enabled:1}});
     }
     if(path==="/admin/monetization/settings"&&method==="PUT"){
-      const b=await readJson(request),minimum=Number(b.app_min_price_stars),commission=Number(b.app_commission_percent);
-      if(!Number.isSafeInteger(minimum)||minimum<1||minimum>100000||!Number.isInteger(commission)||commission<0||commission>50||typeof b.paid_apps_enabled!=="boolean"||typeof b.free_apps_enabled!=="boolean")return fail("Минимум должен быть 1–100000 Stars, комиссия 0–50%, укажите оба переключателя");
-      await env.DB.prepare("UPDATE appnest_monetization_settings SET app_min_price_stars=?,app_commission_percent=?,paid_apps_enabled=?,free_apps_enabled=?,updated_by=?,updated_at=datetime('now') WHERE id=1").bind(minimum,commission,b.paid_apps_enabled?1:0,b.free_apps_enabled?1:0,userId).run();
-      await audit(env,userId,"monetization.settings.update","paid_apps",minimum+" Stars; commission "+commission+"%");
-      return json({success:true,settings:{app_min_price_stars:minimum,app_commission_percent:commission,paid_apps_enabled:b.paid_apps_enabled?1:0,free_apps_enabled:b.free_apps_enabled?1:0}});
+      const b=await readJson(request),minimum=Number(b.app_min_price_stars),commission=Number(b.app_commission_percent),fixedFee=Number(b.fixed_fee_stars||0);
+      if(!Number.isSafeInteger(minimum)||minimum<1||minimum>100000||!Number.isInteger(commission)||commission<0||commission>50||!Number.isSafeInteger(fixedFee)||fixedFee<0||fixedFee>100000||typeof b.fixed_fee_enabled!=="boolean"||typeof b.paid_apps_enabled!=="boolean"||typeof b.free_apps_enabled!=="boolean")return fail("Проверьте минимум, процент, фиксированную комиссию и переключатели");
+      await env.DB.prepare("UPDATE appnest_monetization_settings SET app_min_price_stars=?,app_commission_percent=?,fixed_fee_enabled=?,fixed_fee_stars=?,paid_apps_enabled=?,free_apps_enabled=?,updated_by=?,updated_at=datetime('now') WHERE id=1").bind(minimum,commission,b.fixed_fee_enabled?1:0,fixedFee,b.paid_apps_enabled?1:0,b.free_apps_enabled?1:0,userId).run();
+      await audit(env,userId,"monetization.settings.update","paid_apps",minimum+" Stars; commission "+commission+"%; fixed "+(b.fixed_fee_enabled?fixedFee:0));
+      return json({success:true,settings:{app_min_price_stars:minimum,app_commission_percent:commission,fixed_fee_enabled:b.fixed_fee_enabled?1:0,fixed_fee_stars:fixedFee,paid_apps_enabled:b.paid_apps_enabled?1:0,free_apps_enabled:b.free_apps_enabled?1:0}});
     }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);

@@ -469,7 +469,7 @@ test("multipart image upload streams a part, completes, and attaches media using
     method:"PUT",initData:signedInitData(42),environment,rawBody:png,
     headers:{"Content-Length":String(png.length)}
   });
-  assert.equal(part.status,200);
+  assert.equal(part.status,200,await part.clone().text());
   assert.deepEqual(uploaded,png);
   const finish=await call("/admin/uploads/"+uploadId+"/complete",{
     method:"POST",initData:signedInitData(42),environment,body:{}

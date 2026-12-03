@@ -128,8 +128,8 @@ class MigrationSmokeTest(unittest.TestCase):
         self.db.execute("""UPDATE appnest_apps SET distribution_mode='free',price_stars=0 WHERE id=?""", (app_id,))
         # A later price change does not mutate the immutable receipt amount.
         self.assertEqual(self.db.execute("SELECT amount_stars,status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone(), (75,'paid'))
-        settings = self.db.execute("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").fetchone()
-        self.assertEqual(settings, (50,15,1,1))
+        settings = self.db.execute("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").fetchone()
+        self.assertEqual(settings, (50,15,0,0,1,1))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_worker_compatibility_tables_and_default_categories(self):

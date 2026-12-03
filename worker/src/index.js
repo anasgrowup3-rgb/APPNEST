@@ -603,7 +603,12 @@ async function handleTelegramUpdate(request, env) {
 
 async function handle(request, env) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";
+  let path = url.pathname.replace(/^(?:\/api)+(?=\/|$)/, "").replace(/\/+$/, "") || "/";
+  const developerRequest=path.startsWith("/developer/");
+  if(path==="/developer/apps/catalog")path="/admin/apps/catalog";
+  else if(/^\/developer\/apps\/\d+$/.test(path))path=path.replace("/developer/apps/","/admin/apps/");
+  else if(path==="/developer/uploads")path="/admin/uploads";
+  else if(path.startsWith("/developer/uploads/"))path=path.replace("/developer/uploads/","/admin/uploads/");
   const method = request.method;
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
@@ -1260,7 +1265,7 @@ async function handle(request, env) {
   }
   if (path === "/subscription/status" && method === "GET") return json({success:true,...await subscriptionCheck(env,userId)});
   if (path.startsWith("/admin/")) {
-    const developerRoute=!session.isAdmin&&(path==="/admin/uploads"||path.startsWith("/admin/uploads/")||path==="/admin/apps/catalog"||/^\/admin\/apps\/\d+$/.test(path));
+    const developerRoute=!session.isAdmin&&developerRequest&&(path==="/admin/uploads"||path.startsWith("/admin/uploads/")||path==="/admin/apps/catalog"||/^\/admin\/apps\/\d+$/.test(path));
     if(!session.isAdmin&&!developerRoute) return fail("Недостаточно прав",403);
     const admin = session;
     if(path==="/admin/analytics/overview"&&method==="GET"){

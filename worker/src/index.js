@@ -790,6 +790,10 @@ async function handle(request, env) {
     const {results=[]}=await env.DB.prepare("SELECT p.id,p.app_id,a.title,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 100").bind(userId).all();
     return json({success:true,purchases:results});
   }
+  if(path==="/developer/earnings"&&method==="GET"){
+    const totals=await env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(amount_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(developer_net_stars),0) developer_net_stars FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid'").bind(userId).first();
+    return json({success:true,totals:{purchases:Number(totals?.purchases||0),gross_stars:Number(totals?.gross_stars||0),platform_fee_stars:Number(totals?.platform_fee_stars||0),developer_net_stars:Number(totals?.developer_net_stars||0),payout_status:"pending_manual"}});
+  }
   if(path.startsWith("/apps/")&&path.endsWith("/purchase")&&method==="POST"){
     const appId=Number(path.split("/")[2]);
     if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
@@ -798,6 +802,8 @@ async function handle(request, env) {
     const app=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps WHERE id=?").bind(appId).first();
     if(!app||app.status!=="published")return fail("Приложение не найдено",404);
     if(app.distribution_mode!=="paid"||Number(app.price_stars)<1)return json({success:true,free:true,price_stars:0});
+    const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
+    if(settings&&Number(settings.paid_apps_enabled)!==1)return fail("Покупка платных приложений временно отключена",503);
     const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();
     if(owned)return json({success:true,owned:true,app_id:appId});
     await env.DB.prepare("UPDATE appnest_app_purchases SET status='expired' WHERE user_id=? AND status='pending' AND created_at<datetime('now','-30 minutes')").bind(userId).run();
@@ -805,9 +811,11 @@ async function handle(request, env) {
     if(pending)return fail("У вас уже есть неоплаченный счёт. Завершите его в Telegram или попробуйте позже.",409);
     if(await rateLimit(env,"app-purchase:"+userId,4,60))return fail("Слишком много попыток. Подождите минуту.",429);
     const amount=Number(app.price_stars);
-    if(!Number.isSafeInteger(amount)||amount<50||amount>100000)return fail("Цена приложения настроена некорректно",409);
+    const minPrice=Number(settings?.app_min_price_stars||50),commission=Math.max(0,Math.min(50,Number(settings?.app_commission_percent??15)));
+    if(!Number.isSafeInteger(amount)||amount<minPrice||amount>100000)return fail("Цена приложения меньше установленного минимума или настроена некорректно",409);
+    const fee=Math.min(amount,Math.round(amount*commission/100)),developerNet=amount-fee;
     const payload="appnest:app:"+appId+":"+crypto.randomUUID();
-    const inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars) VALUES(?,?,?,?)").bind(appId,userId,payload,amount).run();
+    const inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,platform_fee_stars,developer_net_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,payload,amount,fee,developerNet).run();
     let invoiceData={};
     try{
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Покупка приложения "+app.title).slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:app.title.slice(0,32),amount}]})});
@@ -817,7 +825,7 @@ async function handle(request, env) {
       await env.DB.prepare("UPDATE appnest_app_purchases SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta.last_row_id).run();
       return fail("Telegram не смог создать счёт. Попробуйте позже.",502);
     }
-    return json({success:true,purchase_id:inserted.meta.last_row_id,invoice_url:invoiceData.result,price_stars:amount,currency:"XTR",status:"pending"});
+    return json({success:true,purchase_id:inserted.meta.last_row_id,invoice_url:invoiceData.result,price_stars:amount,platform_fee_stars:fee,developer_net_stars:developerNet,currency:"XTR",status:"pending"});
   }
   if(path==="/developer/apps"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars,version,created_at,updated_at FROM appnest_apps WHERE created_by=? ORDER BY id DESC LIMIT 100").bind(userId).all();
@@ -1260,6 +1268,17 @@ async function handle(request, env) {
       await audit(env,userId,"autopilot.recommendation",String(id),b.status);
       return json({success:true,status:b.status});
     }
+    if(path==="/admin/monetization/settings"&&method==="GET"){
+      const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled,updated_at FROM appnest_monetization_settings WHERE id=1").first();
+      return json({success:true,settings:settings||{app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1,free_apps_enabled:1}});
+    }
+    if(path==="/admin/monetization/settings"&&method==="PUT"){
+      const b=await readJson(request),minimum=Number(b.app_min_price_stars),commission=Number(b.app_commission_percent);
+      if(!Number.isSafeInteger(minimum)||minimum<1||minimum>100000||!Number.isInteger(commission)||commission<0||commission>50||typeof b.paid_apps_enabled!=="boolean"||typeof b.free_apps_enabled!=="boolean")return fail("Минимум должен быть 1–100000 Stars, комиссия 0–50%, укажите оба переключателя");
+      await env.DB.prepare("UPDATE appnest_monetization_settings SET app_min_price_stars=?,app_commission_percent=?,paid_apps_enabled=?,free_apps_enabled=?,updated_by=?,updated_at=datetime('now') WHERE id=1").bind(minimum,commission,b.paid_apps_enabled?1:0,b.free_apps_enabled?1:0,userId).run();
+      await audit(env,userId,"monetization.settings.update","paid_apps",minimum+" Stars; commission "+commission+"%");
+      return json({success:true,settings:{app_min_price_stars:minimum,app_commission_percent:commission,paid_apps_enabled:b.paid_apps_enabled?1:0,free_apps_enabled:b.free_apps_enabled?1:0}});
+    }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
       const [products,promotionProducts,payments,promotionPayments,appPurchases,appTotals,totals]=await Promise.all([
@@ -1267,8 +1286,8 @@ async function handle(request, env) {
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
+        env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.platform_fee_stars,p.developer_net_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COALESCE(SUM(CASE WHEN status='paid' THEN platform_fee_stars ELSE 0 END),0) platform_fee_stars,COALESCE(SUM(CASE WHEN status='paid' THEN developer_net_stars ELSE 0 END),0) developer_net_stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_app_purchases)").first()
       ]);
       const totalOrders=Number(totals?.orders||0),totalStars=Number(totals?.stars||0),buyers=Number(totals?.buyers||0);

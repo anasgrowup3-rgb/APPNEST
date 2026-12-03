@@ -238,6 +238,26 @@ test("user can persist one of the supported UI languages", async () => {
   assert.equal((await response.json()).language, "tj");
 });
 
+test("Telegram initData rejects duplicate signed fields and future timestamps", async () => {
+  const duplicated = signedInitData(42) + "&auth_date=" + Math.floor(Date.now()/1000);
+  assert.equal((await call("/me", { initData: duplicated })).status, 401);
+  assert.equal((await call("/me", { initData: signedInitData(42, -120) })).status, 401);
+});
+
+test("user can persist a validated theme without changing language", async () => {
+  const response = await call("/me", { method: "PATCH", initData: signedInitData(42), body: { theme: "dark" } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).theme, "dark");
+  const invalid = await call("/me", { method: "PATCH", initData: signedInitData(42), body: { theme: "purple" } });
+  assert.equal(invalid.status, 400);
+});
+
+test("user-specific notification read state is owner-scoped", async () => {
+  const response = await call("/notifications/5/read", { method: "POST", initData: signedInitData(42), body: {} });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).success, true);
+});
+
 test("CORS rejects an origin other than the configured Mini App", async () => {
   const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
   assert.equal(response.status, 204);

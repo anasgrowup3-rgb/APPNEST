@@ -278,6 +278,37 @@ const SHA256_K = new Uint32Array([
 0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
 0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
 ]);
+export async function validateApkArchive(env,key,size){
+  if(!env?.FILES||!Number.isSafeInteger(size)||size<64)return false;
+  const tailLength=Math.min(size,65557);
+  const tailObject=await env.FILES.get(key,{range:{offset:size-tailLength,length:tailLength}});
+  if(!tailObject)return false;
+  const tail=new Uint8Array(await tailObject.arrayBuffer());
+  const view=new DataView(tail.buffer,tail.byteOffset,tail.byteLength);
+  let eocd=-1;
+  for(let i=tail.length-22;i>=Math.max(0,tail.length-65557);i--){
+    if(view.getUint32(i,true)===0x06054b50){eocd=i;break;}
+  }
+  if(eocd<0||eocd+22>tail.length)return false;
+  if(view.getUint16(eocd+4,true)!==0||view.getUint16(eocd+6,true)!==0)return false;
+  const entries=view.getUint16(eocd+10,true),directorySize=view.getUint32(eocd+12,true),directoryOffset=view.getUint32(eocd+16,true);
+  if(!entries||entries===0xffff||directorySize===0xffffffff||directoryOffset===0xffffffff||directoryOffset+directorySize>size||directorySize>32*1024*1024)return false;
+  const directoryObject=await env.FILES.get(key,{range:{offset:directoryOffset,length:directorySize}});
+  if(!directoryObject)return false;
+  const directory=new Uint8Array(await directoryObject.arrayBuffer()),dv=new DataView(directory.buffer,directory.byteOffset,directory.byteLength);
+  let offset=0,manifest=false,parsed=0;
+  while(offset+46<=directory.length&&parsed<entries){
+    if(dv.getUint32(offset,true)!==0x02014b50)return false;
+    const nameLength=dv.getUint16(offset+28,true),extraLength=dv.getUint16(offset+30,true),commentLength=dv.getUint16(offset+32,true);
+    const end=offset+46+nameLength+extraLength+commentLength;
+    if(end>directory.length||!nameLength)return false;
+    const name=new TextDecoder("utf-8").decode(directory.subarray(offset+46,offset+46+nameLength));
+    if(name==="AndroidManifest.xml")manifest=true;
+    offset=end;parsed++;
+  }
+  return manifest&&parsed===entries;
+}
+
 async function sha256Readable(stream) {
   const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
   const reader=stream.getReader();let carry=new Uint8Array(0),length=0;
@@ -1576,6 +1607,7 @@ async function handle(request, env) {
         const signatureObject=await env.FILES.get(session.object_key,{range:{offset:0,length:4}});
         const sig=new Uint8Array(await signatureObject.arrayBuffer());
         if(sig.length<4||sig[0]!==0x50||sig[1]!==0x4b||sig[2]!==0x03||sig[3]!==0x04){ await env.FILES.delete(session.object_key); await env.DB.prepare("UPDATE appnest_upload_sessions SET status='failed' WHERE id=?").bind(id).run(); return fail("Файл не имеет ZIP-сигнатуру"); }
+        if(!(await validateApkArchive(env,session.object_key,stored.size))){await env.FILES.delete(session.object_key);await env.DB.prepare("UPDATE appnest_upload_sessions SET status='failed' WHERE id=?").bind(id).run();return fail("APK не является корректным Android-пакетом: отсутствует или повреждён AndroidManifest.xml",422);}
         const suppliedSha=clean(session.client_sha256,64);
         if(suppliedSha && !/^[a-f0-9]{64}$/.test(suppliedSha)){await env.FILES.delete(session.object_key);await env.DB.prepare("UPDATE appnest_upload_sessions SET status='failed' WHERE id=?").bind(id).run();return fail("Некорректный SHA-256");}
         const actualSha=await sha256Readable(stored.body);

@@ -1191,7 +1191,7 @@ async function handle(request, env) {
   if (path.startsWith("/apps/") && path.endsWith("/versions") && method === "GET") {
     const id=Number(path.split("/")[2]);
     if(!Number.isSafeInteger(id)||id<1) return fail("Некорректное приложение");
-    const {results=[]}=await env.DB.prepare("SELECT v.version,v.version_code,v.min_android,v.size_bytes,v.release_notes,v.created_at FROM appnest_app_versions v JOIN appnest_apps a ON a.id=v.app_id WHERE v.app_id=? AND a.status='published' ORDER BY v.version_code DESC LIMIT 30").bind(id).all();
+    const {results=[]}=await env.DB.prepare("SELECT v.version,v.version_code,v.min_android,v.size_bytes,v.release_notes,v.created_at FROM appnest_app_versions v JOIN appnest_apps a ON a.id=v.app_id WHERE v.app_id=? AND a.status='published' AND v.status IN ('published','archived') ORDER BY v.version_code DESC LIMIT 30").bind(id).all();
     return json({success:true,versions:results});
   }
   if (path.startsWith("/apps/") && path.endsWith("/download-ticket") && method === "POST") {
@@ -1545,8 +1545,9 @@ async function handle(request, env) {
       if(isImage && size>10*1024*1024) return fail("Изображение превышает 10 МБ",413);
       if(appId && (!Number.isSafeInteger(appId)||appId<1)) return fail("Некорректный app_id");
       if(appId){
-        const app=await env.DB.prepare("SELECT id,version_code,created_by FROM appnest_apps WHERE id=?").bind(appId).first();
+        const app=await env.DB.prepare("SELECT id,version_code,created_by,status FROM appnest_apps WHERE id=?").bind(appId).first();
         if(!app||(!session.isAdmin&&String(app.created_by)!==String(userId))) return fail("Приложение не найдено среди ваших",404);
+        if(app.status==="pending_review")return fail("Сначала дождитесь решения модератора по текущей заявке",409);
         if(isApk&&meta.version_code<=Number(app.version_code||0)) return fail("version_code должен быть больше текущей версии",409);
       }
       const key=(isApk?"apk/":"media/")+crypto.randomUUID()+(isApk?".apk":mime==="image/png"?".png":mime==="image/webp"?".webp":".jpg");
@@ -1625,10 +1626,17 @@ async function handle(request, env) {
         if(suppliedSha && actualSha!==suppliedSha){await env.FILES.delete(session.object_key);await env.DB.prepare("UPDATE appnest_upload_sessions SET status='failed' WHERE id=?").bind(id).run();return fail("SHA-256 не совпадает: файл повреждён или изменён",422);}
         const sha=actualSha; verifiedApkSha=sha;
         if(session.app_id){
-          const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=?").bind(session.app_id).first();
+          const app=await env.DB.prepare("SELECT id,apk_key,status FROM appnest_apps WHERE id=?").bind(session.app_id).first();
+          if(!app)return fail("Приложение не найдено",404);
           const known=await env.DB.prepare("SELECT id FROM appnest_app_versions WHERE app_id=? AND apk_key=?").bind(session.app_id,session.object_key).first();
-          if(!known) await env.DB.prepare("INSERT INTO appnest_app_versions(app_id,version,version_code,min_android,size_bytes,apk_key,sha256,release_notes) VALUES(?,?,?,?,?,?,?,?)").bind(session.app_id,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,meta.release_notes).run();
-          await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,session.app_id).run();
+          if(!known){
+            if(app.status==="published"){
+              await env.DB.prepare("INSERT INTO appnest_app_versions(app_id,version,version_code,min_android,size_bytes,apk_key,sha256,release_notes,status) VALUES(?,?,?,?,?,?,?,?, 'pending')").bind(session.app_id,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,meta.release_notes).run();
+            }else{
+              await env.DB.prepare("INSERT INTO appnest_app_versions(app_id,version,version_code,min_android,size_bytes,apk_key,sha256,release_notes,status) VALUES(?,?,?,?,?,?,?,?, 'published')").bind(session.app_id,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,meta.release_notes).run();
+              await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,session.app_id).run();
+            }
+          }
         } else {
           const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80),distributionMode=data.distribution_mode==="paid"?"paid":"free",priceStars=distributionMode==="paid"?Number(data.price_stars):0;
           if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&(priceStars<50||data.terms_accepted!==true)))return fail("Цена платного приложения должна быть от 50 Stars и подтвердите условия продажи");
@@ -1682,8 +1690,23 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректный ID приложения");
       const app=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=?").bind(id).first();
       if(!app) return fail("Приложение не найдено",404);
-      const {results=[]}=await env.DB.prepare("SELECT id,version,version_code,min_android,size_bytes,sha256,release_notes,created_at FROM appnest_app_versions WHERE app_id=? ORDER BY version_code DESC").bind(id).all();
+      const {results=[]}=await env.DB.prepare("SELECT id,version,version_code,min_android,size_bytes,sha256,release_notes,status,created_at FROM appnest_app_versions WHERE app_id=? ORDER BY version_code DESC").bind(id).all();
       return json({success:true,versions:results});
+    }
+    if(path.startsWith("/admin/apps/")&&path.includes("/versions/")&&method==="PATCH"){
+      const bits=path.split("/"),appId=Number(bits[3]),versionId=Number(bits[5]),body=await readJson(request);
+      if(!Number.isSafeInteger(appId)||appId<1||!Number.isSafeInteger(versionId)||versionId<1||!["published","rejected"].includes(body.status))return fail("Некорректное решение по версии");
+      const version=await env.DB.prepare("SELECT id,app_id,version,version_code,min_android,size_bytes,apk_key,sha256,release_notes,status FROM appnest_app_versions WHERE id=? AND app_id=?").bind(versionId,appId).first();
+      if(!version||version.status!=="pending")return fail("Ожидающая версия не найдена",404);
+      if(body.status==="rejected"){
+        await env.DB.prepare("UPDATE appnest_app_versions SET status='rejected' WHERE id=? AND app_id=? AND status='pending'").bind(versionId,appId).run();
+      }else{
+        await env.DB.prepare("UPDATE appnest_app_versions SET status='archived' WHERE app_id=? AND status='published'").bind(appId).run();
+        await env.DB.prepare("UPDATE appnest_app_versions SET status='published' WHERE id=? AND app_id=? AND status='pending'").bind(versionId,appId).run();
+        await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(version.version,version.version_code,version.min_android,version.size_bytes,version.apk_key,version.sha256,appId).run();
+      }
+      await audit(env,userId,"app.version.moderate",String(versionId),body.status);
+      return json({success:true,status:body.status});
     }
     if (path.startsWith("/admin/channels/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);

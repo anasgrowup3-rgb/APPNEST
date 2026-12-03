@@ -1274,7 +1274,7 @@
   }
 
   function adminAddAppForm() {
-    if (!state.isAdmin) return;
+    if (!state.user) return toast("Войдите в APPNEST, чтобы публиковать приложения.");
 
     openModal(`
       <h2>Добавить приложение</h2>
@@ -1296,12 +1296,21 @@
         <label>Версия iOS<input name="ios_version" maxlength="40" placeholder="1.0.0"></label>
         <label>Ссылка Web<input name="web_url" type="url" placeholder="https://example.com"></label>
         <label>Версия Web<input name="web_version" maxlength="40"></label>
+        <fieldset class="platform-picker"><legend>Стоимость приложения</legend>
+          <label><input type="radio" name="distribution_mode" value="free" checked> Бесплатно</label>
+          <label><input type="radio" name="distribution_mode" value="paid"> Платно за Telegram Stars</label>
+          <label>Цена в Stars<input name="price_stars" type="number" min="50" max="100000" step="1" value="50"></label>
+          <label><input type="checkbox" name="terms_accepted"> Я подтверждаю право продавать приложение и согласен с правилами цифровых товаров Telegram Stars.</label>
+          <small>Комиссия и правила выплат должны быть отдельно опубликованы APPNEST. Автоматическая выплата разработчику пока не заявляется.</small>
+        </fieldset>
         <label>APK-файл (нужен, если выбрана Android)<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>
         <label>Иконка<input name="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Баннер<input name="banner" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <label>Скриншоты<input name="screenshots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
         <progress id="uploadProgress" max="100" value="0" style="width:100%"></progress><p id="uploadStatus" hidden>Подготовка загрузки</p>
-        <button class="primary-button full-button" type="submit">Загрузить и опубликовать</button>
+        <button type="button" class="secondary-button full-button" id="previewNewApp">Предпросмотр</button>
+        <button type="button" class="secondary-button full-button" id="cancelAppUpload" hidden>Отменить загрузку</button>
+        <button class="primary-button full-button" type="submit">Сохранить черновик и отправить на проверку</button>
       </form>
     `);
   }
@@ -1319,10 +1328,10 @@
       if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size))throw new Error("Для Android выберите APK-файл");
       if(!form.dataset.appId){
         if(platforms.includes("android")){
-          const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")}},setUploadProgress);
+          const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0}},setUploadProgress);
           form.dataset.appId=String(result.app_id);
         }else{
-          const result=await request("/admin/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version")})});
+          const result=await request("/admin/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0,terms_accepted:data.get("terms_accepted")==="on"})});
           form.dataset.appId=String(result.id);
         }
       }
@@ -1334,11 +1343,11 @@
         if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);
         form.dataset.mediaIndex=String(next+1);
       }
-      if(!form.dataset.published){
-        await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify({status:"published"})});
-        form.dataset.published="1";
+      if(!form.dataset.submitted){
+        await request("/developer/apps/"+appId+"/submit",{method:"POST",body:JSON.stringify({})});
+        form.dataset.submitted="1";
       }
-      closeModal();toast("Приложение загружено и опубликовано");
+      closeModal();toast("Черновик отправлен на модерацию. Публикация появится после проверки.");
       await loadApps();await loadAdmin();
     }catch(error){
       if(status)status.textContent="Ошибка: "+error.message+" · Повторите загрузку — завершённые этапы будут пропущены";

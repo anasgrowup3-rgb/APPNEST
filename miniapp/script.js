@@ -934,6 +934,8 @@
     try {
       const [apps,promotions,plans,summary,rewards]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards")]);
       host.hidden=false;
+      const developerAppsHost=$("#developerAppsList");
+      if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button>':'')+'<button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
       const select=$("#developerAppSelect");
       if(select){
         const eligible=(apps.apps||[]).filter(a=>a.status==="published");
@@ -1686,6 +1688,12 @@
       return;
     }
 
+    const devSubmit=event.target.closest("[data-dev-app-submit]");
+    if(devSubmit){devSubmit.disabled=true;request("/developer/apps/"+devSubmit.dataset.devAppSubmit+"/submit",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Отправлено на модерацию");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{devSubmit.disabled=false;});return;}
+    const devPrice=event.target.closest("[data-dev-app-price]");
+    if(devPrice){openModal('<h2>Стоимость приложения</h2><form id="developerAppPriceForm" data-app-id="'+devPrice.dataset.devAppPrice+'"><label>Модель<select name="distribution_mode"><option value="free">Бесплатно</option><option value="paid">Платно · Stars</option></select></label><label>Цена Stars<input name="price_stars" type="number" min="50" max="100000" step="1" value="'+Number(devPrice.dataset.price||50)+'"></label><label><input type="checkbox" name="terms_accepted"> Подтверждаю условия продажи цифрового товара через Telegram Stars.</label><button class="primary-button full-button">Сохранить цену</button></form>');const form=$("#developerAppPriceForm");if(form)form.elements.distribution_mode.value=devPrice.dataset.mode||"free";return;}
+    const preview=event.target.closest("#previewNewApp");
+    if(preview){const form=preview.closest("form"),d=new FormData(form),title=String(d.get("title")||"Без названия"),price=d.get("distribution_mode")==="paid"?"⭐ "+Number(d.get("price_stars")||0):"Бесплатно";openModal('<h2>Предпросмотр приложения</h2><article class="app-card"><div class="app-card-info"><h3>'+escapeHTML(title)+'</h3><p>'+escapeHTML(d.get("description")||"")+'</p><small>'+escapeHTML(d.get("category")||"")+' · v'+escapeHTML(d.get("version")||"—")+' · '+price+'</small></div></article><p>Это предварительный вид карточки. После отправки приложение попадёт на модерацию.</p>');return;}
     const recoveryGenerate=event.target.closest("#generateRecoveryCodes");
     if(recoveryGenerate){
       if(!confirm("Создать новые коды? Все предыдущие перестанут работать."))return;
@@ -1911,6 +1919,7 @@
 
   $("#historyButton")?.addEventListener("click", () => navigate("history"));
   $("#addAppButton")?.addEventListener("click", adminAddAppForm);
+  $("#developerAddAppButton")?.addEventListener("click",adminAddAppForm);
 
   document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});
 
@@ -2018,6 +2027,12 @@
           });
         })
         .catch(e=>{toast(e.message||"Не удалось создать счёт Telegram Stars");button.disabled=false;});
+    }
+    if(form.id==="developerAppPriceForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.terms_accepted=d.terms_accepted==="on";d.price_stars=Number(d.price_stars);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/apps/"+form.dataset.appId+"/monetization",{method:"PUT",body:JSON.stringify(d)}).then(()=>{toast("Цена сохранена");closeModal();loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{button.disabled=false;});
+      return;
     }
     if(form.id==="appReviewForm"){
       event.preventDefault();

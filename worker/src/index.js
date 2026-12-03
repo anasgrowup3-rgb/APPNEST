@@ -1252,6 +1252,7 @@ async function handle(request, env) {
     if(!changed.meta?.changes)return fail("Уведомление не найдено",404);
     return json({success:true});
   }
+  if (path.startsWith("/favorites/")) {
     const appId = Number(path.split("/")[2]);
     if (!Number.isSafeInteger(appId) || appId < 1) return fail("Некорректное приложение");
     if (method === "POST") {

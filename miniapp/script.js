@@ -40,10 +40,13 @@
     if(status) status.textContent=label+" · "+(total?Math.round(done/total*100):0)+"%";
   }
   const uploadSessionCache = new WeakMap();
+  let activeUploadSessionId=null;
+  let activeUploadXhr=null;
 
   function sendUploadPart(uploadId,partNumber,bytes,onProgress) {
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();
+      activeUploadXhr=xhr;
       xhr.open("PUT",API+`/admin/uploads/${encodeURIComponent(uploadId)}/parts?part_number=${partNumber}`);
       xhr.withCredentials=true;
       xhr.setRequestHeader("X-Telegram-Init-Data",initData);
@@ -51,12 +54,13 @@
       xhr.setRequestHeader("Content-Type","application/octet-stream");
       xhr.upload.onprogress=e=>{if(e.lengthComputable) onProgress(e.loaded,e.total);};
       xhr.onload=()=>{
+        if(activeUploadXhr===xhr)activeUploadXhr=null;
         let data={};try{data=JSON.parse(xhr.responseText);}catch{}
         if(xhr.status>=200&&xhr.status<300) resolve(data);
         else {const error=new Error(data.error||"Ошибка части "+partNumber);error.status=xhr.status;reject(error);}
       };
-      xhr.onerror=()=>reject(new Error("Сетевая ошибка при загрузке части "+partNumber));
-      xhr.onabort=()=>reject(new Error("Загрузка отменена"));
+      xhr.onerror=()=>{if(activeUploadXhr===xhr)activeUploadXhr=null;reject(new Error("Сетевая ошибка при загрузке части "+partNumber));};
+      xhr.onabort=()=>{if(activeUploadXhr===xhr)activeUploadXhr=null;reject(new Error("Загрузка отменена"));};
       xhr.send(bytes);
     });
   }
@@ -74,6 +78,8 @@
       session={uploadId:init.upload_id,partSize:init.part_size||8388608,completedParts:new Set()};
       sessions.set(cacheKey,session);
     }
+    activeUploadSessionId=session.uploadId;
+    const cancelButton=$("#cancelAppUpload");if(cancelButton)cancelButton.hidden=false;
     const count=Math.ceil(file.size/session.partSize);
     let sent=[...session.completedParts].reduce((total,part)=>total+Math.min(session.partSize,file.size-(part-1)*session.partSize),0);
     onProgress(sent,file.size);
@@ -113,6 +119,8 @@
         throw error;
       }
       sessions.delete(cacheKey);
+      activeUploadSessionId=null;
+      const cancelButton=$("#cancelAppUpload");if(cancelButton)cancelButton.hidden=true;
       return completed;
     } catch(error) {
       // Keep the open R2 session and acknowledged parts so the same File can resume on retry.
@@ -1950,6 +1958,15 @@
 
   $("#historyButton")?.addEventListener("click", () => navigate("history"));
   $("#addAppButton")?.addEventListener("click", adminAddAppForm);
+  $("#cancelAppUpload")?.addEventListener("click",async()=>{
+    const id=activeUploadSessionId;
+    activeUploadXhr?.abort();
+    if(id){try{await request("/admin/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
+    activeUploadSessionId=null;activeUploadXhr=null;
+    const button=$("#cancelAppUpload");if(button)button.hidden=true;
+    const status=$("#uploadStatus");if(status)status.textContent="Загрузка отменена. Незавершённая multipart-сессия закрыта.";
+    toast("Загрузка отменена");
+  });
   $("#developerAddAppButton")?.addEventListener("click",adminAddAppForm);
 
   document.addEventListener("change",event=>{if(event.target.id==="subscriptionMode")request("/admin/subscription-mode",{method:"PUT",body:JSON.stringify({mode:event.target.value})}).catch(e=>toast(e.message));if(event.target.id==="subscriptionsEnabled"){const toggle=event.target;toggle.disabled=true;request("/admin/subscriptions-enabled",{method:"PUT",body:JSON.stringify({enabled:toggle.checked})}).then(()=>toast(toggle.checked?"Проверка подписки включена":"Проверка подписки выключена")).catch(e=>{toggle.checked=!toggle.checked;toast(e.message);}).finally(()=>{toggle.disabled=false;});}});

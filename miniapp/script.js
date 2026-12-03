@@ -1409,7 +1409,7 @@
       if(!platforms.length)throw new Error("Выберите хотя бы одну платформу");
       if(platforms.includes("ios")&&iosUrl&&!iosUrl.toLowerCase().startsWith("https://"))throw new Error("Ссылка iOS должна начинаться с HTTPS");
       if(platforms.includes("web")&&!webUrl.toLowerCase().startsWith("https://"))throw new Error("Для Web укажите HTTPS-ссылку");
-      if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size))throw new Error("Для Android выберите APK-файл");
+      if(platforms.includes("android")&&(!(apk instanceof File)||!apk.size)&&options.submitForReview!==false)throw new Error("Для отправки Android-приложения на проверку нужен APK. Можно сохранить черновик и добавить файл позже.");
       if(!form.dataset.appId){
         if(platforms.includes("android")){
           const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0,terms_accepted:data.get("terms_accepted")==="on"}},setUploadProgress);

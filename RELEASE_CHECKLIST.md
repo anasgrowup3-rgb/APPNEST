@@ -57,3 +57,21 @@ This checklist is a release gate, not a statement that production is currently a
 ## Current known limits
 
 The branch preview is configured to call only the isolated integration Worker, not the production Worker. The real-service script still requires disposable Telegram channel/member fixtures for full live Telegram validation. Android Chrome and Telegram WebView acceptance require a real device/client. No malware scanning service is included.
+
+## Stage 5 implementation checkpoint — Telegram, users and access
+
+Implementation changes are committed on `feat/appnest-stable-api`; this section records source work separately from live acceptance.
+
+- [x] Harden Telegram initData validation: HMAC, freshness, duplicate fields and positive Telegram user IDs.
+- [x] Preserve hashed server sessions, expiry, logout invalidation, rate limits and server-side role checks.
+- [x] Persist per-user theme preference alongside existing language preference.
+- [x] Keep live getChatMember checks fail-closed and verify bot administrator status before enabling required channels.
+- [x] Keep free/paid purchase entitlements and subscription checks on server-side download paths.
+- [x] Add user-scoped notifications for purchases, course payments and published app versions, including deduplication/read state.
+- [x] Track Telegram bot blocked/unblocked updates through my_chat_member.
+- [ ] Run the updated Worker and migration tests in GitHub Actions and inspect their logs.
+- [ ] Test live Telegram initData, membership matrix and bot block/unblock with disposable test identities.
+- [ ] Test Android Telegram WebView, Android Chrome and regular browser on real devices.
+- [ ] Complete end-to-end user/admin interaction and security acceptance.
+
+A source-level implementation checkbox does not mean the corresponding real Telegram or device acceptance item has passed.

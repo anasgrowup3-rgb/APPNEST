@@ -548,6 +548,15 @@ async function handleTelegramUpdate(request, env) {
       ? (forwarded.data?.app_purchase ? "Покупка приложения APPNEST подтверждена ⭐ Теперь приложение доступно в разделе покупок." : forwarded.data?.course ? "Оплата курса APPNEST подтверждена ⭐ Доступ к материалам открыт в каталоге курсов." : forwarded.data?.promotion ? "Оплата продвижения APPNEST подтверждена ⭐ Заявка передана администратору на проверку." : TELEGRAM_BOT_TEXT[language].paid)
       : TELEGRAM_BOT_TEXT[language].pending;
     await telegramSend(env, update.message.chat.id, text);
+    if(forwarded.data?.app_purchase&&forwarded.data?.app_id){
+      try{
+        const app=await env.DB.prepare("SELECT title,created_by FROM appnest_apps WHERE id=?").bind(forwarded.data.app_id).first();
+        const developerId=String(app?.created_by||"");
+        if(app&&/^\\d{5,15}$/.test(developerId)&&developerId!==String(update.message.from.id)){
+          await telegramSend(env,Number(developerId),"Твоё приложение «"+app.title+"» купили за "+Number(update.message.successful_payment?.total_amount||0)+" ⭐. Покупка подтверждена сервером. Начисление после комиссии отражено в кабинете разработчика.");
+        }
+      }catch{console.warn("APPNEST developer purchase notification unavailable");}
+    }
     return json({ success: true, payment_forwarded: !!forwarded.data?.success });
   }
 
@@ -598,8 +607,6 @@ async function handleTelegramUpdate(request, env) {
   } else if (command === "/id") {
     const idText = language === "tj" ? "Telegram ID-и шумо: " : language === "en" ? "Your Telegram ID: " : "Твой Telegram ID: ";
     await telegramSend(env, message.chat.id, idText + String(message.from.id));
-  } else if (command === "/paysupport") {
-    await telegramSend(env, message.chat.id, t.paysupport);
   } else if (message.document) {
     await telegramSend(env, message.chat.id, t.document);
   } else if (raw && !raw.startsWith("/")) {

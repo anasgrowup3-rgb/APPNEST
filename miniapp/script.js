@@ -691,6 +691,10 @@
       setTimeout(() => loadProfileData(), 2500);
     } catch (error) {
       const data = error.data || {};
+      if(data.payment_required){
+        openModal(`<h2>Платное приложение</h2><p>Для скачивания нужно купить приложение за ⭐ ${Number(data.price_stars||0)}. Доступ откроется только после серверного подтверждения оплаты.</p><button class="primary-button full-button" data-purchase="${escapeHTML(id)}">Купить за ⭐ ${Number(data.price_stars||0)}</button>`);
+        return;
+      }
       if (data.subscription_required) {
         const channels = (data.channels || []).map(channel => `<p>${escapeHTML(channel.title)} — ${channel.subscribed ? "✓ подписка есть" : "подпишитесь"}</p>
           <a class="secondary-button full-button" href="${escapeHTML(channel.invite_url)}" target="_blank" rel="noopener noreferrer">Открыть канал</a>`).join("");
@@ -858,11 +862,21 @@
       state.notifications = data.notifications || [];
       loadGrowthDiscovery();
       renderProfile();
+      loadPurchaseHistory();
       loadDeveloperWorkspace();
     } catch (error) {
       if(error.status===401){showAuthGate();return;}
       console.error("APPNEST profile:", error);
     }
+  }
+
+  async function loadPurchaseHistory(){
+    const host=$("#appPurchaseHistory");if(!host)return;
+    host.textContent="Загружаем историю покупок…";
+    try{
+      const data=await request("/purchases");
+      host.innerHTML=(data.purchases||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.title)+'</strong><small>'+Number(p.amount_stars)+' ⭐ · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||"")+'</small></div>'+(p.status==="paid"?'<button data-purchase-redownload="'+p.app_id+'">Скачать</button>':'')+'</article>').join("")||'<p class="admin-empty">Покупок пока нет.</p>';
+    }catch(error){host.innerHTML='<p class="admin-load-error">'+escapeHTML(error.message||"Не удалось загрузить покупки")+'</p><button type="button" id="retryPurchaseHistory">Повторить</button>';}
   }
 
   async function loadCourses() {
@@ -1688,6 +1702,9 @@
       return;
     }
 
+    const redownload=event.target.closest("[data-purchase-redownload]");
+    if(redownload){downloadApp(redownload.dataset.purchaseRedownload);return;}
+    if(event.target.closest("#retryPurchaseHistory")){loadPurchaseHistory();return;}
     const devSubmit=event.target.closest("[data-dev-app-submit]");
     if(devSubmit){devSubmit.disabled=true;request("/developer/apps/"+devSubmit.dataset.devAppSubmit+"/submit",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Отправлено на модерацию");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{devSubmit.disabled=false;});return;}
     const devPrice=event.target.closest("[data-dev-app-price]");

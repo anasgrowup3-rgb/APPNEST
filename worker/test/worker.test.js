@@ -1271,3 +1271,38 @@ test("APK archive validation requires a central-directory AndroidManifest.xml en
   assert.equal(await validate(makeArchive("AndroidManifest.xml")),true);
   assert.equal(await validate(makeArchive("assets/data.bin")),false);
 });
+
+test("paid app invoice requires buyer terms and snapshots APPNEST commission", async () => {
+  const environment=env(),inserted=[];
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT is_blocked"))return{is_blocked:0};
+      if(sql.includes("SELECT language FROM users"))return{language:"ru"};
+      if(sql.includes("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps"))return{id:1,title:"Paid app",status:"published",distribution_mode:"paid",price_stars:80};
+      if(sql.includes("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled"))return{app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1};
+      if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid'"))return null;
+      if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='pending'"))return null;
+      if(sql.includes("SELECT count FROM appnest_rate_limits"))return{count:0};
+      return null;
+    },
+    run:async()=>{if(sql.includes("INSERT INTO appnest_app_purchases"))inserted.push(args);return{meta:{changes:1,last_row_id:55}};},
+    all:async()=>({results:[]})
+  }),first:async()=>null,run:async()=>({meta:{changes:1}})});
+  const originalFetch=globalThis.fetch;
+  let invoiceBody=null;
+  globalThis.fetch=async(url,options)=>{invoiceBody=JSON.parse(options.body);return new Response(JSON.stringify({ok:true,result:"https://t.me/$test-invoice"}),{status:200,headers:{"content-type":"application/json"}});};
+  try{
+    const denied=await call("/apps/1/purchase",{method:"POST",initData:signedInitData(424242),body:{},environment});
+    assert.equal(denied.status,400);
+    const created=await call("/apps/1/purchase",{method:"POST",initData:signedInitData(424242),body:{terms_accepted:true},environment});
+    assert.equal(created.status,200);
+    const result=await created.json();
+    assert.equal(result.invoice_url,"https://t.me/$test-invoice");
+    assert.equal(result.platform_fee_stars,12);
+    assert.equal(result.developer_net_stars,68);
+    assert.equal(inserted.length,1);
+    assert.equal(invoiceBody.currency,"XTR");
+    assert.equal(invoiceBody.provider_token,undefined);
+    assert.equal(invoiceBody.prices[0].amount,80);
+  }finally{globalThis.fetch=originalFetch;}
+});

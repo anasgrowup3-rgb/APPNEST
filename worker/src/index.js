@@ -1333,7 +1333,7 @@ async function handle(request, env) {
     }
     if(path==="/admin/monetization/settings"&&method==="GET"){
       const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled,free_apps_enabled,updated_at FROM appnest_monetization_settings WHERE id=1").first();
-      return json({success:true,settings:settings||{app_min_price_stars:50,app_commission_percent:15,paid_apps_enabled:1,free_apps_enabled:1}});
+      return json({success:true,settings:settings||{app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:0,fixed_fee_stars:0,paid_apps_enabled:1,free_apps_enabled:1}});
     }
     if(path==="/admin/monetization/settings"&&method==="PUT"){
       const b=await readJson(request),minimum=Number(b.app_min_price_stars),commission=Number(b.app_commission_percent),fixedFee=Number(b.fixed_fee_stars||0);

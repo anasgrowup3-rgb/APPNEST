@@ -864,7 +864,7 @@ async function handle(request, env) {
     return json({success:true,purchase_id:inserted.meta.last_row_id,invoice_url:invoiceData.result,price_stars:amount,platform_fee_stars:fee,developer_net_stars:developerNet,currency:"XTR",status:"pending"});
   }
   if(path==="/developer/apps"&&method==="GET"){
-    const {results=[]}=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars,version,created_at,updated_at FROM appnest_apps WHERE created_by=? ORDER BY id DESC LIMIT 100").bind(userId).all();
+    const {results=[]}=await env.DB.prepare("SELECT id,title,description,developer,category,status,distribution_mode,price_stars,version,created_at,updated_at FROM appnest_apps WHERE created_by=? ORDER BY id DESC LIMIT 100").bind(userId).all();
     return json({success:true,apps:results});
   }
   if(path.startsWith("/developer/apps/")&&path.endsWith("/monetization")&&method==="PUT"){
@@ -2060,7 +2060,7 @@ async function handle(request, env) {
         safeFirst("SELECT COUNT(*) n FROM users",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM appnest_downloads",{n:0}),
         safeAll("SELECT id,user_id,message,created_at,status FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50"),
-        safeAll("SELECT id,title,description,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,created_by FROM appnest_apps ORDER BY created_at DESC LIMIT 100"),
+        safeAll("SELECT id,title,description,developer,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,created_by FROM appnest_apps ORDER BY created_at DESC LIMIT 100"),
         safeAll("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50"),
         safeAll("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id"),
         safeAll("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14"),

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot, validateApkArchive } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -1256,4 +1256,17 @@ test("paid app successful_payment creates one entitlement receipt and ignores we
   assert.equal(state.status,"paid");
   const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
   assert.equal((await retry.json()).duplicate,true);
+});
+
+test("APK archive validation requires a central-directory AndroidManifest.xml entry", async () => {
+  const makeArchive=name=>{
+    const fileName=new TextEncoder().encode(name),local=new Uint8Array(4),central=new Uint8Array(46+fileName.length),eocd=new Uint8Array(22);
+    new DataView(local.buffer).setUint32(0,0x04034b50,true);
+    const cd=new DataView(central.buffer);cd.setUint32(0,0x02014b50,true);cd.setUint16(28,fileName.length,true);central.set(fileName,46);
+    const end=new DataView(eocd.buffer);end.setUint32(0,0x06054b50,true);end.setUint16(8,1,true);end.setUint16(10,1,true);end.setUint32(12,central.length,true);end.setUint32(16,local.length,true);
+    const all=new Uint8Array(local.length+central.length+eocd.length);all.set(local);all.set(central,local.length);all.set(eocd,local.length+central.length);return all;
+  };
+  const validate=async bytes=>validateApkArchive({FILES:{get:async(_key,range)=>{const part=bytes.slice(range.range.offset,range.range.offset+range.range.length);return{arrayBuffer:async()=>part.buffer.slice(part.byteOffset,part.byteOffset+part.byteLength)};}}},"apk/test.apk",bytes.length);
+  assert.equal(await validate(makeArchive("AndroidManifest.xml")),true);
+  assert.equal(await validate(makeArchive("assets/data.bin")),false);
 });

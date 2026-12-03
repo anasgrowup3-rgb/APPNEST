@@ -845,6 +845,8 @@ async function handle(request, env) {
     const app=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps WHERE id=?").bind(appId).first();
     if(!app||app.status!=="published")return fail("Приложение не найдено",404);
     if(app.distribution_mode!=="paid"||Number(app.price_stars)<1)return json({success:true,free:true,price_stars:0});
+    const purchaseBody=await readJson(request);
+    if(purchaseBody.terms_accepted!==true)return fail("Перед покупкой подтвердите условия цифровых товаров APPNEST",400);
     const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
     if(settings&&Number(settings.paid_apps_enabled)!==1)return fail("Покупка платных приложений временно отключена",503);
     const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();
@@ -858,7 +860,12 @@ async function handle(request, env) {
     if(!Number.isSafeInteger(amount)||amount<minPrice||amount>100000)return fail("Цена приложения меньше установленного минимума или настроена некорректно",409);
     const fee=Math.min(amount,Math.round(amount*commission/100)),developerNet=amount-fee;
     const payload="appnest:app:"+appId+":"+crypto.randomUUID();
-    const inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,platform_fee_stars,developer_net_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,payload,amount,fee,developerNet).run();
+    let inserted;
+    try{
+      inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,platform_fee_stars,developer_net_stars,terms_accepted_at) VALUES(?,?,?,?,?,?,datetime('now'))").bind(appId,userId,payload,amount,fee,developerNet).run();
+    }catch{
+      return fail("Заказ уже создаётся или ожидает оплаты. Обновите страницу и проверьте покупки.",409);
+    }
     let invoiceData={};
     try{
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Покупка приложения "+app.title).slice(0,255),payload,currency:"XTR",prices:[{label:app.title.slice(0,32),amount}]})});
@@ -885,7 +892,7 @@ async function handle(request, env) {
     if(!app)return fail("Приложение не найдено среди ваших",404);
     if(Number(app.price_stars)!==price||app.distribution_mode!==mode){
       await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,app.distribution_mode||"free",Number(app.price_stars||0),mode,price).run();
-      await env.DB.prepare("UPDATE appnest_apps SET distribution_mode=?,price_stars=?,updated_at=datetime('now') WHERE id=? AND created_by=?").bind(mode,price,appId,userId).run();
+      await env.DB.prepare("UPDATE appnest_apps SET distribution_mode=?,price_stars=?,seller_terms_accepted_at=CASE WHEN ?='paid' THEN datetime('now') ELSE seller_terms_accepted_at END,updated_at=datetime('now') WHERE id=? AND created_by=?").bind(mode,price,mode,appId,userId).run();
       await audit(env,userId,"app.price.update",String(appId),mode==="paid"?String(price)+" XTR":"free");
     }
     return json({success:true,distribution_mode:mode,price_stars:price});
@@ -1657,7 +1664,7 @@ async function handle(request, env) {
             const iosUrl=clean(data.ios_url,1000),webUrl=clean(data.web_url,1000);
             if(platforms.includes("ios")&&iosUrl&&!validHttpUrl(iosUrl))return fail("Ссылка iOS должна быть корректной HTTPS-ссылкой");
             if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите HTTPS-ссылку");
-            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40),distributionMode,priceStars).run();
+            const ins=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,seller_terms_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='paid' THEN datetime('now') ELSE NULL END)").bind(title,description,developer,category,meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,"draft",userId,JSON.stringify(platforms),iosUrl,clean(data.ios_version,40),webUrl,clean(data.web_version,40),distributionMode,priceStars,distributionMode).run();
             session.app_id=ins.meta.last_row_id;
             if(distributionMode==="paid")await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,'free',0,'paid',?)").bind(session.app_id,userId,priceStars).run();
           }
@@ -2116,8 +2123,8 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&(price<50||b.terms_accepted!==true)))return fail("Для платной публикации укажите цену от 50 Stars и подтвердите условия продажи");
       const monetization=await env.DB.prepare("SELECT paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
       if(monetization&&((mode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(mode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
-      const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?,?,?)")
-        .bind(title,description,developer,category,version,"draft",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40),mode,price).run();
+      const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,seller_terms_accepted_at) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?,?,?,CASE WHEN ?='paid' THEN datetime('now') ELSE NULL END)")
+        .bind(title,description,developer,category,version,"draft",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40),mode,price,mode).run();
       const id=inserted.meta.last_row_id;
       if(mode==="paid")await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,'free',0,'paid',?)").bind(id,userId,price).run();
       await audit(env,userId,"app.create",String(id),"platforms="+platforms.join(",")+"; mode="+mode);

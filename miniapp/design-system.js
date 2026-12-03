@@ -10,6 +10,8 @@
     if (persist) {
       try { localStorage.setItem(key, theme); } catch {}
     }
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = theme === "dark" ? "#101914" : "#f4f2eb";
     if (button) {
       button.textContent = theme === "dark" ? "☼" : "◐";
       button.setAttribute("aria-label", theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему");

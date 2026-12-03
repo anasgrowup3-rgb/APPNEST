@@ -1379,7 +1379,7 @@
           <label><input type="radio" name="distribution_mode" value="free" checked> Бесплатно</label>
           <label><input type="radio" name="distribution_mode" value="paid"> Платно за Telegram Stars</label>
           <label>Цена в Stars<input name="price_stars" type="number" min="50" max="100000" step="1" value="50"></label>
-          <label><input type="checkbox" name="terms_accepted"> Я подтверждаю право продавать приложение и согласен с правилами цифровых товаров Telegram Stars.</label>
+          <label><input type="checkbox" name="terms_accepted"> Я подтверждаю право продавать приложение и согласен с <a href="#" data-page="terms">условиями APPNEST</a> и правилами Telegram Stars.</label>
           <small>Комиссия и правила выплат должны быть отдельно опубликованы APPNEST. Автоматическая выплата разработчику пока не заявляется.</small>
         </fieldset>
         <label>APK-файл (нужен, если выбрана Android)<input name="apk" type="file" accept=".apk,application/vnd.android.package-archive"></label>

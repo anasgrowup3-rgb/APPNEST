@@ -329,3 +329,7 @@ button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:ca
 @keyframes errorShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @media(max-width:600px){.course-card{grid-template-columns:1fr;gap:12px}.course-card>.admin-actions{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap}}
 @media(prefers-color-scheme:dark){body:not([data-theme="light"]){--signal:#f29a7d;--faint:#a1b0a3}}
+
+.purchase-success-icon{width:76px;height:76px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:var(--color-forest,#176b4a);color:#fff;font-size:42px;font-weight:800;animation:appnest-purchase-pop .48s cubic-bezier(.2,.8,.2,1) both;box-shadow:0 0 0 0 rgba(23,107,74,.25)}
+@keyframes appnest-purchase-pop{0%{transform:scale(.55);opacity:0;box-shadow:0 0 0 0 rgba(23,107,74,.25)}70%{transform:scale(1.08);opacity:1;box-shadow:0 0 0 16px rgba(23,107,74,0)}100%{transform:scale(1);opacity:1;box-shadow:0 0 0 0 rgba(23,107,74,0)}}
+@media(prefers-reduced-motion:reduce){.purchase-success-icon{animation:none}}

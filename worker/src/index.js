@@ -776,6 +776,15 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path.startsWith("/apps/")&&path.endsWith("/purchase-status")&&method==="GET"){
+    const appId=Number(path.split("/")[2]);
+    const purchase=await env.DB.prepare("SELECT id,amount_stars,status,paid_at,refunded_at FROM appnest_app_purchases WHERE app_id=? AND user_id=? ORDER BY id DESC LIMIT 1").bind(appId,userId).first();
+    return json({success:true,owned:purchase?.status==="paid",purchase:purchase||null});
+  }
+  if(path==="/purchases"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT p.id,p.app_id,a.title,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 100").bind(userId).all();
+    return json({success:true,purchases:results});
+  }
   if(path.startsWith("/apps/")&&path.endsWith("/purchase")&&method==="POST"){
     const appId=Number(path.split("/")[2]);
     if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
@@ -2053,7 +2062,7 @@ async function handle(request, env) {
       if(!session.isAdmin&&body.status!==undefined)return fail("Разработчик не может самостоятельно публиковать приложение",403);
       const fields={title:"title",description:"description",developer:"developer",category:"category",version:"version",min_android:"min_android",status:"status",ios_url:"ios_url",ios_version:"ios_version",web_url:"web_url",web_version:"web_version"};
       const sets=[],values=[];
-      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:500); if(key==="status"&&!["draft","published","archived"].includes(value)) return fail("Недопустимый статус"); if(["ios_url","web_url"].includes(key)&&value&&!validHttpUrl(value)) return fail("Ссылка "+key+" должна быть корректным HTTPS/HTTP URL"); sets.push(col+"=?"); values.push(value); }
+      for(const [key,col] of Object.entries(fields)) if(body[key]!==undefined){ const value=clean(body[key],key==="description"?5000:500); if(key==="status"&&!["draft","pending_review","published","rejected","suspended","archived"].includes(value)) return fail("Недопустимый статус"); if(["ios_url","web_url"].includes(key)&&value&&!validHttpUrl(value)) return fail("Ссылка "+key+" должна быть корректным HTTPS/HTTP URL"); sets.push(col+"=?"); values.push(value); }
       if(body.platforms!==undefined){
         const platforms=[...new Set(Array.isArray(body.platforms)?body.platforms:[])].filter(p=>["android","ios","web"].includes(p));
         if(!platforms.length)return fail("Выберите хотя бы одну платформу");

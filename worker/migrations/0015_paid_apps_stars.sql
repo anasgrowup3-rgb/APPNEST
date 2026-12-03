@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS appnest_app_purchases (
   invoice_payload TEXT NOT NULL UNIQUE,
   amount_stars INTEGER NOT NULL CHECK(amount_stars BETWEEN 1 AND 100000),
   currency TEXT NOT NULL DEFAULT 'XTR' CHECK(currency='XTR'),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','failed','refunded','expired')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','failed','refunded','expired','cancelled')),
   telegram_charge_id TEXT UNIQUE,
   provider_charge_id TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

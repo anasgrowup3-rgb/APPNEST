@@ -417,7 +417,7 @@ test("multipart image upload streams a part, completes, and attaches media using
               if (sql.includes("SELECT is_blocked")) return {is_blocked:0};
               if (sql.includes("SELECT count FROM appnest_rate_limits")) return {count:1};
               if (sql.includes("SELECT * FROM appnest_upload_sessions")) return session;
-              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code FROM appnest_apps")) return {id:5,version_code:1};
+              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by FROM appnest_apps")) return {id:5,version_code:1,created_by:"42"};
               if (sql.includes("SELECT screenshots_json")) return {screenshots_json:"[]"};
               if (sql.includes("COALESCE(SUM(size_bytes)")) return {n:0};
               return null;
@@ -1080,7 +1080,8 @@ test("Stars pre-checkout accepts a matching pending course order only", async ()
   const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
   const response=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
   assert.equal(response.status,200);
-  assert.equal((await response.json()).ok,true);
+  const precheckoutResult=await response.json();
+  assert.equal(precheckoutResult.ok,true,JSON.stringify(precheckoutResult));
 });
 
 test("verified Telegram Stars payment automatically unlocks the paid course", async () => {

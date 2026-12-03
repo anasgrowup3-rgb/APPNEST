@@ -1287,7 +1287,7 @@ test("paid app invoice requires buyer terms and snapshots APPNEST commission", a
     },
     run:async()=>{if(sql.includes("INSERT INTO appnest_app_purchases"))inserted.push(args);return{meta:{changes:1,last_row_id:55}};},
     all:async()=>({results:[]})
-  }),first:async()=>null,run:async()=>({meta:{changes:1}})});
+  }),first:async()=>sql.includes("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled")?{app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:1,fixed_fee_stars:3,paid_apps_enabled:1}:null,run:async()=>({meta:{changes:1}})});
   const originalFetch=globalThis.fetch;
   let invoiceBody=null;
   globalThis.fetch=async(url,options)=>{invoiceBody=JSON.parse(options.body);return new Response(JSON.stringify({ok:true,result:"https://t.me/$test-invoice"}),{status:200,headers:{"content-type":"application/json"}});};

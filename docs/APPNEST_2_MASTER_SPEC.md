@@ -226,3 +226,163 @@ A feature is complete only when all applicable layers pass: UI interaction, Work
 - [ ] Stage 2 design system and architecture redesign — intentionally not part of Stage 1.
 
 **Next phase entry rule:** Stage 2 must create a genuinely new visual system (no purple), screen map, responsive/mobile/Telegram WebView rules, design tokens and reusable Vanilla JS/CSS components. Do not begin paid-APK implementation until the purchase/entitlement schema and payment state machine in this specification are reflected in the architecture.
+
+
+---
+
+# Supplemental audit — history, route collisions, URLs and complete resource registry
+
+**Supplemental verification:** 2026-12-03  
+**Audited revision:** `7926893791363ce099403bc516c8945bf84585f1`  
+This supplement corrects the initial audit checklist where repository evidence was not yet explicit enough. It is part of Stage 1; it does not claim to complete implementation work.
+
+## A. Historical development and stages 0–12
+
+The repository currently exposes 32 branches and pull requests #1–#28. The current selected implementation branch is `feat/appnest-stable-api`; its HEAD is the audited revision above. The GitHub PR history is the reliable reconstructable development record available in this repository.
+
+### PR timeline recovered from GitHub
+
+| PR | Historical scope | State |
+|---|---|---|
+| #1 | Authenticated catalogue, admin and resumable uploads | Closed |
+| #2 | Standalone and guest accounts | Closed |
+| #3 | Secure admin recovery, direct access and Telegram diagnostics | Closed |
+| #4 | Admin control for subscription enforcement | Closed |
+| #5 | Direct root-admin recovery entry | Closed |
+| #6 | Secure Telegram root-admin sign-in | Closed |
+| #7 | Admin sign-in entry in profile | Closed |
+| #8 | Telegram retry handling and product-plan updates | Closed |
+| #9 | Isolated integration preflight | Closed |
+| #10 | Storage-only integration test mode | Closed |
+| #11 | Tested Mini App frontend rebuild | Closed |
+| #12 | CI validation on main and Worker tests | Closed |
+| #13 | Admin sessions, downloads and upload authorization | Closed |
+| #14 | Admin user-ID validation | Closed |
+| #15 | Accurate 404 handling for admin mutations | Closed |
+| #16–17 | Verify Telegram channel permissions before enabling subscription gates | Closed |
+| #18 | Authenticated admin dashboard API smoke tests | Closed |
+| #19 | Admin category/channel missing-record handling | Closed |
+| #20 | Resilient admin workspace rebuild | Closed |
+| #21–23 | Category icon rendering, layout and cache fixes | Closed |
+| #24 | Per-app subscription and rewarded-ad gates; introduces Monetag and migration 0006 | **Open Draft — do not merge as-is** |
+| #25–26 | Sponsor campaigns and subscriber attribution | Closed |
+| #27 | Audit, developer analytics, courses and Creator Rewards | Closed |
+| #28 | Growth, analytics, autopilot and Stars | Closed |
+
+### What can and cannot be claimed about stages 0–12
+
+- The current branch contains no canonical stage-by-stage archive or index that maps every historical commit/PR to the user's exact numbered stages 0–12.
+- `docs/PRODUCT_MASTER_PLAN.md`, `docs/stage3-analytics-stars.md`, and the PR history preserve product and implementation milestones, but do not provide a complete authoritative stage 0–12 completion ledger.
+- Therefore, this audit reconstructs the verifiable history from branches, PRs, commits, source and migrations; it does **not** invent missing stage numbers or claim that all historical stage checklists were recovered verbatim.
+- Stage 3's old document says a Python long-polling bot should process payment events. The current `main.py` explicitly disables that runtime and the current Worker handles webhook updates. The old bot-operating instructions are stale and must not be followed.
+- PR #27 and #28 are closed, and their relevant source/migrations are present in the audited branch. This establishes source integration, not real-world payment or production acceptance.
+
+## B. Route and handler collision audit
+
+A static scan of `worker/src/index.js` found **122 route-condition statements and 118 distinct exact method/operator/path-prefix signatures**. Most repeated path strings are intentional because the same resource supports different HTTP methods or different suffixes.
+
+Four repeated prefix+method patterns were inspected:
+- `POST /sponsors/*`: separate `/view`, `/click` and `/join` suffix checks; not the same endpoint.
+- `POST /apps/*`: separate `/download-ticket` and `/download` suffix checks; not the same endpoint.
+- `POST /admin/promotion/queue/*`: separate `/resolve` and `/retry` suffix checks; not the same endpoint.
+- `PATCH /admin/feedback/*`: **actual duplicate handler collision** at source lines 1738 and 1963.
+
+### Confirmed defect: duplicate feedback PATCH handler
+
+The earlier handler at approximately line 1738 accepts statuses `open`, `resolved`, and `rejected`, then writes a basic audit event. A second handler at approximately line 1963 matches the same `path.startsWith("/admin/feedback/") && method === "PATCH"` condition, but accepts only `open` and `resolved` and writes a different audit record shape. Because the earlier condition returns first, the later handler is unreachable. This is a real duplicate, not a false positive from different HTTP verbs.
+
+**Classification:** broken/duplicated backend handler; preserve one canonical implementation and add regression tests in the implementation phase. No code was changed during this audit.
+
+Other duplicate-looking conditions are not automatically defects: `GET` and `PATCH /me`, `GET` and `POST /developer/promotions`, or `GET` and `PUT /admin/autopilot/settings` are distinct method contracts. Route-prefix scans alone must not be used to delete them.
+
+## C. Hard-coded, legacy and placeholder URL inventory
+
+| Location | URL/reference | Assessment |
+|---|---|---|
+| `miniapp/index.html` meta `appnest-api-base` | `https://appnest-integration-api.anas-grow-up-3.workers.dev/api` | **High-risk environment coupling.** The checked-in frontend defaults to the integration Worker. Verify the actual served HTML and configure the API base per environment before any release. Never let production frontend silently call integration data. |
+| `miniapp/script.js` fallback | Same integration Worker URL | Same risk remains even if the HTML meta tag is removed; replace with an explicit environment-safe configuration in a later implementation phase. |
+| `worker/src/index.js` | `https://appnest-api.anas-grow-up-3.workers.dev/api` | Production Worker absolute reference used in a Telegram webhook/menu-related integration path; confirm it is the intended current canonical hostname before changing. |
+| `worker/src/index.js` | `https://appnest-ekd.pages.dev` | Legacy Pages frontend reference, including referral/deep-link construction; verify current ownership and redirect behavior. |
+| `worker/src/index.js` | `https://appnest-web.anas-grow-up-3.workers.dev/` | Older frontend Worker reference; verify whether it is still live or obsolete. |
+| Source/docs/examples | `https://t.me/username`, `https://t.me/...`, `https://example.com`, `https://...` | Placeholders/examples, not valid production destinations. Ensure they cannot be published as real channel or app links. |
+| Source compatibility | `http://t.me/`, `https://telegram.me/` | Legacy Telegram URL forms accepted by parsing/normalization logic; not necessarily broken, but canonical output should use HTTPS `t.me`. |
+
+No live URL was opened or changed as part of this static repository audit. The current validity/ownership of old Pages and Worker hostnames remains an external deployment check.
+
+## D. D1 table and migration registry
+
+The migration directory contains 15 files: numbered migrations 0001–0005, 0007–0013, plus three date-stamped migrations. There is no 0006 in the selected branch. Migration 0006 exists only in the separate open PR #24 and is coupled to the rejected Monetag implementation; do not cherry-pick or replay it without redesign.
+
+### Legacy/base schema and compatibility copies
+
+- Legacy/base entities in 0001: `users`, `categories`, `apps`, `app_versions`, `favorites`, `downloads`, `feedback`, `notifications`, `required_channels`, `settings`, `ad_campaigns`, `admin_audit`, `rate_limits`.
+- Upload/ads/access entities in 0002: `upload_sessions`, `upload_parts`, `ad_frequency`, `download_tokens`.
+- Production-compatible APPNEST namespace in 0003: `appnest_categories`, `appnest_apps`, `appnest_app_versions`, `appnest_favorites`, `appnest_downloads`, `appnest_feedback`, `appnest_notifications`, `appnest_required_channels`, `appnest_settings`, `appnest_ad_campaigns`, `appnest_admin_audit`, `appnest_rate_limits`, `appnest_upload_sessions`, `appnest_upload_parts`, `appnest_ad_frequency`, `appnest_download_tokens`.
+- Identity/admin: `appnest_credentials`, `appnest_auth_sessions`, `appnest_admins` (0004), `appnest_admin_recovery_codes` (0005).
+- Sponsor marketplace: `appnest_sponsor_campaigns`, `appnest_sponsor_invites`, `appnest_sponsor_members`, `appnest_sponsor_events`, `appnest_sponsor_webhook_updates` (0007).
+- Developer monetization: `appnest_app_promotions`, `appnest_developer_plan_requests` (0008).
+- Learning and rewards: `appnest_courses`, `appnest_course_enrollments`, `appnest_creator_reward_submissions` (0009).
+- Promotion publishing: `appnest_promotion_settings`, `appnest_promotion_queue` (0010).
+- Growth/referrals: `appnest_referral_codes`, `appnest_referral_attributions`, `appnest_growth_campaigns`, `appnest_growth_events`, `appnest_growth_partners` (0011).
+- Pro/payments/analytics/autopilot: `appnest_pro_products`, `appnest_pro_payments`, `appnest_pro_entitlements`, `appnest_payment_webhook_updates`, `appnest_analytics_daily`, `appnest_autopilot_settings`, `appnest_autopilot_recommendations` (0012).
+- Platform metadata: 0013 adds the `idx_appnest_apps_platforms` index.
+- Course Stars: `appnest_course_payments` (20261202_course_stars.sql).
+- Page analytics: `appnest_page_visits` (20261202_page_visits.sql).
+- Promotion Stars: `appnest_promotion_products`, `appnest_promotion_payments` (20261202_promotion_stars.sql).
+
+The legacy and `appnest_*` tables are parallel compatibility/data domains, not proof that the Worker writes to both. The audited Worker predominantly uses the `appnest_*` entities. Do not drop or consolidate the legacy tables until production usage and foreign keys are proven.
+
+**Missing schema for requested capability:** no paid-APK purchase/entitlement table was found. Course Stars and Pro/promotion payments are separate products.
+
+## E. R2 objects, Worker bindings and Telegram integrations
+
+### Worker bindings and config
+
+- Runtime code expects D1 binding `DB` and R2 binding `FILES`; Worker checks for missing bindings on relevant paths.
+- Production Wrangler config declares the Worker name and hourly Cron, but deliberately contains no fabricated D1 ID or R2 bucket identifier.
+- `worker/wrangler.integration.example.jsonc` explicitly declares `DB` → `appnest-integration-db` and `FILES` → `appnest-integration-files`, but its D1 ID and admin/origin values are placeholders. This file is a template, not proof that live Cloudflare bindings currently exist.
+- Secrets/config expected by code/docs include `BOT_TOKEN`, `ADMIN_IDS`, `ALLOWED_ORIGIN` or `ALLOWED_ORIGINS`, optional upload size/auth age/subscription flags. Secret values are intentionally not recorded here.
+
+### R2 object lifecycle found in source
+
+- APK objects are private and streamed through Worker after authorization; direct public object URLs are not used by the normal download path.
+- Upload sessions persist the R2 object key and multipart upload ID in D1; parts are uploaded, completed, validated, or aborted.
+- APK upload validates ZIP signature and server-side SHA-256; this is integrity validation, not malware scanning.
+- Media objects include app icons, banners and screenshots; image signatures are checked against PNG/JPEG/WebP content types.
+- The Worker reads/deletes objects by the stored D1 key and uses generated object keys (including the legacy direct-upload `apk/` and `icons/` prefixes). The full key namespace is dynamic; do not infer an exhaustive prefix list from the few literals.
+- Hourly cleanup aborts expired multipart sessions and prunes expired tickets/session metadata; it does not delete app/user records or all historical APK/media objects.
+
+### Telegram integration map
+
+- Mini App: Telegram WebApp SDK, initData validation, user identity, invoice UI, theme/back-button integration paths.
+- Bot API: Worker webhook; `getChatMember` for required channel checks; invoice creation; payment pre-checkout/successful-payment processing; refund handling for supported products; menu-button setup.
+- Sponsor workflow: generated invite links and membership attribution; bot must have appropriate rights in sponsor channels.
+- Courses: course catalogue, enrollment and Stars payment records exist, but a complete personalized course invite/revoke/access lifecycle was not found.
+- Real test boundary: the harness can make real Telegram membership calls with dedicated fixtures when configured; its signed initData fixtures are synthetic. The harness does not currently prove real Stars invoice, course purchase, paid APK purchase or refund behavior.
+
+## F. Consolidated feature classification
+
+| Classification | Confirmed items |
+|---|---|
+| Ready in source / CI-covered in part | Catalogue APIs, auth/session foundation, favorites/history, multipart R2 upload, SHA-256 and private download tickets, app version history, admin authorization foundation, channel membership logic, ads and frequency cap, sponsor attribution, growth/referrals, promotion queue, analytics snapshots, Pro and promotion Stars foundations, course Stars payment storage/handlers. “Ready in source” does not mean production acceptance. |
+| Partially ready | Complete user/admin UI coverage; RU/TJ/EN dynamic translation; Android/Telegram WebView acceptance; Creator Rewards fulfilment/anti-fraud; developer analytics depth; course lessons/progress/private access; course invite/revoke; real Stars/refund tests; live Telegram and Cloudflare integration verification. |
+| Broken / collision found | Duplicate `PATCH /admin/feedback/:id` handlers; frontend's hard-coded integration API default is unsafe for an unambiguous production/test split; old bot-operating instructions conflict with Worker webhook runtime. |
+| Missing | Paid APK Stars purchase and entitlement flow; a verified complete course-channel access lifecycle; canonical stage 0–12 completion ledger; real Stars integration coverage; complete proof that every visible control has a working handler and useful empty/error states. |
+| Rejected / not to restore without approval | Monetag integration from PR #24; competing Python long-polling bot runtime; fake catalogue data, invented analytics/rewards, public APK URLs, unapproved paid infrastructure. |
+
+## G. Corrected Stage 1 completion checklist
+
+- [x] Current repository, selected branch, all visible branches and PRs #1–#28 reviewed.
+- [x] Historical development milestones reconstructed from available PR metadata; limits of missing canonical stage 0–12 records explicitly documented.
+- [x] User, admin, Worker API, D1, R2, Telegram and test/CI inventories documented.
+- [x] Features classified as source-present, partial, broken, missing or rejected.
+- [x] User journeys and admin domains mapped; paid APK and course access gaps separated from existing Stars products.
+- [x] Creator Rewards, Developer Analytics, ads, sponsor campaigns, growth and Stars promotion requirements recovered.
+- [x] Migration/table registry and migration 0006 conflict documented.
+- [x] Duplicate route scan completed; unreachable duplicate feedback handler identified precisely.
+- [x] Hard-coded integration/production/legacy/placeholder URLs listed and assessed.
+- [x] R2 lifecycle, DB/FILES bindings, Telegram webhook and Bot API responsibilities documented.
+- [x] APPNEST 2.0 acceptance specification and unresolved risks documented.
+- [ ] Stage 2 — separate design-system work; not part of Stage 1.
+
+**Stage 1 outcome:** audit and requirements registry are complete to the extent supported by the accessible repository and GitHub history. Historical stage-number checklists that are not present in repository records are explicitly marked unrecoverable rather than fabricated. The confirmed defects above remain implementation tasks for subsequent phases; this audit did not modify runtime code, D1, R2, Cloudflare configuration, production or deployment.

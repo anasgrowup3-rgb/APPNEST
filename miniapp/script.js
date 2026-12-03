@@ -71,7 +71,7 @@
     const cacheKey=kind+":"+JSON.stringify(Object.entries(extra).sort(([a],[b])=>a.localeCompare(b)));
     let session=sessions.get(cacheKey);
     if(!session){
-      const init=await request("/admin/uploads",{method:"POST",body:JSON.stringify({
+      const init=await request("/developer/uploads",{method:"POST",body:JSON.stringify({
         kind,filename:file.name,size_bytes:file.size,content_type:file.type||"application/octet-stream",
         ...extra
       })});
@@ -110,7 +110,7 @@
       }
       let completed;
       try {
-        completed=await request("/admin/uploads/"+encodeURIComponent(session.uploadId)+"/complete",{method:"POST",body:JSON.stringify({})});
+        completed=await request("/developer/uploads/"+encodeURIComponent(session.uploadId)+"/complete",{method:"POST",body:JSON.stringify({})});
       } catch(error) {
         if(error.status===404||error.status===410) {
           sessions.delete(cacheKey);
@@ -1395,7 +1395,7 @@
           const result=await uploadFileMultipart(apk,"apk",{version:data.get("version"),version_code:Number(data.get("version_code")),min_android:data.get("min_android"),release_notes:data.get("release_notes"),metadata:{title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0,terms_accepted:data.get("terms_accepted")==="on"}},setUploadProgress);
           form.dataset.appId=String(result.app_id);
         }else{
-          const result=await request("/admin/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0,terms_accepted:data.get("terms_accepted")==="on"})});
+          const result=await request("/developer/apps/catalog",{method:"POST",body:JSON.stringify({title:data.get("title"),description:data.get("description"),developer:data.get("developer"),category:data.get("category"),version:data.get("version"),platforms,ios_url:iosUrl,ios_version:data.get("ios_version"),web_url:webUrl,web_version:data.get("web_version"),distribution_mode:data.get("distribution_mode")||"free",price_stars:Number(data.get("price_stars"))||0,terms_accepted:data.get("terms_accepted")==="on"})});
           form.dataset.appId=String(result.id);
         }
       }
@@ -1961,7 +1961,7 @@
   $("#cancelAppUpload")?.addEventListener("click",async()=>{
     const id=activeUploadSessionId;
     activeUploadXhr?.abort();
-    if(id){try{await request("/admin/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
+    if(id){try{await request("/developer/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
     activeUploadSessionId=null;activeUploadXhr=null;
     const button=$("#cancelAppUpload");if(button)button.hidden=true;
     const status=$("#uploadStatus");if(status)status.textContent="Загрузка отменена. Незавершённая multipart-сессия закрыта.";
@@ -2046,7 +2046,7 @@
     }
 
     const form=event.target;
-    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),platforms:data.getAll("platforms"),ios_url:data.get("ios_url"),ios_version:data.get("ios_version"),web_url:data.get("web_url"),web_version:data.get("web_version")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/admin/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
+    if(form.id==="editAppForm"){event.preventDefault();const data=new FormData(form),appId=Number(form.dataset.appId),payload={title:data.get("title"),description:data.get("description"),category:data.get("category"),developer:data.get("developer"),platforms:data.getAll("platforms"),ios_url:data.get("ios_url"),ios_version:data.get("ios_version"),web_url:data.get("web_url"),web_version:data.get("web_version")},button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");if(status)status.hidden=false;(async()=>{if(!form.dataset.metadataSaved){await request("/developer/apps/"+appId,{method:"PATCH",body:JSON.stringify(payload)});form.dataset.metadataSaved="1";}const media=[[data.get("icon"),"icon"],[data.get("banner"),"banner"],...[...(data.getAll("screenshots")||[])].map(file=>[file,"screenshot"])];let next=Number(form.dataset.mediaIndex)||0;for(;next<media.length;next++){const [file,kind]=media[next];if(file instanceof File&&file.size)await uploadFileMultipart(file,kind,{app_id:appId},setUploadProgress);form.dataset.mediaIndex=String(next+1);}closeModal();toast("Изменения сохранены");await loadAdmin();await loadApps();})().catch(e=>{if(status)status.textContent="Ошибка: "+e.message+" · Повторите сохранение — завершённые этапы будут пропущены";button.disabled=false;toast(e.message);});}
     if(form.id==="updateApkForm"){event.preventDefault();const d=new FormData(form),file=d.get("apk"),button=form.querySelector("button");button.disabled=true;const status=$("#uploadStatus");status.hidden=false;uploadFileMultipart(file,"apk",{app_id:Number(form.dataset.appId),version:d.get("version"),version_code:Number(d.get("version_code")),min_android:d.get("min_android"),release_notes:d.get("release_notes")},setUploadProgress).then(()=>{closeModal();toast("Обновление загружено");loadAdmin();loadApps();}).catch(e=>{status.textContent="Ошибка: "+e.message+" · Нажмите повторить";button.disabled=false;button.textContent="Повторить загрузку";toast(e.message);});}
     if(form.id==="categoryForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/categories",{method:"POST",body:JSON.stringify(d)}).then(loadAdmin).catch(e=>toast(e.message));}
     if(form.id==="channelForm"){event.preventDefault();const d=Object.fromEntries(new FormData(form));request("/admin/channels",{method:"POST",body:JSON.stringify(d)}).then(data=>{toast(data.message||"Канал добавлен");loadAdmin();}).catch(e=>toast(e.message));}

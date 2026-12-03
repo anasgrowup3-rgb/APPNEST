@@ -869,6 +869,17 @@
       const data = await request("/me");
       state.language = data.language || state.language || "ru";
       if($("#languageSelect")) $("#languageSelect").value=state.language;
+      const savedTheme = ["system","light","dark"].includes(data.theme) ? data.theme : "system";
+      try {
+        if(savedTheme==="system") localStorage.removeItem("appnest-theme");
+        else localStorage.setItem("appnest-theme",savedTheme);
+      } catch {}
+      const effectiveTheme = savedTheme==="system"
+        ? (tg?.colorScheme==="dark" || (!tg?.colorScheme && window.matchMedia?.("(prefers-color-scheme: dark)").matches) ? "dark" : "light")
+        : savedTheme;
+      document.body.dataset.theme = effectiveTheme;
+      const themeColor = $('meta[name="theme-color"]');
+      if(themeColor) themeColor.content = effectiveTheme==="dark" ? "#101914" : "#f4f2eb";
       state.user = data.user || null;
       const pendingReferral=(()=>{try{return localStorage.getItem("appnest-pending-referral")||"";}catch{return "";}})();
       if(pendingReferral){request("/growth/referral/claim",{method:"POST",body:JSON.stringify({code:pendingReferral})}).then(()=>{try{localStorage.removeItem("appnest-pending-referral");}catch{}}).catch(()=>{});}
@@ -2083,6 +2094,14 @@
 
   $("#languageSelect")?.addEventListener("change", event => {
     setLanguage(event.target.value);
+  });
+
+  $("#themeToggle")?.addEventListener("click", () => {
+    setTimeout(() => {
+      const theme = document.body.dataset.theme === "dark" ? "dark" : "light";
+      request("/me", { method: "PATCH", body: JSON.stringify({ theme }) })
+        .catch(error => { if(error.status !== 401) console.warn("APPNEST theme preference:", error.message); });
+    }, 0);
   });
 
   document.addEventListener("submit", event => {

@@ -727,11 +727,15 @@
     }
   }
 
-  async function purchaseApp(id){
+  function purchaseApp(id){
+    openModal('<h2>Подтверди покупку</h2><p>Покупка цифрового приложения будет списана в Telegram Stars (XTR). Доступ появится только после подтверждения платежа сервером.</p><details><summary>Краткие условия</summary><p>Цена указана в Stars. Возврат рассматривается поддержкой. После подтверждённого возврата доступ прекращается.</p></details><button type="button" class="secondary-button full-button" data-open-purchase-terms>Полные условия APPNEST</button><label><input type="checkbox" id="acceptAppPurchaseTerms"> Я прочитал(а) и принимаю условия покупки.</label><button type="button" class="primary-button full-button" data-confirm-app-purchase="'+escapeHTML(id)+'">Продолжить к оплате</button>');
+  }
+
+  async function startAppPurchase(id){
     if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST внутри Telegram, чтобы оплатить Stars.");return;}
     const buttons=[...document.querySelectorAll('[data-purchase="'+CSS.escape(String(id))+'"]')];buttons.forEach(b=>b.disabled=true);
     try{
-      const order=await request("/apps/"+encodeURIComponent(id)+"/purchase",{method:"POST",body:JSON.stringify({})});
+      const order=await request("/apps/"+encodeURIComponent(id)+"/purchase",{method:"POST",body:JSON.stringify({terms_accepted:true})});
       if(order.owned||order.free){buttons.forEach(b=>b.disabled=false);toast(order.owned?"Это приложение уже куплено.":"Приложение бесплатное.");await downloadApp(id);return;}
       if(!order.invoice_url)throw new Error("Telegram не вернул ссылку на счёт.");
       tg.openInvoice(order.invoice_url,async status=>{
@@ -1724,6 +1728,10 @@
     const retryButton = event.target.closest("[data-retry-download]");
     if (retryButton) { const retryId = retryButton.dataset.retryDownload; closeModal(); downloadApp(retryId); return; }
 
+    const openPurchaseTerms=event.target.closest("[data-open-purchase-terms]");
+    if(openPurchaseTerms){closeModal();navigate("terms");return;}
+    const confirmPurchase=event.target.closest("[data-confirm-app-purchase]");
+    if(confirmPurchase){const accepted=$("#acceptAppPurchaseTerms")?.checked;if(!accepted){toast("Сначала подтвердите условия покупки.");return;}const id=confirmPurchase.dataset.confirmAppPurchase;closeModal();startAppPurchase(id);return;}
     const purchaseButton=event.target.closest("[data-purchase]");
     if(purchaseButton){purchaseApp(purchaseButton.dataset.purchase);return;}
     const downloadButton = event.target.closest("[data-download]");

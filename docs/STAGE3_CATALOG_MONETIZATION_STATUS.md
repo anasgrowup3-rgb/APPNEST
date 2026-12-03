@@ -47,8 +47,7 @@ The new migration-specific test also verifies review rating constraints, pending
 
 ## Important remaining release gates
 
-This checkpoint does **not** claim that every monetization item in the larger proposal is complete:
-- Paid APK purchases, Stars invoice handling, per-app entitlements, refund handling and the APPNEST commission ledger are not yet implemented. Existing Pro/course/promotion Stars payments are separate products and must not be represented as APK purchases.
+This Stage 3 checkpoint was followed by Stage 4. Paid APK purchases, XTR invoices, server-confirmed entitlements, commission snapshots, admin refunds, developer earnings and moderated APK version updates are implemented on the same branch; see `docs/STAGE4_PUBLISHING_PAID_APPS.md`.
 - The current Creator Rewards process accepts creator-submitted video URLs and claimed views, then relies on manual verification. It does not have authoritative platform analytics APIs or automated anti-fraud verification.
 - Creator Rewards still uses its existing status model; a separate clarification-request state and reward payout ledger need a follow-up implementation.
 - Real Telegram Stars transactions have not been executed in production. Do not use real user payments for test runs.

@@ -41,6 +41,7 @@
   }
   const uploadSessionCache = new WeakMap();
   let activeUploadSessionId=null;
+  let activeUploadStorageKey=null;
   let activeUploadXhr=null;
 
   function sendUploadPart(uploadId,partNumber,bytes,onProgress) {
@@ -69,15 +70,28 @@
     let sessions=uploadSessionCache.get(file);
     if(!sessions){sessions=new Map();uploadSessionCache.set(file,sessions);}
     const cacheKey=kind+":"+JSON.stringify(Object.entries(extra).sort(([a],[b])=>a.localeCompare(b)));
+    const storageKey="appnest-upload:"+kind+":"+file.name+":"+file.size+":"+file.lastModified+":"+JSON.stringify(Object.entries(extra).sort(([a],[b])=>a.localeCompare(b)));
     let session=sessions.get(cacheKey);
     if(!session){
-      const init=await request("/developer/uploads",{method:"POST",body:JSON.stringify({
-        kind,filename:file.name,size_bytes:file.size,content_type:file.type||"application/octet-stream",
-        ...extra
-      })});
-      session={uploadId:init.upload_id,partSize:init.part_size||8388608,completedParts:new Set()};
+      let saved=null;try{saved=JSON.parse(localStorage.getItem(storageKey)||"null");}catch{}
+      if(saved?.uploadId){
+        try{
+          const state=await request("/developer/uploads/"+encodeURIComponent(saved.uploadId));
+          if(state.status==="open"&&Number(state.expected_size)===file.size)session={uploadId:saved.uploadId,partSize:Number(state.part_size)||8388608,completedParts:new Set((state.parts||[]).map(Number))};
+        }catch{}
+      }
+      if(!session){
+        try{localStorage.removeItem(storageKey);}catch{}
+        const init=await request("/developer/uploads",{method:"POST",body:JSON.stringify({
+          kind,filename:file.name,size_bytes:file.size,content_type:file.type||"application/octet-stream",
+          ...extra
+        })});
+        session={uploadId:init.upload_id,partSize:init.part_size||8388608,completedParts:new Set()};
+        try{localStorage.setItem(storageKey,JSON.stringify({uploadId:session.uploadId}));}catch{}
+      }
       sessions.set(cacheKey,session);
     }
+    activeUploadStorageKey=storageKey;
     activeUploadSessionId=session.uploadId;
     const cancelButton=$("#cancelAppUpload");if(cancelButton)cancelButton.hidden=false;
     const count=Math.ceil(file.size/session.partSize);
@@ -100,7 +114,7 @@
           } catch(e) {
             error=e;
             if(e.status===404||e.status===410) {
-              sessions.delete(cacheKey);
+              sessions.delete(cacheKey);try{localStorage.removeItem(storageKey);}catch{}
               throw new Error("Сессия загрузки истекла. Повторите выбор файла для новой загрузки.");
             }
             if(attempt<2) await new Promise(r=>setTimeout(r,500*(attempt+1)));
@@ -113,13 +127,13 @@
         completed=await request("/developer/uploads/"+encodeURIComponent(session.uploadId)+"/complete",{method:"POST",body:JSON.stringify({})});
       } catch(error) {
         if(error.status===404||error.status===410) {
-          sessions.delete(cacheKey);
+          sessions.delete(cacheKey);try{localStorage.removeItem(storageKey);}catch{}
           throw new Error("Сессия загрузки истекла. Выберите файл заново для новой загрузки.");
         }
         throw error;
       }
-      sessions.delete(cacheKey);
-      activeUploadSessionId=null;
+      sessions.delete(cacheKey);try{localStorage.removeItem(storageKey);}catch{}
+      activeUploadSessionId=null;activeUploadStorageKey=null;
       const cancelButton=$("#cancelAppUpload");if(cancelButton)cancelButton.hidden=true;
       return completed;
     } catch(error) {
@@ -1969,7 +1983,8 @@
     const id=activeUploadSessionId;
     activeUploadXhr?.abort();
     if(id){try{await request("/developer/uploads/"+encodeURIComponent(id),{method:"DELETE",body:JSON.stringify({})});}catch{}}
-    activeUploadSessionId=null;activeUploadXhr=null;
+    if(activeUploadStorageKey){try{localStorage.removeItem(activeUploadStorageKey);}catch{}}
+    activeUploadSessionId=null;activeUploadStorageKey=null;activeUploadXhr=null;
     const button=$("#cancelAppUpload");if(button)button.hidden=true;
     const status=$("#uploadStatus");if(status)status.textContent="Загрузка отменена. Незавершённая multipart-сессия закрыта.";
     toast("Загрузка отменена");

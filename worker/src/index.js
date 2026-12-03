@@ -609,9 +609,10 @@ async function handle(request, env) {
     const event=safeJson(body,null),q=event&&event.pre_checkout_query,payload=clean(q&&q.invoice_payload,128),tgId=String(q&&q.from&&q.from.id||"");
     if(!q||!q.id||!isTelegramUserId(tgId)||q.currency!=="XTR")return json({ok:false,reason:"invalid_checkout"});
     const order=await env.DB.prepare("SELECT id FROM appnest_pro_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
-    const promotionOrder=order?null:await env.DB.prepare("SELECT id FROM appnest_promotion_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
-    const courseOrder=order||promotionOrder?null:await env.DB.prepare("SELECT id FROM appnest_course_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
-    const valid=!!(order||promotionOrder||courseOrder);
+    const appPurchase=order?null:await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    const promotionOrder=order||appPurchase?null:await env.DB.prepare("SELECT id FROM appnest_promotion_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    const courseOrder=order||appPurchase||promotionOrder?null:await env.DB.prepare("SELECT id FROM appnest_course_payments WHERE invoice_payload=? AND user_id=? AND currency='XTR' AND amount_stars=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(payload,tgId,Number(q.total_amount)).first();
+    const valid=!!(order||appPurchase||promotionOrder||courseOrder);
     return json({ok:valid,reason:valid?"ready":"order_not_found_or_expired"});
   }
   if(path==="/telegram/payments-webhook"&&method==="POST"){
@@ -643,6 +644,20 @@ async function handle(request, env) {
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
         await audit(env,tgId,"course.stars.success",String(courseOrder.course_id),String(payment.total_amount)+" XTR");
         return json({success:true,activated:true,course:true});
+      }
+      const appOrder=await env.DB.prepare("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
+      if(appOrder){
+        if(String(appOrder.user_id)!==tgId||Number(appOrder.amount_stars)!==Number(payment.total_amount))return fail("Paid app receipt does not match the order",409);
+        const sameReceipt=appOrder.status==="paid"&&appOrder.telegram_charge_id===String(payment.telegram_payment_charge_id);
+        if(appOrder.status==="paid"&&!sameReceipt)return fail("Paid app charge ID does not match",409);
+        if(appOrder.status!=="pending"&&!sameReceipt)return fail("Paid app order is not pending",409);
+        if(!sameReceipt){
+          const claimed=await env.DB.prepare("UPDATE appnest_app_purchases SET status='paid',telegram_charge_id=?,provider_charge_id=?,paid_at=datetime('now') WHERE id=? AND user_id=? AND status='pending' AND amount_stars=?").bind(String(payment.telegram_payment_charge_id),clean(payment.provider_payment_charge_id,200),appOrder.id,tgId,Number(payment.total_amount)).run();
+          if(!claimed.meta?.changes)return fail("Paid app order was already processed",409);
+        }
+        await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
+        await audit(env,tgId,"app.purchase.success",String(appOrder.app_id),String(payment.total_amount)+" XTR");
+        return json({success:true,activated:true,app_purchase:true,app_id:appOrder.app_id});
       }
       const promoOrder=await env.DB.prepare("SELECT id,promotion_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_promotion_payments WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
       if(!promoOrder||String(promoOrder.user_id)!==tgId||Number(promoOrder.amount_stars)!==Number(payment.total_amount))return fail("Payment does not match an APPNEST order",409);
@@ -727,7 +742,7 @@ async function handle(request, env) {
   if (path === "/apps" && method === "GET") {
     const category = clean(url.searchParams.get("category"), 80);
     const query = clean(url.searchParams.get("q"), 100);
-    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at,platforms_json,ios_url,ios_version,web_url,web_version, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) OR EXISTS(SELECT 1 FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, EXISTS(SELECT 1 FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now')) AS is_manually_promoted, COALESCE((SELECT MAX(mp.priority) FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now')),0) AS manual_priority, COALESCE((SELECT mp.placement FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now') ORDER BY mp.priority DESC,mp.id DESC LIMIT 1),'') AS manual_placement, COALESCE((SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1),(SELECT r.reward_placement FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now') ORDER BY CASE r.reward_placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1)) AS promotion_placement FROM appnest_apps WHERE status='published'";
+    let sql = "SELECT id,title,description,developer,category,version,version_code,min_android,size_bytes,icon_key,banner_key,screenshots_json,downloads,created_at,updated_at,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars, CASE WHEN EXISTS(SELECT 1 FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now')) OR EXISTS(SELECT 1 FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now')) THEN 1 ELSE 0 END AS is_promoted, EXISTS(SELECT 1 FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now')) AS is_manually_promoted, COALESCE((SELECT MAX(mp.priority) FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now')),0) AS manual_priority, COALESCE((SELECT mp.placement FROM appnest_manual_promotions mp WHERE mp.app_id=appnest_apps.id AND mp.active=1 AND mp.starts_at<=datetime('now') AND mp.ends_at>=datetime('now') ORDER BY mp.priority DESC,mp.id DESC LIMIT 1),'') AS manual_placement, COALESCE((SELECT p.placement FROM appnest_app_promotions p WHERE p.app_id=appnest_apps.id AND p.status='approved' AND p.payment_status='paid' AND p.starts_at<=datetime('now') AND p.ends_at>=datetime('now') ORDER BY CASE p.placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1),(SELECT r.reward_placement FROM appnest_creator_reward_submissions r WHERE r.app_id=appnest_apps.id AND r.status='approved' AND r.starts_at<=datetime('now') AND r.ends_at>=datetime('now') ORDER BY CASE r.reward_placement WHEN 'featured' THEN 0 ELSE 1 END LIMIT 1)) AS promotion_placement FROM appnest_apps WHERE status='published'";
     const args = [];
     if (category) { sql += " AND category=?"; args.push(category); }
     if (query) { sql += " AND (title LIKE ? OR description LIKE ? OR developer LIKE ?)"; args.push("%"+query+"%","%"+query+"%","%"+query+"%"); }
@@ -743,8 +758,9 @@ async function handle(request, env) {
     if(!ticket) return fail("Ссылка истекла или уже использована",410);
     const consumed=await env.DB.prepare("UPDATE appnest_download_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at IS NULL AND expires_at>?").bind(tokenHash,Math.floor(Date.now()/1000)).run();
     if(!consumed.meta?.changes) return fail("Ссылка уже использована",410);
-    const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=? AND status='published'").bind(ticket.app_id).first();
+    const app=await env.DB.prepare("SELECT id,apk_key,distribution_mode FROM appnest_apps WHERE id=? AND status='published'").bind(ticket.app_id).first();
     if(!app) return fail("Приложение не найдено",404);
+    if(app.distribution_mode==="paid"){const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(ticket.app_id,ticket.user_id).first();if(!owned)return fail("Покупка не подтверждена или доступ отозван",402);}
     const object=await env.FILES.get(app.apk_key);
     if(!object) return fail("APK-файл временно недоступен",404);
     await logDownload(env,ticket.user_id,ticket.app_id);
@@ -760,6 +776,63 @@ async function handle(request, env) {
   const session = await auth(request, env);
   if (session.error) return session.error;
   const userId = session.user.id;
+  if(path.startsWith("/apps/")&&path.endsWith("/purchase")&&method==="POST"){
+    const appId=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
+    if(!isTelegramUserId(userId))return fail("Для оплаты Stars войдите через Telegram",403);
+    if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
+    const app=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps WHERE id=?").bind(appId).first();
+    if(!app||app.status!=="published")return fail("Приложение не найдено",404);
+    if(app.distribution_mode!=="paid"||Number(app.price_stars)<1)return json({success:true,free:true,price_stars:0});
+    const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();
+    if(owned)return json({success:true,owned:true,app_id:appId});
+    await env.DB.prepare("UPDATE appnest_app_purchases SET status='expired' WHERE user_id=? AND status='pending' AND created_at<datetime('now','-30 minutes')").bind(userId).run();
+    const pending=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='pending' AND created_at>=datetime('now','-30 minutes')").bind(appId,userId).first();
+    if(pending)return fail("У вас уже есть неоплаченный счёт. Завершите его в Telegram или попробуйте позже.",409);
+    if(await rateLimit(env,"app-purchase:"+userId,4,60))return fail("Слишком много попыток. Подождите минуту.",429);
+    const amount=Number(app.price_stars);
+    if(!Number.isSafeInteger(amount)||amount<50||amount>100000)return fail("Цена приложения настроена некорректно",409);
+    const payload="appnest:app:"+appId+":"+crypto.randomUUID();
+    const inserted=await env.DB.prepare("INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars) VALUES(?,?,?,?)").bind(appId,userId,payload,amount).run();
+    let invoiceData={};
+    try{
+      const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createInvoiceLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:("APPNEST · "+app.title).slice(0,32),description:("Покупка приложения "+app.title).slice(0,255),payload,provider_token:"",currency:"XTR",prices:[{label:app.title.slice(0,32),amount}]})});
+      invoiceData=await response.json().catch(()=>({}));
+      if(!response.ok||!invoiceData.ok||!invoiceData.result)throw new Error("invoice");
+    }catch{
+      await env.DB.prepare("UPDATE appnest_app_purchases SET status='failed' WHERE id=? AND status='pending'").bind(inserted.meta.last_row_id).run();
+      return fail("Telegram не смог создать счёт. Попробуйте позже.",502);
+    }
+    return json({success:true,purchase_id:inserted.meta.last_row_id,invoice_url:invoiceData.result,price_stars:amount,currency:"XTR",status:"pending"});
+  }
+  if(path==="/developer/apps"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars,version,created_at,updated_at FROM appnest_apps WHERE created_by=? ORDER BY id DESC LIMIT 100").bind(userId).all();
+    return json({success:true,apps:results});
+  }
+  if(path.startsWith("/developer/apps/")&&path.endsWith("/monetization")&&method==="PUT"){
+    const appId=Number(path.split("/")[3]),b=await readJson(request),mode=b.distribution_mode==="paid"?"paid":"free",price=mode==="paid"?Number(b.price_stars):0;
+    if(!Number.isSafeInteger(appId)||appId<1||!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&price<50))return fail("Цена платного приложения должна быть целым числом от 50 до 100000 Stars");
+    if(mode==="paid"&&b.terms_accepted!==true)return fail("Подтвердите условия продажи цифрового товара через Telegram Stars");
+    const app=await env.DB.prepare("SELECT id,distribution_mode,price_stars FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
+    if(!app)return fail("Приложение не найдено среди ваших",404);
+    if(Number(app.price_stars)!==price||app.distribution_mode!==mode){
+      await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,app.distribution_mode||"free",Number(app.price_stars||0),mode,price).run();
+      await env.DB.prepare("UPDATE appnest_apps SET distribution_mode=?,price_stars=?,updated_at=datetime('now') WHERE id=? AND created_by=?").bind(mode,price,appId,userId).run();
+      await audit(env,userId,"app.price.update",String(appId),mode==="paid"?String(price)+" XTR":"free");
+    }
+    return json({success:true,distribution_mode:mode,price_stars:price});
+  }
+  if(path.startsWith("/developer/apps/")&&path.endsWith("/submit")&&method==="POST"){
+    const appId=Number(path.split("/")[3]);
+    if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
+    const app=await env.DB.prepare("SELECT id,status,apk_key,platforms_json FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
+    if(!app)return fail("Приложение не найдено среди ваших",404);
+    if(!app.apk_key&&safeArray(app.platforms_json).includes("android"))return fail("Сначала загрузите APK");
+    if(!["draft","rejected","archived"].includes(app.status))return fail("Приложение уже отправлено или опубликовано",409);
+    await env.DB.prepare("UPDATE appnest_apps SET status='pending_review',updated_at=datetime('now') WHERE id=? AND created_by=?").bind(appId,userId).run();
+    await audit(env,userId,"app.submit_review",String(appId));
+    return json({success:true,status:"pending_review"});
+  }
   if(path==="/payments/products"&&method==="GET"){
     const [products,entitlement,trial,paidBefore]=await Promise.all([
       env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours FROM appnest_pro_products WHERE active=1 ORDER BY duration_hours").all(),
@@ -1066,8 +1139,9 @@ async function handle(request, env) {
   }
   if (path.startsWith("/apps/") && path.endsWith("/download-ticket") && method === "POST") {
     const appId=Number(path.split("/")[2]);
-    const app=await env.DB.prepare("SELECT id,apk_key FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL AND apk_key<>''").bind(appId).first();
+    const app=await env.DB.prepare("SELECT id,apk_key,distribution_mode,price_stars FROM appnest_apps WHERE id=? AND status='published' AND apk_key IS NOT NULL AND apk_key<>''").bind(appId).first();
     if(!app) return fail("Для этого приложения нет Android APK. Откройте App Store или веб-версию.",404);
+    if(app.distribution_mode==="paid"){const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();if(!owned)return json({success:false,payment_required:true,price_stars:Number(app.price_stars||0),error:"Сначала купите приложение за Telegram Stars."},402);}
     const subs=await subscriptionCheck(env,userId);
     if(!subs.allowed) return json({success:false,error:subs.telegram_required?"Для проверки подписки войдите в APPNEST через Telegram.":(subs.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":"Для скачивания необходимо подписаться на каналы"),subscription_required:true,telegram_required:subs.telegram_required===true,mode:subs.telegram_required?"telegram_required":(subs.unavailable?"unavailable":"required"),channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed}))},403);
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
@@ -1075,16 +1149,15 @@ async function handle(request, env) {
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});
   }
   if (path.startsWith("/apps/") && path.endsWith("/download") && method === "POST") {
-    const appId = Number(path.split("/")[2]);
-    const app = await env.DB.prepare("SELECT id,apk_key,apk_sha256,title FROM appnest_apps WHERE id=? AND status='published' AND apk_key<>''").bind(appId).first();
-    if (!app || !app.apk_key) return fail("Приложение не найдено",404);
-    const subs = await subscriptionCheck(env,userId);
-    if (!subs.allowed) return json({ success:false, error:subs.telegram_required ? "Для проверки подписки войдите в APPNEST через Telegram." : (subs.unavailable ? "Не удалось проверить подписки. Повторите попытку позже." : "Для скачивания необходимо подписаться на каналы"), subscription_required:true, telegram_required:subs.telegram_required===true, mode:subs.telegram_required ? "telegram_required" : (subs.unavailable ? "unavailable" : "required"), channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed})) },403);
-    if (!env.FILES) return fail("R2 binding FILES не настроен",503);
-    const object = await env.FILES.get(app.apk_key);
-    if (!object) return fail("APK-файл временно недоступен",404);
-    await logDownload(env,userId,appId);
-    return new Response(object.body,{headers:{"content-type":"application/vnd.android.package-archive","content-disposition":`attachment; filename="${app.id}.apk"`,"content-length":String(object.size),"x-content-type-options":"nosniff","cache-control":"private, no-store","etag":object.httpEtag || ""}});
+    const appId=Number(path.split("/")[2]);
+    const app=await env.DB.prepare("SELECT id,apk_key,distribution_mode,price_stars FROM appnest_apps WHERE id=? AND status='published' AND apk_key<>''").bind(appId).first();
+    if(!app||!app.apk_key)return fail("Приложение не найдено",404);
+    if(app.distribution_mode==="paid"){const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(appId,userId).first();if(!owned)return fail("Сначала купите приложение за Telegram Stars.",402);}
+    const subs=await subscriptionCheck(env,userId);
+    if(!subs.allowed)return json({success:false,error:"Для скачивания необходимо выполнить условия подписки",subscription_required:true,channels:subs.channels},403);
+    const token=hex(crypto.getRandomValues(new Uint8Array(32))),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
+    await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
+    return json({success:true,url:"/api/download/"+token,expires_at:expiry});
   }
   if(path.startsWith("/apps/")&&path.endsWith("/reviews")&&method==="GET"){
     const appId=Number(path.split("/")[2]);

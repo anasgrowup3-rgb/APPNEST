@@ -850,9 +850,10 @@ async function handle(request, env) {
     if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
     if(!isTelegramUserId(userId))return fail("Для оплаты Stars войдите через Telegram",403);
     if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
-    const app=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars FROM appnest_apps WHERE id=?").bind(appId).first();
+    const app=await env.DB.prepare("SELECT id,title,status,distribution_mode,price_stars,apk_key FROM appnest_apps WHERE id=?").bind(appId).first();
     if(!app||app.status!=="published")return fail("Приложение не найдено",404);
     if(app.distribution_mode!=="paid"||Number(app.price_stars)<1)return json({success:true,free:true,price_stars:0});
+    if(!app.apk_key)return fail("У платного приложения пока нет доступного APK",409);
     const purchaseBody=await readJson(request);
     if(purchaseBody.terms_accepted!==true)return fail("Перед покупкой подтвердите условия цифровых товаров APPNEST",400);
     const settings=await env.DB.prepare("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
@@ -898,8 +899,9 @@ async function handle(request, env) {
     if(mode==="paid"&&b.terms_accepted!==true)return fail("Подтвердите условия продажи цифрового товара через Telegram Stars");
     if(mode==="paid"&&config&&Number(config.paid_apps_enabled)!==1)return fail("Платные публикации временно отключены администратором",503);
     if(mode==="free"&&config&&Number(config.free_apps_enabled)!==1)return fail("Бесплатные публикации временно отключены администратором",503);
-    const app=await env.DB.prepare("SELECT id,distribution_mode,price_stars FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
+    const app=await env.DB.prepare("SELECT id,distribution_mode,price_stars,platforms_json FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
     if(!app)return fail("Приложение не найдено среди ваших",404);
+    if(mode==="paid"&&!safeArray(app.platforms_json).includes("android"))return fail("Платные приложения должны включать Android APK");
     if(Number(app.price_stars)!==price||app.distribution_mode!==mode){
       await env.DB.prepare("INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars) VALUES(?,?,?,?,?,?)").bind(appId,userId,app.distribution_mode||"free",Number(app.price_stars||0),mode,price).run();
       await env.DB.prepare("UPDATE appnest_apps SET distribution_mode=?,price_stars=?,seller_terms_accepted_at=CASE WHEN ?='paid' THEN datetime('now') ELSE seller_terms_accepted_at END,updated_at=datetime('now') WHERE id=? AND created_by=?").bind(mode,price,mode,appId,userId).run();
@@ -1665,7 +1667,7 @@ async function handle(request, env) {
           const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80),distributionMode=data.distribution_mode==="paid"?"paid":"free",priceStars=distributionMode==="paid"?Number(data.price_stars):0;
           const monetization=await env.DB.prepare("SELECT app_min_price_stars,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
           const minPrice=Number(monetization?.app_min_price_stars||50);
-          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&(priceStars<minPrice||data.terms_accepted!==true)))return fail("Цена платного приложения должна быть не ниже "+minPrice+" Stars и подтвердите условия продажи");
+          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&(priceStars<minPrice||data.terms_accepted!==true||!safeArray(platforms).includes("android"))))return fail("Платная публикация требует Android APK, цену не ниже "+minPrice+" Stars и согласие с условиями");
           if(monetization&&((distributionMode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(distributionMode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
           if(!title||!description||!category){ await env.FILES.delete(session.object_key); return fail("Для нового приложения нужны title, description и category"); }
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();
@@ -2133,7 +2135,7 @@ async function handle(request, env) {
       const mode=b.distribution_mode==="paid"?"paid":"free",price=mode==="paid"?Number(b.price_stars):0;
       const monetization=await env.DB.prepare("SELECT app_min_price_stars,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
       const minPrice=Number(monetization?.app_min_price_stars||50);
-      if(!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&(price<minPrice||b.terms_accepted!==true)))return fail("Для платной публикации укажите цену не ниже "+minPrice+" Stars и подтвердите условия продажи");
+      if(!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&(price<minPrice||b.terms_accepted!==true||!platforms.includes("android"))))return fail("Платная публикация требует Android APK, цену не ниже "+minPrice+" Stars и согласие с условиями");
       if(monetization&&((mode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(mode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
       const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,seller_terms_accepted_at) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?,?,?,CASE WHEN ?='paid' THEN datetime('now') ELSE NULL END)")
         .bind(title,description,developer,category,version,"draft",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40),mode,price,mode).run();

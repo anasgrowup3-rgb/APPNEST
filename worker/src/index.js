@@ -835,6 +835,9 @@ async function handle(request, env) {
     const appId=Number(path.split("/")[3]),b=await readJson(request),mode=b.distribution_mode==="paid"?"paid":"free",price=mode==="paid"?Number(b.price_stars):0;
     if(!Number.isSafeInteger(appId)||appId<1||!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&price<50))return fail("Цена платного приложения должна быть целым числом от 50 до 100000 Stars");
     if(mode==="paid"&&b.terms_accepted!==true)return fail("Подтвердите условия продажи цифрового товара через Telegram Stars");
+    const config=await env.DB.prepare("SELECT paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
+    if(mode==="paid"&&config&&Number(config.paid_apps_enabled)!==1)return fail("Платные публикации временно отключены администратором",503);
+    if(mode==="free"&&config&&Number(config.free_apps_enabled)!==1)return fail("Бесплатные публикации временно отключены администратором",503);
     const app=await env.DB.prepare("SELECT id,distribution_mode,price_stars FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
     if(!app)return fail("Приложение не найдено среди ваших",404);
     if(Number(app.price_stars)!==price||app.distribution_mode!==mode){
@@ -1286,7 +1289,7 @@ async function handle(request, env) {
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.platform_fee_stars,p.developer_net_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.platform_fee_stars,p.developer_net_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COALESCE(SUM(CASE WHEN status='paid' THEN platform_fee_stars ELSE 0 END),0) platform_fee_stars,COALESCE(SUM(CASE WHEN status='paid' THEN developer_net_stars ELSE 0 END),0) developer_net_stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_app_purchases)").first()
       ]);
@@ -1585,7 +1588,9 @@ async function handle(request, env) {
           await env.DB.prepare("UPDATE appnest_apps SET version=?,version_code=?,min_android=?,size_bytes=?,apk_key=?,apk_sha256=?,updated_at=datetime('now') WHERE id=?").bind(meta.version,meta.version_code,meta.min_android,total,session.object_key,sha,session.app_id).run();
         } else {
           const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80),distributionMode=data.distribution_mode==="paid"?"paid":"free",priceStars=distributionMode==="paid"?Number(data.price_stars):0;
-          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&priceStars<50))return fail("Цена платного приложения должна быть от 50 до 100000 Stars");
+          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&(priceStars<50||data.terms_accepted!==true)))return fail("Цена платного приложения должна быть от 50 Stars и подтвердите условия продажи");
+          const monetization=await env.DB.prepare("SELECT paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
+          if(monetization&&((distributionMode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(distributionMode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
           if(!title||!description||!category){ await env.FILES.delete(session.object_key); return fail("Для нового приложения нужны title, description и category"); }
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();
           if(existingApp) session.app_id=existingApp.id;
@@ -2036,6 +2041,8 @@ async function handle(request, env) {
       if(platforms.includes("web")&&!validHttpUrl(webUrl))return fail("Для Web укажите корректную HTTPS-ссылку");
       const mode=b.distribution_mode==="paid"?"paid":"free",price=mode==="paid"?Number(b.price_stars):0;
       if(!Number.isSafeInteger(price)||price<0||price>100000||(mode==="paid"&&(price<50||b.terms_accepted!==true)))return fail("Для платной публикации укажите цену от 50 Stars и подтвердите условия продажи");
+      const monetization=await env.DB.prepare("SELECT paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
+      if(monetization&&((mode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(mode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
       const inserted=await env.DB.prepare("INSERT INTO appnest_apps(title,description,developer,category,version,version_code,min_android,size_bytes,apk_key,apk_sha256,status,created_by,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars) VALUES(?,?,?,?,?,0,'',0,'','',?,?, ?,?,?,?,?,?,?)")
         .bind(title,description,developer,category,version,"draft",userId,JSON.stringify(platforms),iosUrl,clean(b.ios_version,40),webUrl,clean(b.web_version,40),mode,price).run();
       const id=inserted.meta.last_row_id;

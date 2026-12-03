@@ -372,7 +372,7 @@ The legacy and `appnest_*` tables are parallel compatibility/data domains, not p
 
 ## G. Corrected Stage 1 completion checklist
 
-- [x] Current repository, selected branch, all visible branches and PRs #1–#28 reviewed.
+- [x] Current repository and selected branch inspected; visible branch refs and PR metadata #1–#28 inventoried (not every historical branch's full source diff).
 - [x] Historical development milestones reconstructed from available PR metadata; limits of missing canonical stage 0–12 records explicitly documented.
 - [x] User, admin, Worker API, D1, R2, Telegram and test/CI inventories documented.
 - [x] Features classified as source-present, partial, broken, missing or rejected.

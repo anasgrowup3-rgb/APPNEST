@@ -26,7 +26,7 @@ EXPECTED_TABLES = {
     "appnest_promotion_products", "appnest_promotion_payments",
     "appnest_course_payments", "appnest_autopilot_settings", "appnest_autopilot_recommendations",
     "appnest_page_visits", "appnest_app_reviews", "appnest_manual_promotions",
-    "appnest_app_price_history", "appnest_app_purchases",
+    "appnest_app_price_history", "appnest_app_purchases", "appnest_monetization_settings",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -83,7 +83,7 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
-            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app"
+            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending"
         } <= indexes)
 
 
@@ -128,6 +128,8 @@ class MigrationSmokeTest(unittest.TestCase):
         self.db.execute("""UPDATE appnest_apps SET distribution_mode='free',price_stars=0 WHERE id=?""", (app_id,))
         # A later price change does not mutate the immutable receipt amount.
         self.assertEqual(self.db.execute("SELECT amount_stars,status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone(), (75,'paid'))
+        settings = self.db.execute("SELECT app_min_price_stars,app_commission_percent,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").fetchone()
+        self.assertEqual(settings, (50,15,1,1))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_worker_compatibility_tables_and_default_categories(self):

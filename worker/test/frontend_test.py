@@ -150,7 +150,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-section-hub-v1", HTML)
-        self.assertIn("script.js?v=appnest-v31-admin-timeouts", HTML)
+        self.assertIn("script.js?v=appnest-v32-admin-workspace-hub", HTML)
         self.assertIn("developerTonConnectButton", HTML)
         self.assertIn("developerTonPayoutHistory", HTML)
         self.assertIn("TON_CONNECT_UI", JS)

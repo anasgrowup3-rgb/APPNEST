@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="./design-system.css?v=appnest-soft3d-4">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://unpkg.com/@tonconnect/ui@6.2.1/dist/tonconnect-ui.min.js"></script>
-  <script src="./script.js?v=appnest-v30-no-theme-toggle" defer></script>
+  <script src="./script.js?v=appnest-v31-admin-timeouts" defer></script>
 </head>
 
 <body>
@@ -509,7 +509,9 @@
         </div>
 
         <div class="admin-panel" id="adminPanel-stats" hidden>
-          <div id="adminAnalytics"></div>
+          <div id="adminAnalytics" aria-live="polite">
+            <div class="admin-empty" role="status">Статистика загрузится здесь после проверки соединения с базой данных.</div>
+          </div>
         </div>
       </section>
 

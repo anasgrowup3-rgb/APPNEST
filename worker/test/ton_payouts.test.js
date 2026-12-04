@@ -52,7 +52,7 @@ test("TON wallet proof rejects a challenge that does not match the server-issued
   const wallet=WalletContractV4.create({workchain:0,publicKey:pair.publicKey,walletId:0x29a9a317});
   const result=await verifyTonWalletProof(
     {ALLOWED_ORIGIN:"https://appnest-ekd.pages.dev"},
-    {address:wallet.address.toString({bounceable:false,urlSafe:true}),network:"-3",proof:{timestamp:Math.floor(Date.now()/1000),domain:{lengthBytes:22,value:"appnest-ekd.pages.dev"},payload:"forged"}},
+    {address:wallet.address.toString({bounceable:false,urlSafe:true}),network:"-3",proof:{timestamp:Math.floor(Date.now()/1000),domain:{lengthBytes:Buffer.byteLength("appnest-ekd.pages.dev"),value:"appnest-ekd.pages.dev"},payload:"forged"}},
     {payload:"server-nonce"}
   );
   assert.equal(result.ok,false);

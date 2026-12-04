@@ -1121,6 +1121,7 @@
       ["reviews", "/admin/reviews"],
       ["reports", "/admin/content-reports"],
       ["creatorPayouts", "/admin/creator-payouts"],
+      ["securityReviews", "/admin/security-reviews"],
       ["manualPromotions", "/admin/manual-promotions"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
@@ -1160,6 +1161,7 @@
     const reviewsData = result.reviews || { reviews: [] };
     const reportsData = result.reports || { reports: [] };
     const creatorPayoutsData = result.creatorPayouts || { payouts: [] };
+    const securityReviewsData = result.securityReviews || { reviews: [], warning: "" };
     const manualPromotionsData = result.manualPromotions || { promotions: [] };
     const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:0,fixed_fee_stars:0,paid_apps_enabled:1,free_apps_enabled:1};
     const subscriptionSetting = result.subscription || {};
@@ -1386,6 +1388,9 @@
     const payoutHost=$("#adminCreatorPayoutsList");
     if(payoutHost&&failures.creatorPayouts)payoutHost.innerHTML=notice("creatorPayouts");
     if(payoutHost&&!failures.creatorPayouts){(creatorPayoutsData.payouts||[]).forEach(x=>addAdminRow("#"+x.id+" · "+(x.first_name||x.creator_id),Number(x.amount_stars)+" ⭐ · "+x.status+" · "+x.created_at,[{label:"Одобрить",data:{creatorPayout:String(x.id),status:"approved"}},{label:"Отметить выплаченным",data:{creatorPayout:String(x.id),status:"paid"}},{label:"Отклонить",data:{creatorPayout:String(x.id),status:"rejected"}}]));if(!payoutHost.children.length)payoutHost.textContent="Заявок на выплаты пока нет.";}
+    const securityHost=$("#adminSecurityReviewsList");
+    if(securityHost&&failures.securityReviews)securityHost.innerHTML=notice("securityReviews");
+    if(securityHost&&!failures.securityReviews){(securityReviewsData.reviews||[]).forEach(x=>addAdminRow(securityHost,x.app_title+" · "+x.status,x.scanner_name+" · SHA-256 "+String(x.apk_sha256||"").slice(0,16)+"… · "+x.created_at));if(!securityHost.children.length)securityHost.textContent="APK-файлы пока не отправлялись на проверку.";}
     const courseList=$("#adminCoursesList");
     if(courseList&&failures.courses) courseList.innerHTML=notice("courses");
     if(courseList&&!failures.courses){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[

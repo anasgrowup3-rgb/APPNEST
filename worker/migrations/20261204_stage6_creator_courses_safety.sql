@@ -15,7 +15,6 @@ ALTER TABLE appnest_course_enrollments ADD COLUMN invite_url TEXT NOT NULL DEFAU
 ALTER TABLE appnest_course_enrollments ADD COLUMN invite_expires_at TEXT;
 ALTER TABLE appnest_course_enrollments ADD COLUMN invite_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE appnest_app_purchases ADD COLUMN payout_status TEXT NOT NULL DEFAULT 'pending' CHECK(payout_status IN ('pending','requested','paid','refunded'));
-ALTER TABLE appnest_course_payments ADD COLUMN refunded_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_app_purchase_payout_owner ON appnest_apps(created_by);
 
 CREATE TABLE IF NOT EXISTS appnest_course_lessons (

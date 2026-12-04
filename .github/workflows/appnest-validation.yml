@@ -93,9 +93,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: f40bac20e33648ca225d23a214d7f07a
         run: |
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "Cloudflare deploy token is not configured; isolated Worker deployment skipped."
-            echo "deployed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "CLOUDFLARE_API_TOKEN is required: refusing to report a green integration run while the isolated Worker is stale."
+            exit 1
           fi
           npx wrangler deploy --config wrangler.integration.jsonc
           echo "deployed=true" >> "$GITHUB_OUTPUT"

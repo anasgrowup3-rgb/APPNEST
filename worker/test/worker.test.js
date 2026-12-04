@@ -1112,6 +1112,7 @@ test("verified Telegram Stars payment automatically unlocks the paid course", as
     if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return {bind:()=>({first:async()=>null})};
     if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return {bind:()=>({first:async()=>({id:9,enrollment_id:4,course_id:12,user_id:"424242",amount_stars:40,status:"pending",telegram_charge_id:null})})};
     if(sql.includes("SELECT commission_percent FROM appnest_course_monetization_settings"))return {first:async()=>({commission_percent:15})};
+    if(sql.includes("SELECT created_by FROM appnest_courses"))return {bind:()=>({first:async()=>({created_by:"course-creator"})})};
     return {bind:(...args)=>({first:async()=>null,all:async()=>({results:[]}),run:async()=>{writes.push({sql,args});return {meta:{changes:1,last_row_id:1}};}})};
   };
   const timestamp=String(Math.floor(Date.now()/1000));
@@ -1123,6 +1124,7 @@ test("verified Telegram Stars payment automatically unlocks the paid course", as
   assert.equal(result.course,true);
   assert.equal(result.activated,true);
   assert.ok(writes.some(x=>x.sql.includes("UPDATE appnest_course_enrollments SET status='active',payment_status='paid'")));
+  assert.ok(writes.some(x=>x.sql.includes("INSERT OR IGNORE INTO appnest_course_creator_ledger")));
 });
 
 test("Telegram user can activate the one-time APPNEST Pro trial", async () => {

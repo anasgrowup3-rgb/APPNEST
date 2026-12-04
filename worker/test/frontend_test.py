@@ -164,7 +164,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
     def test_admin_workspace_is_a_compact_section_hub_with_back_navigation(self):
         self.assertIn('const activeExtraTab = "";', JS)
         self.assertIn('extra.classList.toggle("has-open-panel", Boolean(selected));', JS)
-        self.assertIn('data-extra-back="1"', JS)
+        self.assertIn('back.dataset.extraBack = "1";', JS)
         self.assertIn('← Все разделы', JS)
         self.assertIn('root.classList.add("has-open-panel");', JS)
         self.assertIn('#adminExtras.has-open-panel .admin-extra-tabs{display:none}', ADMIN_CSS)

@@ -28,6 +28,8 @@ EXPECTED_TABLES = {
     "appnest_page_visits", "appnest_app_reviews", "appnest_manual_promotions",
     "appnest_app_price_history", "appnest_app_purchases", "appnest_monetization_settings",
     "appnest_user_preferences", "appnest_user_notifications",
+    "appnest_course_lessons", "appnest_course_progress", "appnest_course_creator_ledger",
+    "appnest_content_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -351,6 +353,35 @@ class MigrationSmokeTest(unittest.TestCase):
             self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
                                VALUES('123','pro_day','appnest:order-2',15,24,'charge-1')""")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_stage6_course_lessons_progress_creator_ledger_reports_and_consent(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('creator','Creator'),('learner','Learner')")
+        course = self.db.execute("""
+            INSERT INTO appnest_courses(title,summary,description,language,price_usd,price_stars,content_url,status,created_by,telegram_channel_id,channel_access_enabled)
+            VALUES('Course','Summary','Description','ru',0,25,'https://example.org/course','published','creator','-100123',1)
+        """)
+        course_id = course.lastrowid
+        enrollment = self.db.execute("""
+            INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status)
+            VALUES(?, 'learner', 'active', 'paid')
+        """, (course_id,))
+        enrollment_id = enrollment.lastrowid
+        lesson = self.db.execute("""
+            INSERT INTO appnest_course_lessons(course_id,title,content_url,sort_order,is_preview)
+            VALUES(?, 'Lesson 1', 'https://example.org/lesson-1', 1, 1)
+        """, (course_id,))
+        self.db.execute("INSERT INTO appnest_course_progress(enrollment_id,lesson_id) VALUES(?,?)", (enrollment_id, lesson.lastrowid))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_course_progress WHERE enrollment_id=?", (enrollment_id,)).fetchone()[0], 1)
+        self.db.execute("INSERT INTO appnest_course_payments(enrollment_id,course_id,user_id,invoice_payload,amount_stars,status) VALUES(?,?,?,'stage6-course-invoice',25,'paid')", (enrollment_id,course_id,'learner'))
+        payment_id = self.db.execute("SELECT id FROM appnest_course_payments WHERE invoice_payload='stage6-course-invoice'").fetchone()[0]
+        self.db.execute("INSERT INTO appnest_course_creator_ledger(payment_id,course_id,creator_id,gross_stars,platform_fee_stars,creator_net_stars) VALUES(?,?,?,?,?,?)", (payment_id,course_id,'creator',25,4,21))
+        self.assertEqual(self.db.execute("SELECT creator_net_stars,payout_status FROM appnest_course_creator_ledger WHERE payment_id=?", (payment_id,)).fetchone(), (21,'pending'))
+        self.db.execute("INSERT INTO appnest_content_reports(reporter_id,target_type,target_id,reason,details) VALUES('learner','course',?,'malware','Suspicious download')", (course_id,))
+        self.db.execute("INSERT INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES('learner','2026-12-04')")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_content_reports WHERE status='open'").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT terms_version FROM appnest_user_legal_acceptances WHERE user_id='learner'").fetchone()[0], '2026-12-04')
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -1207,7 +1207,7 @@ async function handle(request, env) {
     await env.DB.prepare("UPDATE appnest_courses SET status='draft',review_status='pending' WHERE id=?").bind(id).run();
     return json({success:true,id:ins.meta.last_row_id},201);
   }
-  if(path.startsWith("/developer/courses/")&&method==="PATCH"&&!path.endsWith("/lessons")){
+  if(/^\/developer\/courses\/\d+$/.test(path)&&method==="PATCH"){
     const id=Number(path.split("/")[3]),b=await readJson(request);
     if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
     const owner=await env.DB.prepare("SELECT id FROM appnest_courses WHERE id=? AND created_by=?").bind(id,String(userId)).first();

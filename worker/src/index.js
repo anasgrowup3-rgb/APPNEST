@@ -879,7 +879,7 @@ async function handle(request, env) {
     const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
     let validUrl="https://appnest-ekd.pages.dev";
     try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
-    return json({url:validUrl,name:"APPNEST",iconUrl:validUrl+"/favicon.ico"});
+    return json({url:validUrl,name:"APPNEST",iconUrl:validUrl+"/appnest-icon.svg"});
   }
   const authResponse=await authEndpoint(request,env,path,method);
   if(authResponse)return authResponse;

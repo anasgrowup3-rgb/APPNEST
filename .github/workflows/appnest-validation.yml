@@ -150,7 +150,7 @@ jobs:
           assert payload.get("success") is True and payload.get("status") == "online", payload
           assert payload.get("checks") == {"d1": True, "r2": True}, payload
           for route, key in (("/categories", "categories"), ("/apps", "apps")):
-              req = urllib.request.Request(base + route, headers={"Origin": origin})
+              req = urllib.request.Request(base + route, headers={"Origin": origin, "User-Agent": "APPNEST-Production-Release-Smoke/1.0"})
               with urllib.request.urlopen(req, timeout=20) as response:
                   data = json.load(response)
                   assert response.headers.get("Access-Control-Allow-Origin") == origin

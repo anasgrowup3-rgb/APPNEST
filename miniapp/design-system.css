@@ -30,6 +30,8 @@
   --radius-sm:12px;--radius-md:18px;--radius-lg:24px;--radius-xl:30px;
   --ease:cubic-bezier(.2,.75,.25,1);
   --safe-bottom:env(safe-area-inset-bottom,0px);
+  /* Compatibility tokens used by legacy feature-only component rules. */
+  --bg:#171820;--surface:#20212c;--surface-2:#252633;--surface-3:#2b2c38;--border:rgba(255,255,255,.075);--text:#f3f0fa;--purple:#8b6bd6;--purple-light:#c4b5fd;--purple-dark:#6041a8;--green:#72c6a1;--orange:#d9b36d;
   font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
 *{box-sizing:border-box}
@@ -237,3 +239,23 @@ button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:ca
 @media(max-width:600px){.topbar{height:64px;padding:0 14px}.main-content{padding:16px 13px 38px}.welcome-block{min-height:225px;padding:22px;border-radius:24px}.welcome-block h1{font-size:clamp(35px,9vw,48px)}.hero-object{flex-basis:92px;width:92px;height:92px;border-radius:29px}.hero-object:before{inset:10px;border-radius:22px}.hero-object-core{font-size:40px}.hero-object-dot{right:15px;top:15px;width:9px;height:9px}.featured-panel{min-height:175px;padding:19px;border-radius:20px}.featured-copy{max-width:75%}.featured-object{right:-18px;width:105px;height:105px;opacity:.72}.featured-object-core{font-size:37px}.category-card{min-height:92px}.bottom-nav{width:calc(100% - 16px);bottom:calc(6px + var(--safe-bottom));min-height:64px}.nav-item{min-height:49px}.nav-item span:last-child{font-size:8px}.modal-sheet{padding:18px 15px calc(20px + var(--safe-bottom))}}
 @media(max-width:370px){.hero-object{display:none}.catalog-controls{grid-template-columns:1fr}.featured-copy{max-width:88%}.featured-object{opacity:.35}.nav-item{gap:2px}.nav-icon svg{width:18px;height:18px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Product-specific accents stay inside the brand system. */
+.app-promo-ribbon{background:linear-gradient(90deg,#8b6bd6,#6041a8)!important;color:#fff!important}
+.app-promo-badge{background:var(--brand-wash)!important;color:var(--brand-4)!important;border:1px solid rgba(196,181,253,.13)}
+.app-platform-badge{border-color:rgba(196,181,253,.18)!important;background:var(--brand-wash)!important;color:var(--brand-4)!important}
+.app-platform-coming-soon{border-color:rgba(196,181,253,.2)!important;color:var(--brand-4)!important}
+.pro-benefits span{border-color:var(--line)!important;background:rgba(255,255,255,.025)!important;color:var(--ink-soft)!important}
+.pro-plan-label{color:var(--brand-4)!important}
+.pro-plan strong{color:var(--ink)!important}
+.pro-plan small,.pro-payment-row small{color:var(--muted)!important}
+.pro-payment-row{border-color:var(--line)!important}
+.pro-payment-row strong{color:var(--brand-4)!important}
+.pro-status{border-color:var(--line-strong)!important;background:var(--surface-deep)!important;color:var(--ink-soft)!important}
+.pro-status.is-active{border-color:rgba(114,198,161,.28)!important;color:var(--success)!important;background:var(--success-wash)!important}
+.pro-status.is-error{border-color:rgba(220,133,139,.28)!important;color:var(--danger)!important;background:var(--danger-wash)!important}
+.platform-picker{border-color:var(--line)!important;background:var(--surface)!important}
+.platform-picker legend{color:var(--muted)!important}
+.platform-picker input{accent-color:var(--brand-2)!important}
+#developerCourseForm{border-color:var(--line)!important;background:linear-gradient(145deg,#252632,#1d1e28)!important;box-shadow:var(--shadow-soft)}
+.course-filters input,.course-filters select{border-color:var(--line-strong)!important;background:linear-gradient(145deg,#242530,#1b1c25)!important;color:var(--ink)!important}

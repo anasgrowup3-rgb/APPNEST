@@ -1467,3 +1467,11 @@ test("administrator role management rejects unauthenticated and non-admin caller
   assert.equal((await call("/admin/users/7/role",{method:"PATCH",body:{role:"admin"}})).status,401);
   assert.equal((await call("/admin/users/7/role",{method:"PATCH",initData:signedInitData(7),body:{role:"admin"}})).status,403);
 });
+
+
+test("admin developer directory is protected and returns a real empty collection when no creators exist", async () => {
+  assert.equal((await call("/admin/developers")).status,401);
+  const response=await call("/admin/developers",{initData:signedInitData(42)});
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).developers,[]);
+});

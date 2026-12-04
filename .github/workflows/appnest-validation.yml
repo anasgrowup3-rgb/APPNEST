@@ -15,6 +15,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Worker runtime dependencies
+        working-directory: worker
+        run: npm install --no-package-lock --ignore-scripts
       - name: Worker and Mini App syntax
         run: |
           node --check worker/src/index.js

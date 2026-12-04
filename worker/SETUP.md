@@ -209,7 +209,7 @@ Required Worker variables/secrets (never commit them):
 
 The creator links a wallet using TON Connect and a server-issued single-use `ton_proof` challenge. The Worker verifies a standard Wallet V1R1–V5R1 StateInit, derived address, extracted public key, domain, timestamp and Ed25519 signature before storing the wallet. Unsupported wallet contracts are rejected rather than trusting a client-supplied public key.
 
-Admin settings store a manual nanoTON-per-Star rate, minimum payout and refund hold period. The rate is locked into each payout; it is not fetched from an exchange and must be chosen deliberately. Telegram Stars receipts remain the source of the creator's earnings and APPNEST's platform fee. APPNEST cannot split incoming Telegram Stars directly into creator TON wallets.
+Admin settings store a manual nanoTON-per-Star rate, minimum payout and refund hold period. The rate is locked into each payout; it is not fetched from an exchange and must be chosen deliberately. Platform fees from app and course sales are written to a separate fee ledger and marked reversed when the corresponding Telegram Stars purchase is refunded. Telegram Stars receipts remain the source of the creator's earnings and APPNEST's platform fee. APPNEST cannot split incoming Telegram Stars directly into creator TON wallets.
 
 Approved payouts are claimed once, signed by the dedicated treasury, broadcast to TON, and left in `broadcast` until an inbound recipient transaction with the unique `APPNEST-PAYOUT-<id>` memo is found. Unknown send outcomes move to `manual_review` and are never blindly retried. A transfer is not marked paid just because an RPC request returned successfully.
 

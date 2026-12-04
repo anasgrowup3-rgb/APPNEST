@@ -2274,7 +2274,6 @@ async function handle(request, env) {
       if(network==="mainnet"&&env.TON_MAINNET_APPROVED!=="true")return fail("Mainnet заблокирован. Сначала завершите testnet-проверку и отдельно разрешите mainnet.",409);
       if(enabled&&(!/^[1-9][0-9]*$/.test(rate)))return fail("Укажи курс в nanoTON за одну Telegram Star.",400);
       if(enabled){const treasury=await getTonTreasuryStatus(env,network);if(!treasury.configured||!treasury.deployed)return fail("Нельзя включить выплаты: казна не настроена или не активирована. "+(treasury.error||""),409);}
-      if(enabled){const treasury=await getTonTreasuryStatus(env,network);if(!treasury.configured||!treasury.deployed)return fail("Нельзя включить выплаты: казна не настроена или не активирована. "+(treasury.error||""),409);}
       await env.DB.prepare("UPDATE appnest_ton_payout_settings SET enabled=?,network=?,rate_nano_per_star=?,min_payout_stars=?,hold_days=?,updated_by=?,updated_at=datetime('now') WHERE id=1").bind(enabled?1:0,network,rate,minimum,hold,String(userId)).run();
       await audit(env,userId,"ton.payout.settings",network,"enabled="+enabled+" rate="+rate+" nanoTON/Star");
       return json({success:true});

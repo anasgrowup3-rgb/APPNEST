@@ -176,7 +176,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('event.stopImmediatePropagation();', JS)
         self.assertIn('document.addEventListener("click"', JS)
         self.assertEqual(HTML.count('class="search-icon"'), 2)
-        self.assertIn('.search-box .search-icon', CSS)
+        self.assertIn('.search-box .search-icon', DESIGN_CSS)
 
     def test_admin_tabs_are_handled_in_capture_phase_for_telegram_webviews(self):
         self.assertIn('origin?.closest("[data-admin-tab]")', JS)

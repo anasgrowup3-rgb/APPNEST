@@ -977,8 +977,7 @@
       const data = await request("/me");
       state.language = data.language || state.language || "ru";
       if($("#languageSelect")) $("#languageSelect").value=state.language;
-      // APPNEST uses one fixed brand appearance; Telegram/system theme is intentionally ignored.
-      document.body.dataset.theme = "dark";
+      // APPNEST uses one fixed brand appearance; no theme state is applied.
       const themeColor = $('meta[name="theme-color"]');
       if(themeColor) themeColor.content = "#171820";
       state.user = data.user || null;

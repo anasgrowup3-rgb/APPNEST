@@ -291,28 +291,6 @@ h1, h2, h3 {
   max-width: 260px;
 }
 
-.hero-orb {
-  width: 150px;
-  height: 150px;
-  position: absolute;
-  right: -15px;
-  top: 15px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%,
-    #c4a8ff, #7544df 40%, #321c64 70%, transparent 72%);
-  filter: drop-shadow(0 0 30px rgba(149,101,255,.3));
-  opacity: .7;
-  pointer-events: none;
-}
-
-.orb-inner {
-  position: absolute;
-  inset: 23px;
-  border: 1px solid rgba(255,255,255,.2);
-  border-radius: 50%;
-  box-shadow: inset 0 0 35px rgba(255,255,255,.12);
-}
-
 /* SEARCH */
 
 .search-box {
@@ -421,26 +399,6 @@ h1, h2, h3 {
   height: 21px;
   max-width: 21px;
   max-height: 21px;
-}
-
-.category-icon.purple {
-  color: #c5aaff;
-  background: rgba(149,101,255,.16);
-}
-
-.category-icon.orange {
-  color: #ffb27c;
-  background: rgba(255,151,83,.13);
-}
-
-.category-icon.blue {
-  color: #81c5ff;
-  background: rgba(91,166,255,.13);
-}
-
-.category-icon.green {
-  color: #73e3b3;
-  background: rgba(77,211,153,.13);
 }
 
 /* APP CARDS */
@@ -1171,12 +1129,6 @@ h1, h2, h3 {
 
   .welcome-block {
     min-height: 210px;
-  }
-
-  .hero-orb {
-    width: 190px;
-    height: 190px;
-    right: 15px;
   }
 
   .app-card {

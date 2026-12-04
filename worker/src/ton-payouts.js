@@ -123,33 +123,50 @@ export async function verifyTonWalletProof(env, request, challenge) {
   }
 }
 
-export async function getTonTreasury(env, network) {
+async function deriveTreasuryWallet(env) {
   const mnemonic = String(env.TON_PAYOUT_MNEMONIC || "").trim().split(/\s+/).filter(Boolean);
   if (![12, 15, 18, 21, 24].includes(mnemonic.length)) throw new Error("TON payout mnemonic is not configured");
   const keyPair = await mnemonicToPrivateKey(mnemonic);
   const wallet = WalletContractV4.create({ workchain: 0, publicKey: keyPair.publicKey, walletId: V4_WALLET_ID });
-  const address = wallet.address.toString({ bounceable: false, urlSafe: true });
+  return { keyPair, wallet, address: wallet.address.toString({ bounceable: false, urlSafe: true }) };
+}
+
+function tonClientFor(env, network) {
+  if (!env.TONCENTER_API_KEY) throw new Error("TONCENTER_API_KEY is not configured");
+  const isTestnet = network === "testnet";
+  if (!isTestnet && env.TON_MAINNET_APPROVED !== "true") throw new Error("Mainnet payouts require explicit TON_MAINNET_APPROVED=true");
+  const endpoint = isTestnet ? "https://testnet.toncenter.com/api/v2/jsonRPC" : "https://toncenter.com/api/v2/jsonRPC";
+  return new TonClient({ endpoint, apiKey: String(env.TONCENTER_API_KEY) });
+}
+
+export async function getTonTreasury(env, network) {
+  const derived = await deriveTreasuryWallet(env);
   const configuredAddress = String(env.TON_PAYOUT_TREASURY_ADDRESS || "").trim();
-  if (!configuredAddress || Address.parse(configuredAddress).toRawString() !== wallet.address.toRawString()) {
+  if (!configuredAddress || Address.parse(configuredAddress).toRawString() !== derived.wallet.address.toRawString()) {
     throw new Error("TON_PAYOUT_TREASURY_ADDRESS does not match the wallet derived from the secret");
   }
-  const isTestnet = network === "testnet";
-  const endpoint = isTestnet ? "https://testnet.toncenter.com/api/v2/jsonRPC" : "https://toncenter.com/api/v2/jsonRPC";
-  if (!isTestnet && env.TON_MAINNET_APPROVED !== "true") throw new Error("Mainnet payouts require explicit TON_MAINNET_APPROVED=true");
-  const client = new TonClient({ endpoint, apiKey: String(env.TONCENTER_API_KEY || "") });
-  const contract = client.open(wallet);
-  return { keyPair, wallet, address, client, contract, network };
+  const client = tonClientFor(env, network);
+  const contract = client.open(derived.wallet);
+  return { ...derived, client, contract, network };
 }
 
 export async function getTonTreasuryStatus(env, network = "testnet") {
   try {
-    const treasury = await getTonTreasury(env, network);
-    const deployed = await treasury.client.isContractDeployed(treasury.wallet.address);
-    const balance = deployed ? await treasury.contract.getBalance() : 0n;
+    const derived = await deriveTreasuryWallet(env);
+    const configuredAddress = String(env.TON_PAYOUT_TREASURY_ADDRESS || "").trim();
+    if (!configuredAddress) return { configured: false, deployed: false, network, derived_address: derived.address, error: "Set TON_PAYOUT_TREASURY_ADDRESS to the derived address shown here" };
+    if (Address.parse(configuredAddress).toRawString() !== derived.wallet.address.toRawString()) {
+      return { configured: false, deployed: false, network, derived_address: derived.address, error: "TON_PAYOUT_TREASURY_ADDRESS does not match the mnemonic" };
+    }
+    const client = tonClientFor(env, network);
+    const deployed = await client.isContractDeployed(derived.wallet.address);
+    const contract = client.open(derived.wallet);
+    const balance = deployed ? await contract.getBalance() : 0n;
     return {
       configured: true,
       deployed,
-      address: treasury.address,
+      address: derived.address,
+      derived_address: derived.address,
       network,
       balance_nano: balance.toString(),
       balance_ton: (Number(balance) / 1e9).toFixed(4)

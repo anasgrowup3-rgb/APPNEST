@@ -1752,6 +1752,10 @@
 
     const contentReport=event.target.closest("[data-content-report]");
     if(contentReport){const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/content-reports/"+contentReport.dataset.contentReport,{method:"PATCH",body:JSON.stringify({status:contentReport.dataset.status,note})}).then(()=>{toast("Статус жалобы обновлён");loadAdmin();}).catch(e=>toast(e.message));return;}
+    if(event.target.closest("#developerPayoutRequestButton")){
+      const button=$("#developerPayoutRequestButton");if(button)button.disabled=true;
+      request("/developer/earnings/payout-request",{method:"POST",body:JSON.stringify({note:"Creator requested payout"})}).then(result=>{toast("Заявка #"+result.id+" на "+result.amount_stars+" ⭐ отправлена на ручную проверку");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{if(button)button.disabled=false;});return;
+    }
     const creatorPayout=event.target.closest("[data-creator-payout]");
     if(creatorPayout){const warning=creatorPayout.dataset.status==="paid"?"Подтверждаешь, что Stars уже выплачены автору вне APPNEST?":"Изменить статус заявки на выплату?";if(confirm(warning)){const note=prompt("Комментарий или реквизиты ручной обработки (необязательно)","")||"";request("/admin/creator-payouts/"+creatorPayout.dataset.creatorPayout,{method:"PATCH",body:JSON.stringify({status:creatorPayout.dataset.status,note})}).then(()=>{toast("Заявка обновлена");loadAdmin();}).catch(e=>toast(e.message));}return;}
     const reviewAction=event.target.closest("[data-review-action]");

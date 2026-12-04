@@ -103,7 +103,7 @@ test("guest registration cannot bypass APPNEST legal and third-party safety cons
 });
 test("Telegram auto-login blocks first-time users until legal consent is recorded", async () => {
   const environment=env(),original=environment.DB.prepare.bind(environment.DB);
-  environment.DB.prepare=sql=>sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")
+  environment.DB.prepare=sql=>sql.includes("SELECT is_blocked FROM users WHERE telegram_id=?")
     ? {bind:()=>({first:async()=>null})}
     : original(sql);
   const response=await call("/me",{initData:signedInitData(424242),environment});

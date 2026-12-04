@@ -85,6 +85,7 @@ async function createGuestAccount(env) {
   const userId="guest_"+crypto.randomUUID();
   const name="Гость";
   await env.DB.prepare("INSERT INTO users(telegram_id,username,first_name) VALUES(?,?,?)").bind(userId,"",name).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES(?,?)").bind(userId,LEGAL_TERMS_VERSION).run();
   const token=await issueWebSession(env,userId);
   return {user:await webUserById(env,userId),token};
 }
@@ -109,7 +110,6 @@ async function authEndpoint(request,env,path,method) {
     const b=await readJson(request);
     if(b.terms_accepted!==true)return fail("Для гостевого доступа необходимо принять условия APPNEST и правила безопасности сторонних приложений.",400);
     const account=await createGuestAccount(env);
-    await ensureLegalAcceptance(env,account.user.id,true);
     return json({success:true,user:account.user,is_admin:false,guest:true,session_token:account.token},201,{"set-cookie":sessionCookie(account.token)});
   }
   if(path==="/auth/register"&&method==="POST"){
@@ -207,7 +207,6 @@ async function auth(request, env) {
       if(!user)return {error:fail("Сессия недействительна. Войдите снова.",401)};
       const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(row.user_id).first();
       if(blocked?.is_blocked)return {error:fail("Доступ к сервису ограничен",403)};
-      if(!(await ensureLegalAcceptance(env,row.user_id,false)))return {error:fail("Прими актуальные условия APPNEST, чтобы продолжить.",428)};
       if(await rateLimit(env,"user:"+row.user_id,120))return {error:fail("Слишком много запросов",429)};
       return {user,isAdmin:await webAdmin(env,row.user_id)};
     }
@@ -215,11 +214,11 @@ async function auth(request, env) {
   }
   const user=telegramUser;
   if(!user)return {error:fail("Войдите в APPNEST по почте и паролю",401)};
-  if(!(await ensureLegalAcceptance(env,user.id,false)))return {error:fail("Прими актуальные условия APPNEST, чтобы продолжить. Открой регистрацию и отметь согласие.",428)};
   const uploadPartRequest=new URL(request.url).pathname.startsWith("/api/admin/uploads/")&&new URL(request.url).pathname.endsWith("/parts");
   if(await rateLimit(env,"user:"+user.id,uploadPartRequest?600:120))return {error:fail("Слишком много запросов",429)};
   const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(user.id).first();
-  if(blocked?.is_blocked)return {error:fail("Доступ к сервису ограничен",403)};
+  if(!blocked)return {error:fail("Перед первым входом примите условия APPNEST и правила безопасности сторонних приложений через регистрацию.",428)};
+  if(blocked.is_blocked)return {error:fail("Доступ к сервису ограничен",403)};
   await env.DB.prepare("INSERT INTO users(telegram_id,username,first_name,last_name) VALUES(?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name").bind(user.id,user.username,user.first_name,user.last_name).run();
   return {user,isAdmin:await webAdmin(env,user.id)};
 }

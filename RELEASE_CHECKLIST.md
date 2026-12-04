@@ -138,3 +138,25 @@ Implementation is present in the existing Worker and Mini App. Keep implementati
 ### Stage 6 safety rule
 
 A paid entitlement is created only from the server-verified Telegram `successful_payment` event. A failed or mismatched payment must not grant access. A course invite is a convenience for channel access, not proof of payment. APPNEST must never claim that third-party APKs are malware-free solely because their archive, file type or checksum passed validation.
+
+
+## Stage 9 — Developer Analytics, Creator Rewards and notifications (2026-12-04)
+
+Implementation checkpoint — source and automated CI only; this is not a live-provider or production acceptance statement.
+
+- [x] Developer summary reports downloads and distinct users over 7 and 30 days using owned-app download events.
+- [x] Pro analytics supports 3, 7, 14, 30 and 60-day windows; distinct audience totals are counted across all owned apps rather than summed per-app (avoids double counting).
+- [x] Reports include app, category, daily download/unique-user trends and published version inventory.
+- [x] New download tickets capture the exact currently served APK version; successful downloads persist that version ID for future version-level counts.
+- [x] Historical downloads with no version ID are not backfilled or guessed; they remain unassigned.
+- [x] Creator Rewards retain the 500 / 2,000 / 5,000 / 10,000 / 25,000 view tiers and 3 / 7 / 14 / 30 / 60-day rewards.
+- [x] Creator submissions validate app ownership/publication, platform domain, HTTPS URL, reject embedded credentials, normalize common tracking parameters, enforce a daily submission limit and rely on a globally unique video URL plus one pending request per app.
+- [x] Only moderator-entered verified views determine reward duration; verified views cannot exceed the creator's claim.
+- [x] Added immutable moderator decision history and user notifications for received, approved and rejected reward applications.
+- [x] Existing user notifications for confirmed purchases and new app versions remain in place.
+- [x] Refreshed Mini App visual hierarchy, cards, controls, responsive spacing and navigation surfaces while preserving existing page IDs and event hooks.
+- [ ] Verify external TikTok / YouTube / Instagram view counts manually or via an approved platform API; APPNEST does not fabricate or automatically infer views.
+- [ ] Verify notification delivery and the full analytics/rewards flows in the real Telegram Android WebView.
+- [ ] Apply the Stage 9 migration to the isolated integration D1 only after explicit approval for that test-environment migration; no production migration or deployment is authorized by this checkpoint.
+- [ ] Verify version-level counters after real version-tagged APK downloads; earlier history remains unassigned by design.
+

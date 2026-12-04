@@ -6,9 +6,11 @@
   "compatibility_date": "2026-11-24",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "preview_urls": false,
   "keep_vars": true,
   "vars": {
     "APP_ENV": "integration",
+    "ADMIN_IDS": "8335750192",
     "ALLOWED_ORIGINS": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
     "MINI_APP_URL": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
     "API_BASE_URL": "https://appnest-integration-api.anas-grow-up-3.workers.dev",
@@ -28,8 +30,5 @@
       "binding": "FILES",
       "bucket_name": "appnest-integration-files"
     }
-  ],
-  "triggers": {
-    "crons": ["0 * * * *"]
-  }
+  ]
 }

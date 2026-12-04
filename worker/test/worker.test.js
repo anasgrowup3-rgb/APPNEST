@@ -13,6 +13,7 @@ class MockDB {
           if (sql.includes("SELECT is_blocked")) return { is_blocked: 0 };
           if (sql.includes("SELECT count FROM appnest_rate_limits")) return { count: 1 };
           if (sql.includes("SELECT language FROM users")) return { language: "ru" };
+          if (sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")) return { id: 1 };
           if (sql.includes("FROM appnest_apps WHERE id=? AND status='published'")) return { id: 1, apk_key: "apk/test.apk" };
           if (sql.includes("COUNT(*)")) return { n: 0 };
           return null;
@@ -86,7 +87,7 @@ test("sponsor membership forwarder requires a fresh BOT_TOKEN HMAC signature", a
 });
 
 test("guest access creates a server session without email or Telegram", async () => {
-  const response = await call("/auth/guest", { method: "POST", body: {} });
+  const response = await call("/auth/guest", { method: "POST", body: { terms_accepted: true } });
   assert.equal(response.status, 201);
   assert.match(response.headers.get("set-cookie") || "", /appnest_session=.*HttpOnly/);
   const data = await response.json();
@@ -94,6 +95,27 @@ test("guest access creates a server session without email or Telegram", async ()
   assert.equal(data.guest, true);
   assert.equal(data.is_admin, false);
   assert.match(data.session_token || "", /^[a-f0-9]{64}$/);
+});
+test("guest registration cannot bypass APPNEST legal and third-party safety consent", async () => {
+  const response=await call("/auth/guest",{method:"POST",body:{}});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/необходимо принять условия APPNEST/i);
+});
+test("Telegram auto-login blocks first-time users until legal consent is recorded", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")
+    ? {bind:()=>({first:async()=>null})}
+    : original(sql);
+  const response=await call("/me",{initData:signedInitData(424242),environment});
+  assert.equal(response.status,428);
+});
+test("Telegram admin login requires consent for a user without an acceptance record", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")
+    ? {bind:()=>({first:async()=>null})}
+    : original(sql);
+  const response=await call("/auth/admin-telegram",{method:"POST",body:{},initData:signedInitData(42),environment});
+  assert.equal(response.status,428);
 });
 test("bearer session authenticates when cross-site cookies are unavailable", async () => {
   const token = "a".repeat(64);
@@ -117,7 +139,7 @@ test("bearer session authenticates when cross-site cookies are unavailable", asy
 test("cross-origin state-changing requests are rejected", async () => {
   const denied=await call("/auth/guest",{method:"POST",body:{},headers:{Origin:"https://attacker.example"}});
   assert.equal(denied.status,403);
-  const allowed=await call("/auth/guest",{method:"POST",body:{},headers:{Origin:"https://appnest-web.anas-grow-up-3.workers.dev"}});
+  const allowed=await call("/auth/guest",{method:"POST",body:{terms_accepted:true},headers:{Origin:"https://appnest-web.anas-grow-up-3.workers.dev"}});
   assert.equal(allowed.status,201);
 });
 test("canonical APPNEST web origin is allowed for credentialed sessions", async () => {

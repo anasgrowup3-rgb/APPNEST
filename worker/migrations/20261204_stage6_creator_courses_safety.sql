@@ -109,3 +109,8 @@ CREATE TABLE IF NOT EXISTS appnest_creator_payout_requests (
   paid_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_creator_payout_queue ON appnest_creator_payout_requests(status,created_at DESC);
+
+-- One outstanding manual payout per creator prevents concurrent duplicate claims.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_one_open_payout
+  ON appnest_creator_payout_requests(creator_id)
+  WHERE status IN ('pending','approved');

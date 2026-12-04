@@ -215,7 +215,7 @@
         <div id="authNameWrap" hidden><label for="authName">Имя</label><input id="authName" name="name" maxlength="80" autocomplete="name" placeholder="Как тебя называть"></div>
         <label for="authEmail">Электронная почта</label><input id="authEmail" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com">
         <label for="authPassword">Пароль</label><input id="authPassword" name="password" type="password" minlength="10" maxlength="128" required autocomplete="current-password" placeholder="Минимум 10 символов">
-        <label id="authTermsWrap" class="auth-foot" hidden><input id="authTermsAccepted" name="terms_accepted" type="checkbox" style="width:auto;display:inline-block;margin-right:8px" required> Я принимаю правила APPNEST. Сторонние приложения загружаются независимыми авторами; проверка платформы не гарантирует абсолютную безопасность каждого файла. Запрещены вредоносные и незаконные материалы.</label>
+        <label id="authTermsWrap" class="auth-foot"><input id="authTermsAccepted" name="terms_accepted" type="checkbox" style="width:auto;display:inline-block;margin-right:8px"> Я принимаю условия APPNEST: приложения и курсы могут публиковать независимые авторы; проверки платформы снижают риски, но не гарантируют абсолютную безопасность каждого файла. Запрещены вредоносные, мошеннические и незаконные материалы.</label>
         <button class="auth-submit" type="submit" id="authSubmit">Войти в APPNEST</button><button type="button" id="authGuest" class="auth-guest" style="width:100%;margin-top:10px;border:1px solid #3a3a4a;border-radius:12px;padding:13px;background:#191a26;color:#eee;font-weight:700">Продолжить как гость</button><button type="button" id="authRecovery" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid #3a3a4a;border-radius:12px;padding:12px;background:transparent;color:#c9c7d8">Вход администратора по резервному коду</button><button type="button" id="authTelegramAdmin" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:12px;background:rgba(149,101,255,.12);color:#c9c7ff" >Войти администратором через Telegram</button>
         <div class="auth-error" id="authError" role="alert"></div>
       </form>
@@ -227,7 +227,7 @@
       mode=button.dataset.authMode;
       gate.querySelectorAll("[data-auth-mode]").forEach(x=>x.classList.toggle("active",x===button));
       $("#authNameWrap",gate).hidden=mode!=="register";
-      $("#authTermsWrap",gate).hidden=mode!=="register";
+      $("#authTermsWrap",gate).hidden=false;
       $("#authTermsAccepted",gate).required=mode==="register";
       $("#authPassword",gate).autocomplete=mode==="register"?"new-password":"current-password";
       $("#authPassword",gate).minLength=mode==="register"?10:1;
@@ -239,7 +239,7 @@
       const button=$("#authSubmit",gate),error=$("#authError",gate);
       button.disabled=true;error.textContent="";
       const data=Object.fromEntries(new FormData(event.currentTarget));
-      data.terms_accepted=mode==="register"&&$("#authTermsAccepted",gate)?.checked===true;
+      data.terms_accepted=$("#authTermsAccepted",gate)?.checked===true;
       if(mode==="register"&&!data.terms_accepted){error.textContent="Для регистрации нужно принять правила APPNEST.";button.disabled=false;return;}
       try{
         await request(mode==="register"?"/auth/register":"/auth/login",{method:"POST",body:JSON.stringify(data)});
@@ -255,7 +255,8 @@
       const button=$("#authGuest",gate),error=$("#authError",gate);
       button.disabled=true;error.textContent="";
       try{
-        await request("/auth/guest",{method:"POST",body:JSON.stringify({})});
+        if($("#authTermsAccepted",gate)?.checked!==true)throw new Error("Перед гостевым доступом прими условия APPNEST.");
+        await request("/auth/guest",{method:"POST",body:JSON.stringify({terms_accepted:true})});
         gate.classList.remove("open");
         await loadProfileData();
         await loadAds();
@@ -270,7 +271,8 @@
         const error=$("#authError",gate);
         telegramAdminButton.disabled=true;error.textContent="";
         try{
-          await request("/auth/admin-telegram",{method:"POST",body:JSON.stringify({}),headers:{"X-Telegram-Init-Data":initData}});
+          if($("#authTermsAccepted",gate)?.checked!==true)throw new Error("Перед первым входом прими условия APPNEST.");
+          await request("/auth/admin-telegram",{method:"POST",body:JSON.stringify({terms_accepted:true}),headers:{"X-Telegram-Init-Data":initData}});
           gate.classList.remove("open");
           await loadProfileData();
           if(!state.isAdmin)throw new Error("Сервер не подтвердил права администратора");
@@ -281,7 +283,7 @@
         finally{telegramAdminButton.disabled=false;}
       });
     }
-    $("#authRecovery",gate).addEventListener("click",async()=>{const code=prompt("Введите одноразовый резервный код администратора");if(!code)return;const button=$("#authRecovery",gate),error=$("#authError",gate);button.disabled=true;error.textContent="";try{await request("/auth/admin-recovery",{method:"POST",body:JSON.stringify({code})});gate.classList.remove("open");await loadProfileData();if(state.isAdmin){navigate("admin");toast("Вход администратора выполнен");}else{throw new Error("У этой учётной записи нет прав администратора");}}catch(e){error.textContent=e.message||"Не удалось войти";}finally{button.disabled=false;}});
+    $("#authRecovery",gate).addEventListener("click",async()=>{const code=prompt("Введите одноразовый резервный код администратора");if(!code)return;const button=$("#authRecovery",gate),error=$("#authError",gate);button.disabled=true;error.textContent="";try{await request("/auth/admin-recovery",{method:"POST",body:JSON.stringify({code,terms_accepted:$("#authTermsAccepted",gate)?.checked===true})});gate.classList.remove("open");await loadProfileData();if(state.isAdmin){navigate("admin");toast("Вход администратора выполнен");}else{throw new Error("У этой учётной записи нет прав администратора");}}catch(e){error.textContent=e.message||"Не удалось войти";}finally{button.disabled=false;}});
     gate.addEventListener("click",event=>{if(event.target===gate)event.preventDefault();});
     return gate;
   }
@@ -909,7 +911,7 @@
       loadPurchaseHistory();
       loadDeveloperWorkspace();
     } catch (error) {
-      if(error.status===401){showAuthGate();return;}
+      if(error.status===401||error.status===428){showAuthGate();return;}
       console.error("APPNEST profile:", error);
     }
   }

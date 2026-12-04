@@ -68,6 +68,13 @@ async function webUserById(env,userId) {
   if(!row)return null;
   return {id:String(row.telegram_id),username:row.username||"",first_name:row.first_name||"",last_name:row.last_name||"",photo_url:row.photo_url||"",email:row.email||""};
 }
+async function ensureLegalAcceptance(env,userId,accepted) {
+  const existing=await env.DB.prepare("SELECT id FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?").bind(String(userId),LEGAL_TERMS_VERSION).first();
+  if(existing)return true;
+  if(accepted!==true)return false;
+  await env.DB.prepare("INSERT OR IGNORE INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES(?,?)").bind(String(userId),LEGAL_TERMS_VERSION).run();
+  return true;
+}
 async function webAdmin(env,userId) {
   const ids=(env.ADMIN_IDS||"").split(",").map(x=>x.trim()).filter(Boolean);
   if(ids.includes(String(userId)))return true;
@@ -85,11 +92,13 @@ async function authEndpoint(request,env,path,method) {
   if(path==="/auth/admin-telegram"&&method==="POST"){
     const ip=request.headers.get("CF-Connecting-IP")||"unknown";
     if(await rateLimit(env,"admin-telegram:"+ip,5,900))return fail("Слишком много попыток. Подождите 15 минут.",429);
+    const b=await readJson(request);
     const tg=await verifyTelegram(request.headers.get("X-Telegram-Init-Data")||"",env.BOT_TOKEN,Number(env.TELEGRAM_AUTH_MAX_AGE||86400));
     if(!tg||!(await webAdmin(env,tg.id)))return fail("Откройте APPNEST через Telegram-бота с главным аккаунтом администратора.",401);
     await env.DB.prepare("INSERT INTO users(telegram_id,username,first_name,last_name) VALUES(?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name").bind(tg.id,tg.username,tg.first_name,tg.last_name).run();
     const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(tg.id).first();
     if(blocked?.is_blocked)return fail("Доступ к сервису ограничен",403);
+    if(!(await ensureLegalAcceptance(env,tg.id,b.terms_accepted)))return fail("Перед первым входом примите условия APPNEST и правила безопасности сторонних приложений.",428);
     const token=await issueWebSession(env,tg.id);
     await audit(env,tg.id,"admin.telegram_login","verified-initData");
     return json({success:true,user:await webUserById(env,tg.id),is_admin:true,session_token:token},200,{"set-cookie":sessionCookie(token)});
@@ -97,7 +106,10 @@ async function authEndpoint(request,env,path,method) {
   if(path==="/auth/guest"&&method==="POST"){
     const ip=request.headers.get("CF-Connecting-IP")||"unknown";
     if(await rateLimit(env,"guest:"+ip,10,3600))return fail("Слишком много гостевых сессий с этого подключения. Попробуйте позже.",429);
+    const b=await readJson(request);
+    if(b.terms_accepted!==true)return fail("Для гостевого доступа необходимо принять условия APPNEST и правила безопасности сторонних приложений.",400);
     const account=await createGuestAccount(env);
+    await ensureLegalAcceptance(env,account.user.id,true);
     return json({success:true,user:account.user,is_admin:false,guest:true,session_token:account.token},201,{"set-cookie":sessionCookie(account.token)});
   }
   if(path==="/auth/register"&&method==="POST"){
@@ -132,6 +144,7 @@ async function authEndpoint(request,env,path,method) {
     const candidate=await passwordHash(password,row.password_salt);
     if(!constantTimeEqual(candidate.hash,row.password_hash))return fail("Неверная почта или пароль",401);
     if(row.is_blocked)return fail("Доступ к сервису ограничен",403);
+    if(!(await ensureLegalAcceptance(env,row.user_id,b.terms_accepted)))return fail("Перед входом примите актуальные условия APPNEST и правила безопасности сторонних приложений.",428);
     const token=await issueWebSession(env,row.user_id),user=await webUserById(env,row.user_id);
     return json({success:true,user,is_admin:await webAdmin(env,row.user_id),session_token:token},200,{"set-cookie":sessionCookie(token)});
   }
@@ -147,6 +160,7 @@ async function authEndpoint(request,env,path,method) {
     if(!used.meta?.changes)return fail("Неверный или использованный резервный код",401);
     const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(row.user_id).first();
     if(blocked?.is_blocked)return fail("Доступ к сервису ограничен",403);
+    if(!(await ensureLegalAcceptance(env,row.user_id,b.terms_accepted)))return fail("Перед входом примите актуальные условия APPNEST и правила безопасности сторонних приложений.",428);
     const token=await issueWebSession(env,row.user_id),user=await webUserById(env,row.user_id);
     await audit(env,row.user_id,"admin.recovery_login","single-use-code");
     return json({success:true,user,is_admin:true,session_token:token},200,{"set-cookie":sessionCookie(token)});
@@ -193,6 +207,7 @@ async function auth(request, env) {
       if(!user)return {error:fail("Сессия недействительна. Войдите снова.",401)};
       const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(row.user_id).first();
       if(blocked?.is_blocked)return {error:fail("Доступ к сервису ограничен",403)};
+      if(!(await ensureLegalAcceptance(env,row.user_id,false)))return {error:fail("Прими актуальные условия APPNEST, чтобы продолжить.",428)};
       if(await rateLimit(env,"user:"+row.user_id,120))return {error:fail("Слишком много запросов",429)};
       return {user,isAdmin:await webAdmin(env,row.user_id)};
     }
@@ -200,6 +215,7 @@ async function auth(request, env) {
   }
   const user=telegramUser;
   if(!user)return {error:fail("Войдите в APPNEST по почте и паролю",401)};
+  if(!(await ensureLegalAcceptance(env,user.id,false)))return {error:fail("Прими актуальные условия APPNEST, чтобы продолжить. Открой регистрацию и отметь согласие.",428)};
   const uploadPartRequest=new URL(request.url).pathname.startsWith("/api/admin/uploads/")&&new URL(request.url).pathname.endsWith("/parts");
   if(await rateLimit(env,"user:"+user.id,uploadPartRequest?600:120))return {error:fail("Слишком много запросов",429)};
   const blocked=await env.DB.prepare("SELECT is_blocked FROM users WHERE telegram_id=?").bind(user.id).first();
@@ -920,7 +936,13 @@ async function handle(request, env) {
     const appAvailable=await env.DB.prepare("SELECT COALESCE(SUM(p.developer_net_stars),0) amount FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL AND p.payout_status='pending'").bind(String(userId)).first();
     const amount=Number(available?.amount||0)+Number(appAvailable?.amount||0);
     if(!Number.isSafeInteger(amount)||amount<1)return fail("Пока нет доступного начисленного баланса",409);
-    const ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note) VALUES(?,?,?)").bind(String(userId),amount,note).run();
+    let ins;
+    try{
+      ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM appnest_creator_payout_requests WHERE creator_id=? AND status IN ('pending','approved'))").bind(String(userId),amount,note,String(userId)).run();
+    }catch{
+      return fail("У тебя уже есть активная заявка на выплату. Дождись её обработки.",409);
+    }
+    if(!ins.meta?.changes)return fail("У тебя уже есть активная заявка на выплату. Дождись её обработки.",409);
     await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='requested' WHERE creator_id=? AND payout_status='pending'").bind(String(userId)).run();
     await env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='requested' WHERE app_id IN (SELECT id FROM appnest_apps WHERE created_by=?) AND status='paid' AND payout_status='pending'").bind(String(userId)).run();
     await audit(env,userId,"creator.payout.request",String(ins.meta.last_row_id),String(amount)+" XTR");

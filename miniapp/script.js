@@ -2228,8 +2228,6 @@
     }
     const adFinish=event.target.closest("[data-ad-finish]");
     if(adFinish){if(!confirm("Завершить рекламную кампанию сейчас? Она перестанет показываться пользователям."))return;adFinish.disabled=true;request("/admin/ads/"+adFinish.dataset.adFinish,{method:"PATCH",body:JSON.stringify({finish:true})}).then(()=>{toast("Кампания завершена");loadAdmin();}).catch(error=>{adFinish.disabled=false;toast(error.message||"Не удалось завершить кампанию");});return;}
-    const adFinish=event.target.closest("[data-ad-finish]");
-    if(adFinish){if(!confirm("Завершить рекламную кампанию сейчас? Она перестанет показываться пользователям."))return;adFinish.disabled=true;request("/admin/ads/"+adFinish.dataset.adFinish,{method:"PATCH",body:JSON.stringify({finish:true})}).then(()=>{toast("Кампания завершена");loadAdmin();}).catch(error=>{adFinish.disabled=false;toast(error.message||"Не удалось завершить кампанию");});return;}
     const adDelete=event.target.closest("[data-ad-delete]");
     if(adDelete){if(confirm("Удалить рекламную кампанию?"))request("/admin/ads/"+adDelete.dataset.adDelete,{method:"DELETE"}).then(loadAdmin).catch(e=>toast(e.message));return;}
     const notificationToggle=event.target.closest("[data-notification-toggle]");

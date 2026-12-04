@@ -149,7 +149,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("adminRetry", JS)
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
-        self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
+        self.assertIn("./admin.css?v=appnest-admin-section-hub-v1", HTML)
         self.assertIn("script.js?v=appnest-v31-admin-timeouts", HTML)
         self.assertIn("developerTonConnectButton", HTML)
         self.assertIn("developerTonPayoutHistory", HTML)
@@ -160,6 +160,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('name="theme-color" content="#171820"', HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
+
+    def test_admin_workspace_is_a_compact_section_hub_with_back_navigation(self):
+        self.assertIn('const activeExtraTab = "";', JS)
+        self.assertIn('extra.classList.toggle("has-open-panel", Boolean(selected));', JS)
+        self.assertIn('data-extra-back="1"', JS)
+        self.assertIn('← Все разделы', JS)
+        self.assertIn('root.classList.add("has-open-panel");', JS)
+        self.assertIn('#adminExtras.has-open-panel .admin-extra-tabs{display:none}', ADMIN_CSS)
+        self.assertIn('grid-template-columns:repeat(2,minmax(0,1fr))', ADMIN_CSS)
+        self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))', ADMIN_CSS)
+        self.assertIn('min-height:62px', ADMIN_CSS)
 
     def test_single_fixed_brand_theme_has_no_user_theme_switch(self):
         self.assertNotIn("themeToggle", HTML)

@@ -665,6 +665,7 @@
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
           ${state.favorites.has(String(app.id ?? app.code)) ? "Убрать из избранного" : "В избранное"}
         </button>
+        <button class="secondary-button full-button" type="button" data-report-target="app" data-report-id="${Number(app.id ?? app.code)}">Пожаловаться на приложение</button>
       </div>
       ${app.banner_url ? `<img class="details-banner" src="${escapeHTML(new URL(app.banner_url,API).href)}" alt="" loading="lazy">` : ""}
       ${app.screenshots?.length ? `
@@ -1912,7 +1913,8 @@
                   await new Promise(resolve=>setTimeout(resolve,800));
                 }
                 await loadCourses();
-                toast(confirmed?"Оплата подтверждена сервером. Доступ к курсу открыт!":"Платёж принят Telegram. Подтверждение доступа ещё обрабатывается — обнови список через несколько секунд.");
+                if(confirmed){try{tg?.HapticFeedback?.notificationOccurred?.("success");}catch{}openModal('<div class="course-purchase-success"><span class="success-mark">✓</span><h2>Оплата подтверждена!</h2><p>Курс теперь доступен в твоём профиле. Приятного обучения.</p><button type="button" class="primary-button full-button" data-course-lessons="'+courseEnroll.dataset.courseEnroll+'">Перейти к курсу</button></div>');}
+                else toast("Платёж принят Telegram. Подтверждение доступа ещё обрабатывается — обнови список через несколько секунд.");
               }
               else if(status==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Оплата отменена.");await loadCourses();}
               else if(status==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Не удалось завершить оплату.");await loadCourses();}

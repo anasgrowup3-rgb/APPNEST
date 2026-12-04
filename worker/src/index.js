@@ -1815,7 +1815,7 @@ async function handle(request, env) {
     if(path==="/admin/growth/overview"&&method==="GET"){
       const [referrals,campaigns,partners]=await Promise.all([
         env.DB.prepare("SELECT COUNT(*) total,COUNT(DISTINCT referrer_id) inviters FROM appnest_referral_attributions").first(),
-        env.DB.prepare("SELECT id,title,status,starts_at,ends_at,impressions,clicks FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT id,title,status,starts_at,ends_at,impressions,clicks,CASE WHEN impressions>0 THEN ROUND(clicks*100.0/impressions,2) ELSE 0 END ctr FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT id,name,contact_url,notes,status,permission_confirmed,created_at FROM appnest_growth_partners ORDER BY id DESC LIMIT 100").all()
       ]);
       return json({success:true,referrals:referrals||{total:0,inviters:0},campaigns:campaigns.results||[],partners:partners.results||[]});
@@ -2685,7 +2685,7 @@ async function handle(request, env) {
     if (path === "/admin/overview" && method === "GET") {
       const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));throw new Error("Не удалось прочитать данные панели управления");}};
       const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin overview query failed",String(error));throw new Error("Не удалось прочитать данные панели управления");}};
-      const [apps,users,downloads,courses,purchases,activity,feedback,allApps,ads,channels,frequency,mode] = await Promise.all([
+      const [apps,users,downloads,courses,purchases,activity,feedback,allApps,ads,channels,frequency,mode,adStats,adsDaily,promotionFinance] = await Promise.all([
         safeFirst("SELECT COUNT(*) n FROM appnest_apps WHERE status='published'",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM users",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM appnest_downloads",{n:0}),
@@ -2698,8 +2698,11 @@ async function handle(request, env) {
         safeAll("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id"),
         safeAll("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14"),
         safeFirst("SELECT value FROM appnest_settings WHERE key='subscription_mode'",{value:"all"})
+         safeFirst("SELECT COUNT(*) campaigns,COALESCE(SUM(impressions),0) impressions,COALESCE(SUM(clicks),0) clicks,SUM(CASE WHEN active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now') THEN 1 ELSE 0 END) active_campaigns,SUM(CASE WHEN ends_at<datetime('now') THEN 1 ELSE 0 END) ended_campaigns FROM appnest_ad_campaigns",{campaigns:0,impressions:0,clicks:0,active_campaigns:0,ended_campaigns:0}),
+         safeAll("SELECT day,SUM(impressions) impressions,SUM(clicks) clicks FROM appnest_ad_frequency WHERE day>=date('now','-29 days') GROUP BY day ORDER BY day DESC LIMIT 30"),
+         safeFirst("SELECT SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) paid_stars,SUM(CASE WHEN status='refunded' THEN 1 ELSE 0 END) refunded_orders,COALESCE(SUM(CASE WHEN status='refunded' THEN amount_stars ELSE 0 END),0) refunded_stars FROM appnest_promotion_payments",{paid_orders:0,paid_stars:0,refunded_orders:0,refunded_stars:0})
       ]);
-      return json({success:true,apps_count:Number(apps.n)||0,users_count:Number(users.n)||0,downloads_count:Number(downloads.n)||0,courses_count:Number(courses.n)||0,purchases_count:Number(purchases.n)||0,stars_revenue:Number(purchases.stars)||0,active_users_7d:Number(activity.n)||0,feedback,apps:allApps,ads,channels,downloads_by_day:frequency,subscription_mode:mode?.value||"all"});
+      return json({success:true,apps_count:Number(apps.n)||0,users_count:Number(users.n)||0,downloads_count:Number(downloads.n)||0,courses_count:Number(courses.n)||0,purchases_count:Number(purchases.n)||0,stars_revenue:Number(purchases.stars)||0,active_users_7d:Number(activity.n)||0,feedback,apps:allApps,ads:ads.map(ad=>({...ad,ctr:Number(ad.impressions)>0?Number(ad.clicks)/Number(ad.impressions):0,ended:ad.ends_at<new Date().toISOString().replace("T"," ").slice(0,19)})),ad_stats:{campaigns:Number(adStats.campaigns)||0,active_campaigns:Number(adStats.active_campaigns)||0,ended_campaigns:Number(adStats.ended_campaigns)||0,impressions:Number(adStats.impressions)||0,clicks:Number(adStats.clicks)||0,ctr:Number(adStats.impressions)>0?Number(adStats.clicks)/Number(adStats.impressions):0},ads_by_day:adsDaily,promotion_finance:{paid_orders:Number(promotionFinance.paid_orders)||0,paid_stars:Number(promotionFinance.paid_stars)||0,refunded_orders:Number(promotionFinance.refunded_orders)||0,refunded_stars:Number(promotionFinance.refunded_stars)||0,net_stars:Number(promotionFinance.paid_stars||0)-Number(promotionFinance.refunded_stars||0)},channels,downloads_by_day:frequency,subscription_mode:mode?.value||"all"});
     }
     if (path === "/admin/apps/catalog" && method === "POST") {
       const b=await readJson(request),title=clean(b.title,100),description=clean(b.description,5000),developer=clean(b.developer,120),category=clean(b.category,80),version=clean(b.version,40);

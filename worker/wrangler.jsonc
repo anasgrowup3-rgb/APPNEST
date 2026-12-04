@@ -3,12 +3,30 @@
   "name": "appnest-api",
   "main": "src/index.js",
   "compatibility_date": "2026-11-22",
-  "triggers": {
-    "crons": [
-      "*/5 * * * *"
-    ]
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
   },
-  "compatibility_flags": [
-    "nodejs_compat"
-  ]
+  "vars": {
+    "ADMIN_IDS": "8335750192",
+    "ALLOWED_ORIGIN": "https://appnest-ekd.pages.dev"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "appnest-db",
+      "database_id": "e1e832da-9755-4815-aaa4-d81e1fe8a85f",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "appnest-files"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
 }

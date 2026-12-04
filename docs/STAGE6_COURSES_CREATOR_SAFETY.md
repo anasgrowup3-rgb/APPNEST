@@ -27,7 +27,7 @@
 - Stars receipts and course access are server-authoritative. A browser callback alone never activates an enrollment.
 - Creator earnings are an internal accounting ledger. The payout workflow is a manual request/review process; it does **not** automatically transfer Stars from the bot owner to another Telegram user. Do not promise automatic withdrawals until a supported payout rail is implemented and tested.
 - Legal acceptance is a platform record, not a blanket waiver of APPNEST's legal responsibilities. The final terms should receive legal review for the markets in which APPNEST operates.
-- The migration `0017_stage6_creator_courses_safety.sql` must be applied to the isolated integration D1 before deploying this source there. It has not been applied to production.
+- The migration `20261204_stage6_creator_courses_safety.sql` must be applied to the isolated integration D1 before deploying this source there. It has not been applied to production.
 - Live Telegram Stars payment/refund, bot channel-admin permissions, real personal invite creation, real channel membership, Android Telegram WebView and Android Chrome acceptance remain separate external tests.
 
 ## Required acceptance

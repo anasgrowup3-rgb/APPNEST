@@ -1757,3 +1757,20 @@ button,input,textarea,select{font-family:inherit}
 /* Search icon refresh — crisp, consistent magnifier in both search fields. */
 .search-box .search-icon{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.9;transition:color .2s ease,transform .2s ease,opacity .2s ease}
 .search-box:focus-within .search-icon{color:var(--purple-light,#b99aff);opacity:1;transform:scale(1.06)}
+
+
+/* Stage 6 — course discovery, creator workspace and payment feedback */
+.course-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:16px 0}
+.course-filters input,.course-filters select{min-width:0;width:100%;padding:12px 14px;border:1px solid var(--border,rgba(173,183,255,.14));border-radius:13px;background:var(--surface,#121522);color:inherit}
+#developerCourseForm{display:grid;gap:10px;margin:18px 0;padding:16px;border:1px solid var(--border,rgba(173,183,255,.14));border-radius:18px;background:var(--surface,#121522)}
+#developerCourseForm h4{margin:0 0 4px}
+#developerCourseForm input,#developerCourseForm textarea,#developerCourseForm select,#courseLessonForm input,#courseLessonForm textarea{width:100%;min-width:0}
+.course-lesson-list{display:grid;gap:9px;max-height:55vh;overflow:auto;margin:14px 0}
+.course-purchase-success{text-align:center;padding:18px 4px 8px}
+.course-purchase-success .success-mark{display:grid;place-items:center;width:68px;height:68px;margin:0 auto 18px;border-radius:50%;background:rgba(78,207,144,.16);color:#61dda0;font-size:38px;font-weight:900;animation:courseSuccessPop .45s cubic-bezier(.2,.8,.2,1) both}
+.course-purchase-success h2{margin:0 0 8px}
+.course-purchase-success p{color:var(--muted,#929bb2);line-height:1.6;margin-bottom:20px}
+@keyframes courseSuccessPop{0%{opacity:0;transform:scale(.55) rotate(-18deg)}70%{opacity:1;transform:scale(1.12) rotate(4deg)}100%{transform:scale(1) rotate(0)}}
+#authTermsWrap{display:block;line-height:1.55;color:#b9bfd0}
+#authTermsWrap[hidden]{display:none}
+@media(max-width:420px){.course-filters{grid-template-columns:1fr}.course-filters select{min-height:44px}}

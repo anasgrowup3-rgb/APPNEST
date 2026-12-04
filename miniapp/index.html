@@ -316,6 +316,11 @@
           </section>
           <h3>Моя статистика</h3>
           <div id="developerAnalyticsSummary" class="developer-request-list" aria-live="polite">Загрузка статистики…</div>
+          <label class="analytics-period-control">Период расширенной аналитики
+            <select id="developerAnalyticsPeriod" aria-label="Период аналитики">
+              <option value="3">3 дня</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30" selected>30 дней</option><option value="60">60 дней</option>
+            </select>
+          </label>
           <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику Pro</button>
           <div id="developerAnalyticsResults"></div>
           <hr>

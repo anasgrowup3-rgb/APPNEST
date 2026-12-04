@@ -1222,6 +1222,22 @@ async function handle(request, env) {
     for(const [key,max] of Object.entries(fields))if(b[key]!==undefined){const value=clean(b[key],max);if(key==="cover_url"&&value&&!validHttpUrl(value))return fail("Обложка должна использовать HTTPS");sets.push(key+"=?");values.push(value);}
     if(b.price_stars!==undefined){const price=Number(b.price_stars);if(!Number.isSafeInteger(price)||price<0||price>10000)return fail("Некорректная цена в Stars");sets.push("price_stars=?");values.push(price);}
     if(b.channel_access_enabled!==undefined){if(typeof b.channel_access_enabled!=="boolean")return fail("Некорректный переключатель канала");sets.push("channel_access_enabled=?");values.push(b.channel_access_enabled?1:0);}
+    if(b.channel_access_enabled===true){
+      const channel=clean(b.telegram_channel_id,120);
+      if(!/^(-100\\d{5,}|@[A-Za-z0-9_]{5,32})$/.test(channel))return fail("Для персональных приглашений укажите @username или ID канала");
+      if(!env.BOT_TOKEN)return fail("Telegram-бот не настроен",503);
+      const [chatResponse,meResponse]=await Promise.all([
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:channel})}),
+        fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getMe")
+      ]);
+      const [chatData,meData]=await Promise.all([chatResponse.json().catch(()=>({})),meResponse.json().catch(()=>({}))]);
+      if(!chatResponse.ok||!chatData.ok||!meResponse.ok||!meData.ok)return fail("Telegram не смог проверить канал или бота",502);
+      const memberResponse=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/getChatMember",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatData.result.id,user_id:meData.result.id})});
+      const memberData=await memberResponse.json().catch(()=>({}));
+      if(!memberResponse.ok||!memberData.ok||!["creator","administrator"].includes(memberData.result?.status))return fail("APPNEST-бот должен быть администратором канала",409);
+      const channelIndex=sets.indexOf("telegram_channel_id=?");
+      if(channelIndex>=0)values[channelIndex]=String(chatData.result.id);else{sets.push("telegram_channel_id=?");values.push(String(chatData.result.id));}
+    }
     if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
     if(b.level!==undefined){if(!["beginner","intermediate","advanced","all"].includes(b.level))return fail("Некорректный уровень");sets.push("level=?");values.push(b.level);}
     if(!sets.length)return fail("Нет изменений для сохранения");

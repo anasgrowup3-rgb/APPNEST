@@ -473,6 +473,21 @@
       });
       return;
     }
+    const extraBack = origin?.closest("[data-extra-back]");
+    if (extraBack) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const root = $("#adminExtras");
+      if (root) {
+        root.classList.remove("has-open-panel");
+        root.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = true; });
+        root.querySelectorAll("[data-extra-tab]").forEach(button => {
+          button.classList.remove("active");
+          button.setAttribute("aria-selected", "false");
+        });
+      }
+      return;
+    }
     const extraTab = origin?.closest("[data-extra-tab]");
     if (extraTab) {
       const root = $("#adminExtras");
@@ -486,7 +501,16 @@
         button.classList.toggle("active", active);
         button.setAttribute("aria-selected", active ? "true" : "false");
       });
+      root.classList.add("has-open-panel");
       root.querySelectorAll("[data-extra-panel]").forEach(item => { item.hidden = item !== panel; });
+      if (!panel.querySelector("[data-extra-back]")) {
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className = "admin-workspace-back";
+        back.dataset.extraBack = "1";
+        back.textContent = "← Все разделы";
+        panel.insertBefore(back, panel.firstChild);
+      }
     }
   }, true);
 
@@ -1400,7 +1424,7 @@
       extra.className = "admin-extras";
       $("#page-admin").append(extra);
     }
-    const activeExtraTab = extra.querySelector("[data-extra-tab].active")?.dataset.extraTab || "courses";
+    const activeExtraTab = "";
     extra.innerHTML = `
       <div class="admin-section-heading"><span class="eyebrow">WORKSPACE</span><h2>Управление платформой</h2><p>Каждый раздел работает независимо. Если данных ещё нет, здесь будет показан ноль или пустое состояние.</p><p id="adminLoadStatus" class="admin-hint" aria-live="polite"></p></div>
       <div class="admin-tabs admin-extra-tabs">
@@ -1544,13 +1568,24 @@
     const coursesPanel=extra.querySelector('[data-extra-panel="courses"]');
     coursesPanel?.insertAdjacentHTML("afterbegin",`<form id="courseMonetizationForm"><h3>Комиссия с продаж курсов</h3><label>Комиссия APPNEST (%)<input name="commission_percent" type="number" min="0" max="50" step="1" value="${Number(courseMonetizationData.settings?.commission_percent??15)}" required></label><button class="secondary-button">Сохранить комиссию курсов</button><small>Действует только на новые покупки. Старые начисления не пересчитываются.</small></form>`);
     const selectAdminExtraTab = key => {
-      const selected = extra.querySelector('[data-extra-tab="' + key + '"]') ? key : "courses";
+      const selected = key && extra.querySelector('[data-extra-tab="' + key + '"]') ? key : "";
+      extra.classList.toggle("has-open-panel", Boolean(selected));
       extra.querySelectorAll("[data-extra-tab]").forEach(button => {
         const active = button.dataset.extraTab === selected;
         button.classList.toggle("active", active);
         button.setAttribute("aria-selected", active ? "true" : "false");
       });
-      extra.querySelectorAll("[data-extra-panel]").forEach(panel => { panel.hidden = panel.dataset.extraPanel !== selected; });
+      extra.querySelectorAll("[data-extra-panel]").forEach(panel => {
+        panel.hidden = !selected || panel.dataset.extraPanel !== selected;
+        if (selected && panel.dataset.extraPanel === selected && !panel.querySelector("[data-extra-back]")) {
+          const back = document.createElement("button");
+          back.type = "button";
+          back.className = "admin-workspace-back";
+          back.dataset.extraBack = "1";
+          back.textContent = "← Все разделы";
+          panel.insertBefore(back, panel.firstChild);
+        }
+      });
     };
     selectAdminExtraTab(activeExtraTab);
     const addAdminRow=(host,title,meta,actions=[],href="")=>{

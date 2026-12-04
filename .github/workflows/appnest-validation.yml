@@ -138,10 +138,15 @@ jobs:
           origin = "https://appnest-ekd.pages.dev"
           request = urllib.request.Request(
               base + "/health",
-              headers={"Origin": origin, "User-Agent": "APPNEST-Production-Release-Smoke/1.0"},
+              headers={"User-Agent": "APPNEST-Production-Release-Smoke/1.0"},
           )
-          with urllib.request.urlopen(request, timeout=20) as response:
-              payload = json.load(response)
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  payload = json.load(response)
+          except urllib.error.HTTPError as error:
+              print("Production health HTTP", error.code, error.headers)
+              print(error.read().decode(errors="replace"))
+              raise
           assert payload.get("success") is True and payload.get("status") == "online", payload
           assert payload.get("checks") == {"d1": True, "r2": True}, payload
           for route, key in (("/categories", "categories"), ("/apps", "apps")):

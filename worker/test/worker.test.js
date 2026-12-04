@@ -1283,7 +1283,7 @@ test("paid app successful_payment creates one entitlement receipt and ignores we
       if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:126}:null;
       if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return null;
       if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return null;
-      if(sql.includes("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases"))return{id:12,app_id:1,user_id:"424242",amount_stars:80,status:state.status,telegram_charge_id:state.charge};
+      if(sql.includes("SELECT id,app_id,user_id,amount_stars,platform_fee_stars,status,telegram_charge_id FROM appnest_app_purchases"))return{id:12,app_id:1,user_id:"424242",amount_stars:80,status:state.status,telegram_charge_id:state.charge};
       return null;
     },
     run:async()=>{

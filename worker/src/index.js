@@ -1578,20 +1578,27 @@ async function handle(request, env) {
     }
     if(path.startsWith("/admin/payments/")&&path.endsWith("/refund")&&method==="POST"){
       if(!env.BOT_TOKEN)return fail("Telegram Bot не настроен",503);
-      const paymentRef=path.split("/")[3],appPayment=paymentRef.startsWith("app-"),promotionPayment=paymentRef.startsWith("promo-"),id=Number(appPayment?paymentRef.slice(4):promotionPayment?paymentRef.slice(6):paymentRef);
+      const paymentRef=path.split("/")[3],appPayment=paymentRef.startsWith("app-"),promotionPayment=paymentRef.startsWith("promo-"),coursePayment=paymentRef.startsWith("course-"),id=Number(appPayment?paymentRef.slice(4):promotionPayment?paymentRef.slice(6):coursePayment?paymentRef.slice(7):paymentRef);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный платёж",400);
       const payment=appPayment
         ? await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,app_id FROM appnest_app_purchases WHERE id=?").bind(id).first()
         : promotionPayment
           ? await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key,promotion_id FROM appnest_promotion_payments WHERE id=?").bind(id).first()
-          : await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key FROM appnest_pro_payments WHERE id=?").bind(id).first();
+          : coursePayment
+            ? await env.DB.prepare("SELECT p.id,p.user_id,p.status,p.telegram_charge_id,p.enrollment_id,e.invite_url FROM appnest_course_payments p JOIN appnest_course_enrollments e ON e.id=p.enrollment_id WHERE p.id=?").bind(id).first()
+            : await env.DB.prepare("SELECT id,user_id,status,telegram_charge_id,product_key FROM appnest_pro_payments WHERE id=?").bind(id).first();
       if(!payment)return fail("Платёж не найден",404);
       if(payment.status!=="paid"||!payment.telegram_charge_id)return fail("Возврат доступен только для подтверждённого платежа",409);
       const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/refundStarPayment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user_id:Number(payment.user_id),telegram_payment_charge_id:payment.telegram_charge_id})});
       const data=await response.json().catch(()=>({}));
       if(!response.ok||!data.ok)return fail("Telegram не подтвердил возврат. Проверьте платёж и повторите позже.",502);
       if(appPayment){
-        await env.DB.prepare("UPDATE appnest_app_purchases SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_app_purchases SET status='refunded',payout_status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+      }else if(coursePayment){
+        if(payment.invite_url){try{await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/revokeChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:(await env.DB.prepare("SELECT telegram_channel_id FROM appnest_courses WHERE id=(SELECT course_id FROM appnest_course_payments WHERE id=?)").bind(id).first())?.telegram_channel_id,invite_link:payment.invite_url})});}catch{}}
+        await env.DB.prepare("UPDATE appnest_course_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_course_enrollments SET status='rejected',payment_status='unpaid',invite_url='',invite_expires_at=NULL,invite_error='Payment refunded',updated_at=datetime('now') WHERE id=?").bind(payment.enrollment_id).run();
+        await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='refunded' WHERE payment_id=?").bind(id).run();
       }else if(promotionPayment){
         await env.DB.prepare("UPDATE appnest_promotion_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
         await env.DB.prepare("UPDATE appnest_app_promotions SET payment_status='refunded',status='rejected',ends_at=datetime('now'),updated_at=datetime('now') WHERE id=?").bind(payment.promotion_id).run();
@@ -1599,7 +1606,7 @@ async function handle(request, env) {
         await env.DB.prepare("UPDATE appnest_pro_payments SET status='refunded',refunded_at=datetime('now') WHERE id=? AND status='paid'").bind(id).run();
         await rebuildStarEntitlements(env,payment.user_id);
       }
-      await audit(env,userId,"payment.stars.refund",String(id),appPayment?"app_purchase":promotionPayment?"promotion":"pro");
+      await audit(env,userId,"payment.stars.refund",String(id),appPayment?"app_purchase":coursePayment?"course":promotionPayment?"promotion":"pro");
       return json({success:true,refunded:true});
     }
     if(path==="/admin/growth/overview"&&method==="GET"){

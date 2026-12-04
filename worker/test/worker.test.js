@@ -72,7 +72,7 @@ test("TON Connect manifest and PNG icon are public and CORS-open", async () => {
   assert.equal(manifest.name,"APPNEST");
   assert.equal(manifest.url,"https://appnest-ekd.pages.dev");
   assert.match(manifest.iconUrl,/\/api\/ton-connect-icon\.png$/);
-  const iconResponse=await worker.fetch(manifest.iconUrl,{});
+  const iconResponse=await worker.fetch(new Request(manifest.iconUrl,{headers:{Origin:"https://wallet.example"}}),{});
   assert.equal(iconResponse.status,200);
   assert.equal(iconResponse.headers.get("access-control-allow-origin"),"*");
   assert.match(iconResponse.headers.get("content-type"),/image\/png/);

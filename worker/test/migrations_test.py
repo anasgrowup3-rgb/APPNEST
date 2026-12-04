@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "appnest_user_preferences", "appnest_user_notifications",
     "appnest_course_lessons", "appnest_course_progress", "appnest_course_creator_ledger",
     "appnest_content_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
+    "appnest_creator_payout_requests", "appnest_course_monetization_settings",
 }
 
 class MigrationSmokeTest(unittest.TestCase):

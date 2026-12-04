@@ -983,7 +983,10 @@ async function handle(request, env) {
       env.DB.prepare("SELECT id,amount_stars,amount_nano,network,status,tx_hash,created_at,confirmed_at,last_error FROM appnest_ton_payouts WHERE creator_id=? ORDER BY id DESC LIMIT 20").bind(String(userId)).all()
     ]);
     const sum=key=>Number(apps?.[key]||0)+Number(courses?.[key]||0);
-    return json({success:true,totals:{purchases:sum("purchases"),gross_stars:sum("gross_stars"),platform_fee_stars:sum("platform_fee_stars"),developer_net_stars:sum("developer_net_stars"),payout_status:"ton_queue_or_manual_review",apps:apps||{},courses:courses||{}},payout_requests:payouts.results||[],ton_wallet:wallet||null,ton_payouts:tonPayouts.results||[]});
+    const twaUrl=clean(env.TON_CONNECT_TWA_RETURN_URL||"",500);
+    let twaReturnUrl="";
+    try{const parsed=new URL(twaUrl);if(parsed.protocol==="https:"&&["t.me","telegram.me"].includes(parsed.hostname.toLowerCase()))twaReturnUrl=parsed.href;}catch{}
+    return json({success:true,totals:{purchases:sum("purchases"),gross_stars:sum("gross_stars"),platform_fee_stars:sum("platform_fee_stars"),developer_net_stars:sum("developer_net_stars"),payout_status:"ton_queue_or_manual_review",apps:apps||{},courses:courses||{}},payout_requests:payouts.results||[],ton_wallet:wallet||null,ton_payouts:tonPayouts.results||[],ton_connect_twa_return_url:twaReturnUrl});
   }
   if(path==="/developer/earnings/payout-request"&&method==="POST"){
     const b=await readJson(request),note=clean(b.note,500);

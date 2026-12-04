@@ -3,6 +3,14 @@
 ALTER TABLE appnest_courses ADD COLUMN telegram_channel_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE appnest_courses ADD COLUMN channel_access_enabled INTEGER NOT NULL DEFAULT 0 CHECK(channel_access_enabled IN (0,1));
 ALTER TABLE appnest_courses ADD COLUMN terms_accepted_at TEXT;
+ALTER TABLE appnest_courses ADD COLUMN review_status TEXT NOT NULL DEFAULT 'pending' CHECK(review_status IN ('pending','approved','rejected'));
+CREATE TABLE IF NOT EXISTS appnest_course_monetization_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  commission_percent INTEGER NOT NULL DEFAULT 15 CHECK(commission_percent BETWEEN 0 AND 50),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT OR IGNORE INTO appnest_course_monetization_settings(id,commission_percent) VALUES(1,15);
 ALTER TABLE appnest_course_enrollments ADD COLUMN invite_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE appnest_course_enrollments ADD COLUMN invite_expires_at TEXT;
 ALTER TABLE appnest_course_enrollments ADD COLUMN invite_error TEXT NOT NULL DEFAULT '';

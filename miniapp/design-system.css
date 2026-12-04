@@ -231,7 +231,7 @@ label{color:var(--ink-soft);font-size:11px;font-weight:700}
 button:disabled,[aria-disabled=true]{cursor:not-allowed;opacity:.52;transform:none!important;box-shadow:none!important}
 button:active:not(:disabled),.nav-item:active{transform:translateY(1px) scale(.985);box-shadow:var(--shadow-in)}
 button.is-loading{position:relative;color:transparent!important;pointer-events:none}
-button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:calc(50% - 8px);width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:softSpin .7s linear infinite}
+button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:calc(50% - 8px);width:16px;height:16px;border:2px solid var(--brand-4);border-right-color:transparent;border-radius:50%;animation:softSpin .7s linear infinite}
 @keyframes softSpin{to{transform:rotate(360deg)}}
 .success-pulse{animation:softSuccess .5s var(--ease)}
 @keyframes softSuccess{0%{transform:scale(.97)}60%{transform:scale(1.02)}100%{transform:scale(1)}}

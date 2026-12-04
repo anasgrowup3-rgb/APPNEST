@@ -14,11 +14,10 @@
 
   <link rel="stylesheet" href="./style.css?v=appnest-v15-stage6-course-creators">
   <link rel="stylesheet" href="./admin.css?v=appnest-admin-v6-empty-states">
-  <link rel="stylesheet" href="./design-system.css?v=appnest-2-field-notes-1">
+  <link rel="stylesheet" href="./design-system.css?v=appnest-soft3d-1">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://unpkg.com/@tonconnect/ui@6.2.1/dist/tonconnect-ui.min.js"></script>
   <script src="./script.js?v=appnest-v28-stage6-ton-payout-history" defer></script>
-  <script src="./design-system.js?v=appnest-2-field-notes-1" defer></script>
 </head>
 
 <body>
@@ -39,7 +38,6 @@
       </a>
 
       <div class="header-actions">
-        <button class="icon-button" id="themeToggle" type="button" aria-label="Переключить тему" title="Переключить тему">◐</button>
         <button class="icon-button" id="notificationButton" aria-label="Уведомления">
           <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
           <span class="notification-dot" id="notificationDot"></span>
@@ -62,9 +60,7 @@
             <p class="welcome-subtitle" id="welcomeSubtitle">Приложения, которые делают каждый день удобнее.</p>
             <div class="hero-actions"><button class="hero-primary" data-page="catalog">Исследовать каталог <span>↗</span></button><span class="hero-note">DISCOVER · SAVE · DOWNLOAD</span></div>
           </div>
-          <div class="hero-orb" aria-hidden="true">
-            <div class="orb-inner"></div><span class="orb-core">A<span>.</span></span>
-          </div>
+          <div class="hero-object" aria-hidden="true"><span class="hero-object-core">A</span><span class="hero-object-dot"></span></div>
         </div>
 
         <div class="home-proof"><span><i>01</i> Ищи новое</span><span><i>02</i> Сохраняй лучшее</span><span><i>03</i> Скачивай удобно</span></div>
@@ -76,14 +72,7 @@
             <p>Открой подборку инструментов для работы, отдыха и повседневных задач.</p>
             <button class="featured-link" type="button" data-page="catalog">Смотреть приложения <span>↗</span></button>
           </div>
-          <div class="featured-art" aria-hidden="true">
-            <div class="featured-ring ring-one"></div>
-            <div class="featured-ring ring-two"></div>
-            <div class="featured-tile tile-back">✦</div>
-            <div class="featured-tile tile-front"><span>A</span><i>.</i></div>
-            <span class="featured-spark spark-one">✧</span>
-            <span class="featured-spark spark-two">✦</span>
-          </div>
+          <div class="featured-object" aria-hidden="true"><span class="featured-object-ring"></span><span class="featured-object-core">A.</span></div>
         </section>
 
         <form class="search-box" id="homeSearchForm">
@@ -102,19 +91,19 @@
 
         <div class="category-grid" id="categoryGrid">
           <button class="category-card" data-category="productivity">
-            <span class="category-icon purple">✦</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></span>
             <span>Продуктивность</span>
           </button>
           <button class="category-card" data-category="games">
-            <span class="category-icon orange">◈</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 5v8l-8 5-8-5V8zM4 8l8 5 8-5M12 13v8"/></svg></span>
             <span>Игры</span>
           </button>
           <button class="category-card" data-category="tools">
-            <span class="category-icon blue">⌘</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></span>
             <span>Инструменты</span>
           </button>
           <button class="category-card" data-category="other">
-            <span class="category-icon green">◇</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 12 12 21 3 12z"/></svg></span>
             <span>Другое</span>
           </button>
         </div>
@@ -529,19 +518,19 @@
     <!-- Bottom navigation -->
     <nav class="bottom-nav" id="bottomNav" aria-label="Основная навигация">
       <button class="nav-item active" data-page="home">
-        <span class="nav-icon">⌂</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg></span>
         <span>Главная</span>
       </button>
       <button class="nav-item" data-page="catalog">
-        <span class="nav-icon">◫</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="16" rx="1.5"/><rect x="14" y="4" width="6" height="7" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></span>
         <span>Каталог</span>
       </button>
       <button class="nav-item" data-page="favorites">
-        <span class="nav-icon">♡</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11A4.8 4.8 0 0 1 12 6.4a4.8 4.8 0 0 1 8.8 2.4Z"/></svg></span>
         <span>Избранное</span>
       </button>
       <button class="nav-item" data-page="profile">
-        <span class="nav-icon">◉</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg></span>
         <span>Профиль</span>
       </button>
     </nav>

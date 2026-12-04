@@ -919,6 +919,14 @@
       const data=await request("/purchases");
       host.innerHTML=(data.purchases||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.title)+'</strong><small>'+Number(p.amount_stars)+' ⭐ · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||"")+'</small></div>'+(p.status==="paid"?'<button data-purchase-redownload="'+p.app_id+'">Скачать</button>':'')+'</article>').join("")||'<p class="admin-empty">Покупок пока нет.</p>';
     }catch(error){host.innerHTML='<p class="admin-load-error">'+escapeHTML(error.message||"Не удалось загрузить покупки")+'</p><button type="button" id="retryPurchaseHistory">Повторить</button>';}
+    const courseHost=$("#coursePurchaseHistory");
+    if(courseHost){
+      courseHost.textContent="Загружаем покупки курсов…";
+      try{
+        const courses=await request("/course-purchases");
+        courseHost.innerHTML=(courses.purchases||[]).map(p=>'<article class="admin-data-row"><div><strong>'+escapeHTML(p.title)+'</strong><small>'+Number(p.amount_stars||0)+' ⭐ · '+escapeHTML(p.status)+' · '+escapeHTML(p.paid_at||p.created_at||"")+'</small></div>'+(p.status==="paid"?'<button type="button" data-course-lessons="'+p.course_id+'">Открыть курс</button>':'')+'</article>').join("")||'<p class="admin-empty">Покупок курсов пока нет.</p>';
+      }catch(error){courseHost.innerHTML='<p class="admin-load-error">'+escapeHTML(error.message||"Не удалось загрузить покупки курсов")+'</p>';}
+    }
   }
 
   async function loadCourses() {

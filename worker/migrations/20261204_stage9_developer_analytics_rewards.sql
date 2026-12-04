@@ -16,4 +16,8 @@ CREATE INDEX IF NOT EXISTS idx_stage9_downloads_app_created_user
   ON appnest_downloads(app_id,created_at,user_id);
 CREATE INDEX IF NOT EXISTS idx_stage9_versions_app_code
   ON appnest_app_versions(app_id,version_code DESC,status);
-\n-- Attach future successful download events to the exact APK version served by the ticket.\nALTER TABLE appnest_downloads ADD COLUMN version_id INTEGER REFERENCES appnest_app_versions(id);\nALTER TABLE appnest_download_tokens ADD COLUMN version_id INTEGER REFERENCES appnest_app_versions(id);\nCREATE INDEX IF NOT EXISTS idx_stage9_downloads_version_created ON appnest_downloads(version_id,created_at,user_id);\n
+
+-- Attach future successful download events to the exact APK version served by the ticket.
+ALTER TABLE appnest_downloads ADD COLUMN version_id INTEGER REFERENCES appnest_app_versions(id);
+ALTER TABLE appnest_download_tokens ADD COLUMN version_id INTEGER REFERENCES appnest_app_versions(id);
+CREATE INDEX IF NOT EXISTS idx_stage9_downloads_version_created ON appnest_downloads(version_id,created_at,user_id);

@@ -1169,7 +1169,7 @@ async function handle(request, env) {
   if(path==="/developer/courses"&&method==="POST"){
     const b=await readJson(request),title=clean(b.title,140),summary=clean(b.summary,300),description=clean(b.description,5000),category=clean(b.category,60)||"general",level=clean(b.level,20)||"beginner",language=clean(b.language,2)||"ru",priceStars=Number(b.price_stars||0),cover=clean(b.cover_url,500);let channel=clean(b.telegram_channel_id,120);const channelEnabled=b.channel_access_enabled===true;
     if(b.terms_accepted!==true)return fail("Подтвердите право публиковать курс и согласие с правилами APPNEST",400);
-    if(!title||!summary||!description||!["beginner","intermediate","advanced","all"].includes(level)||!["ru","tj","en"].includes(language)||!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000)return fail("Проверьте название, описание, язык, уровень и цену курса");
+    if(!title||!summary||!description||!["beginner","intermediate","advanced","all"].includes(level)||!["ru","tj","en"].includes(language)||!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>10000)return fail("Проверьте название, описание, язык, уровень и цену курса");
     if(cover&&!validHttpUrl(cover))return fail("Ссылка на обложку должна использовать HTTPS");
     if(channelEnabled&&!/^(-100\d{5,}|@[A-Za-z0-9_]{5,32})$/.test(channel))return fail("Укажите Telegram-канал как @username или числовой ID");
     if(channelEnabled){
@@ -1219,7 +1219,7 @@ async function handle(request, env) {
     const fields={title:140,summary:300,description:5000,category:60,cover_url:500,telegram_channel_id:120};
     const sets=[],values=[];
     for(const [key,max] of Object.entries(fields))if(b[key]!==undefined){const value=clean(b[key],max);if(key==="cover_url"&&value&&!validHttpUrl(value))return fail("Обложка должна использовать HTTPS");sets.push(key+"=?");values.push(value);}
-    if(b.price_stars!==undefined){const price=Number(b.price_stars);if(!Number.isSafeInteger(price)||price<0||price>100000)return fail("Некорректная цена в Stars");sets.push("price_stars=?");values.push(price);}
+    if(b.price_stars!==undefined){const price=Number(b.price_stars);if(!Number.isSafeInteger(price)||price<0||price>10000)return fail("Некорректная цена в Stars");sets.push("price_stars=?");values.push(price);}
     if(b.channel_access_enabled!==undefined){if(typeof b.channel_access_enabled!=="boolean")return fail("Некорректный переключатель канала");sets.push("channel_access_enabled=?");values.push(b.channel_access_enabled?1:0);}
     if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
     if(b.level!==undefined){if(!["beginner","intermediate","advanced","all"].includes(b.level))return fail("Некорректный уровень");sets.push("level=?");values.push(b.level);}
@@ -1595,6 +1595,17 @@ async function handle(request, env) {
       await audit(env,userId,"monetization.settings.update","paid_apps",minimum+" Stars; commission "+commission+"%; fixed "+(b.fixed_fee_enabled?fixedFee:0));
       return json({success:true,settings:{app_min_price_stars:minimum,app_commission_percent:commission,fixed_fee_enabled:b.fixed_fee_enabled?1:0,fixed_fee_stars:fixedFee,paid_apps_enabled:b.paid_apps_enabled?1:0,free_apps_enabled:b.free_apps_enabled?1:0}});
     }
+    if(path==="/admin/course-monetization"&&method==="GET"){
+      const settings=await env.DB.prepare("SELECT commission_percent,updated_at FROM appnest_course_monetization_settings WHERE id=1").first();
+      return json({success:true,settings:settings||{commission_percent:15}});
+    }
+    if(path==="/admin/course-monetization"&&method==="PUT"){
+      const b=await readJson(request),percent=Number(b.commission_percent);
+      if(!Number.isInteger(percent)||percent<0||percent>50)return fail("Комиссия курса должна быть целым числом от 0 до 50%");
+      await env.DB.prepare("UPDATE appnest_course_monetization_settings SET commission_percent=?,updated_by=?,updated_at=datetime('now') WHERE id=1").bind(percent,String(userId)).run();
+      await audit(env,userId,"course.monetization.update","commission",percent+"%");
+      return json({success:true,settings:{commission_percent:percent}});
+    }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
       const [products,promotionProducts,payments,promotionPayments,appPurchases,coursePurchases,appTotals,totals]=await Promise.all([
@@ -1603,7 +1614,7 @@ async function handle(request, env) {
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.platform_fee_stars,p.developer_net_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
-        env.DB.prepare("SELECT p.id,'course-'||p.id payment_ref,p.user_id,p.course_id,c.title course_title,p.amount_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_course_payments p JOIN appnest_courses c ON c.id=p.course_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT p.id,'course-'||p.id payment_ref,p.user_id,p.course_id,c.title course_title,p.amount_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,l.platform_fee_stars,l.creator_net_stars,u.first_name,u.username FROM appnest_course_payments p JOIN appnest_courses c ON c.id=p.course_id LEFT JOIN appnest_course_creator_ledger l ON l.payment_id=p.id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COALESCE(SUM(CASE WHEN status='paid' THEN platform_fee_stars ELSE 0 END),0) platform_fee_stars,COALESCE(SUM(CASE WHEN status='paid' THEN developer_net_stars ELSE 0 END),0) developer_net_stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_app_purchases UNION ALL SELECT user_id,status,amount_stars FROM appnest_course_payments)").first()
       ]);
@@ -1926,7 +1937,7 @@ async function handle(request, env) {
           const data=meta.metadata||{},title=clean(data.title,100),description=clean(data.description,5000),developer=clean(data.developer,120),category=clean(data.category,80),distributionMode=data.distribution_mode==="paid"?"paid":"free",priceStars=distributionMode==="paid"?Number(data.price_stars):0;
           const monetization=await env.DB.prepare("SELECT app_min_price_stars,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").first();
           const minPrice=Number(monetization?.app_min_price_stars||50);
-          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000||(distributionMode==="paid"&&(priceStars<minPrice||data.terms_accepted!==true||!safeArray(platforms).includes("android"))))return fail("Платная публикация требует Android APK, цену не ниже "+minPrice+" Stars и согласие с условиями");
+          if(!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>10000||(distributionMode==="paid"&&(priceStars<minPrice||data.terms_accepted!==true||!safeArray(platforms).includes("android"))))return fail("Платная публикация требует Android APK, цену не ниже "+minPrice+" Stars и согласие с условиями");
           if(monetization&&((distributionMode==="paid"&&Number(monetization.paid_apps_enabled)!==1)||(distributionMode==="free"&&Number(monetization.free_apps_enabled)!==1)))return fail("Этот тип публикации временно отключён администратором",503);
           if(!title||!description||!category){ await env.FILES.delete(session.object_key); return fail("Для нового приложения нужны title, description и category"); }
           const existingApp=await env.DB.prepare("SELECT id FROM appnest_apps WHERE apk_key=?").bind(session.object_key).first();

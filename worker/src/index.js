@@ -2614,10 +2614,13 @@ async function handle(request, env) {
     if (path === "/admin/overview" && method === "GET") {
       const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));return fallback;}};
       const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin overview query failed",String(error));return [];}};
-      const [apps,users,downloads,feedback,allApps,ads,channels,frequency,mode] = await Promise.all([
+      const [apps,users,downloads,courses,purchases,activity,feedback,allApps,ads,channels,frequency,mode] = await Promise.all([
         safeFirst("SELECT COUNT(*) n FROM appnest_apps WHERE status='published'",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM users",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM appnest_downloads",{n:0}),
+        safeFirst("SELECT COUNT(*) n FROM appnest_courses",{n:0}),
+        safeFirst("SELECT COUNT(*) n,COALESCE(SUM(amount_stars),0) stars FROM (SELECT id,amount_stars FROM appnest_pro_payments UNION ALL SELECT id,amount_stars FROM appnest_promotion_payments UNION ALL SELECT id,amount_stars FROM appnest_app_purchases UNION ALL SELECT id,amount_stars FROM appnest_course_payments)",{n:0,stars:0}),
+        safeFirst("SELECT COUNT(*) n FROM users WHERE last_seen_at>=datetime('now','-7 days')",{n:0}),
         safeAll("SELECT id,user_id,message,created_at,status FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50"),
         safeAll("SELECT id,title,description,developer,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,created_by FROM appnest_apps ORDER BY created_at DESC LIMIT 100"),
         safeAll("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50"),
@@ -2625,7 +2628,7 @@ async function handle(request, env) {
         safeAll("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14"),
         safeFirst("SELECT value FROM appnest_settings WHERE key='subscription_mode'",{value:"all"})
       ]);
-      return json({success:true,apps_count:Number(apps.n)||0,users_count:Number(users.n)||0,downloads_count:Number(downloads.n)||0,feedback,apps:allApps,ads,channels,downloads_by_day:frequency,subscription_mode:mode?.value||"all"});
+      return json({success:true,apps_count:Number(apps.n)||0,users_count:Number(users.n)||0,downloads_count:Number(downloads.n)||0,courses_count:Number(courses.n)||0,purchases_count:Number(purchases.n)||0,stars_revenue:Number(purchases.stars)||0,active_users_7d:Number(activity.n)||0,feedback,apps:allApps,ads,channels,downloads_by_day:frequency,subscription_mode:mode?.value||"all"});
     }
     if (path === "/admin/apps/catalog" && method === "POST") {
       const b=await readJson(request),title=clean(b.title,100),description=clean(b.description,5000),developer=clean(b.developer,120),category=clean(b.category,80),version=clean(b.version,40);

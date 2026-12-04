@@ -1,5 +1,6 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_JSON = 64 * 1024;
+const LEGAL_TERMS_VERSION = "2026-12-04";
 const encoder = new TextEncoder();
 
 function json(data, status = 200, headers = {}) {
@@ -101,6 +102,7 @@ async function authEndpoint(request,env,path,method) {
   }
   if(path==="/auth/register"&&method==="POST"){
     const b=await readJson(request),email=clean(b.email,254).toLowerCase(),password=typeof b.password==="string"?b.password:"",name=clean(b.name,80);
+    if(b.terms_accepted!==true)return fail("Для регистрации необходимо принять условия APPNEST и правила безопасности сторонних приложений",400);
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail("Укажите корректную почту");
     if(password.length<10||password.length>128)return fail("Пароль должен содержать от 10 до 128 символов");
     if(name.length<2)return fail("Укажите имя (минимум 2 символа)");
@@ -117,6 +119,7 @@ async function authEndpoint(request,env,path,method) {
     if(existing){if(userId.startsWith("web_"))await env.DB.prepare("DELETE FROM users WHERE telegram_id=?").bind(userId).run();return fail("Эта почта уже зарегистрирована или профиль уже привязан",409);}
     const derived=await passwordHash(password);
     await env.DB.prepare("INSERT INTO appnest_credentials(user_id,email,password_salt,password_hash) VALUES(?,?,?,?)").bind(userId,email,derived.salt,derived.hash).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES(?,?)").bind(userId,LEGAL_TERMS_VERSION).run();
     const token=await issueWebSession(env,userId),user=await webUserById(env,userId);
     return json({success:true,user,is_admin:await webAdmin(env,userId),session_token:token},201,{"set-cookie":sessionCookie(token)});
   }
@@ -220,6 +223,19 @@ async function notifyUser(env, userId, kind, title, message, referenceType = "",
   await env.DB.prepare("INSERT OR IGNORE INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key) VALUES(?,?,?,?,?,?,?)")
     .bind(uid,kind,clean(title,120),clean(message,2000),refType,refId,dedupe).run();
 }
+async function createCourseInvite(env, enrollmentId, userId) {
+  const row=await env.DB.prepare("SELECT e.id,e.user_id,c.id course_id,c.title,c.telegram_channel_id,c.channel_access_enabled FROM appnest_course_enrollments e JOIN appnest_courses c ON c.id=e.course_id WHERE e.id=? AND e.user_id=? AND e.status='active' AND e.payment_status='paid'").bind(enrollmentId,String(userId)).first();
+  if(!row)return {success:false,error:"Доступ к курсу не подтверждён"};
+  if(Number(row.channel_access_enabled)!==1||!row.telegram_channel_id)return {success:true,required:false};
+  if(!env.BOT_TOKEN){await env.DB.prepare("UPDATE appnest_course_enrollments SET invite_error='Telegram bot is not configured' WHERE id=?").bind(enrollmentId).run();return {success:false,error:"Бот Telegram не настроен"};}
+  const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:row.telegram_channel_id,member_limit:1,expire_date:Math.floor(Date.now()/1000)+86400,name:("APPNEST course "+row.course_id+" user "+String(userId)).slice(0,32)})});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok||!data.ok||!data.result?.invite_link){const message=clean(data.description||"Telegram не смог создать персональное приглашение",300);await env.DB.prepare("UPDATE appnest_course_enrollments SET invite_error=? WHERE id=?").bind(message,enrollmentId).run();return {success:false,error:message};}
+  const expires=Number(data.result.expire_date)||Math.floor(Date.now()/1000)+86400;
+  await env.DB.prepare("UPDATE appnest_course_enrollments SET invite_url=?,invite_expires_at=datetime(?,'unixepoch'),invite_error='' WHERE id=? AND user_id=?").bind(data.result.invite_link,expires,enrollmentId,String(userId)).run();
+  return {success:true,required:true,invite_url:data.result.invite_link,invite_expires_at:expires};
+}
+
 async function notifyAppAudience(env, appId, versionId, title, version) {
   await env.DB.prepare(`INSERT OR IGNORE INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
     SELECT audience.user_id,'version',?,?, 'app', ?, 'app-version:'||?||':'||audience.user_id

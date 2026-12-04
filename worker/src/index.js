@@ -2200,7 +2200,11 @@ async function handle(request, env) {
     if(path.startsWith("/admin/creator-payouts/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1||!["approved","paid","rejected"].includes(b.status))return fail("Некорректный статус выплаты");
-      const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),clean(b.note,1000),b.status,id).run();
+      const paymentReference=clean(b.payment_reference,120);
+      if(b.status==="paid"&&!/^[A-Za-z0-9._:/-]{6,120}$/.test(paymentReference))return fail("Нельзя отметить выплату завершённой без внешнего ID/квитанции перевода (минимум 6 символов).",400);
+      const moderatorNote=clean(b.note,800);
+      const storedNote=b.status==="paid"?"Внешняя выплата подтверждена, reference: "+paymentReference+(moderatorNote?" | "+moderatorNote:""):moderatorNote;
+      const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),storedNote,b.status,id).run();
       if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
       if(b.status==="paid"){
         await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();

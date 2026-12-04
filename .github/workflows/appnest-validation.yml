@@ -15,22 +15,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Worker runtime dependencies
-        working-directory: worker
-        run: npm install --no-package-lock --ignore-scripts
-      - name: Dependency security audit details
+      - name: Update and audit Worker dependencies
         working-directory: worker
         run: |
-          npm audit --json > /tmp/appnest-npm-audit.json || true
+          npm audit fix --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
           node - <<'NODE'
-          const audit = require('/tmp/appnest-npm-audit.json');
-          const entries = Object.entries(audit.vulnerabilities || {});
-          console.log(JSON.stringify(entries.map(([name, item]) => ({
-            name, severity: item.severity, direct: item.isDirect,
-            range: item.range, fixAvailable: item.fixAvailable
-          })), null, 2));
-          console.log('Audit totals:', JSON.stringify(audit.metadata?.vulnerabilities || {}));
+          const fs = require('node:fs');
+          const audit = JSON.parse(fs.readFileSync('/tmp/appnest-npm-audit.json', 'utf8'));
+          console.log('Pre-fix audit:', JSON.stringify(audit.metadata?.vulnerabilities || {}));
+          const encoded = fs.readFileSync('package-lock.json').toString('base64');
+          for (let i = 0; i < encoded.length; i += 3000) {
+            console.log('APPNEST_LOCK_CHUNK:' + Math.floor(i / 3000) + ':' + encoded.slice(i, i + 3000));
+          }
           NODE
+          npm audit --audit-level=high
       - name: Worker and Mini App syntax
         run: |
           node --check worker/src/index.js

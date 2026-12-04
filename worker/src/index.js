@@ -703,7 +703,7 @@ async function handle(request, env) {
     return new Response(bytes,{headers:{"content-type":"image/png","cache-control":"public,max-age=86400"}});
   }
   if(path==="/ton-connect-manifest.json"&&method==="GET"){
-    const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
+    const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||env.ALLOWED_ORIGINS||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
     let validUrl="https://appnest-ekd.pages.dev";
     try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
     const apiOrigin=new URL(request.url).origin;
@@ -2935,6 +2935,7 @@ async function cleanupExpired(env) {
     env.DB.prepare("DELETE FROM appnest_rate_limits WHERE expires_at<?").bind(now),
     env.DB.prepare("DELETE FROM appnest_ad_frequency WHERE day<date('now','-90 days')"),
     env.DB.prepare("DELETE FROM appnest_payment_webhook_updates WHERE created_at<datetime('now','-90 days')"),
+    env.DB.prepare("DELETE FROM appnest_ton_wallet_challenges WHERE expires_at<? OR (consumed_at IS NOT NULL AND created_at<datetime('now','-1 day'))").bind(now),
     env.DB.prepare("DELETE FROM appnest_upload_sessions WHERE status IN ('completed','aborted','failed') AND created_at<datetime('now','-30 days')")
   ]);
 }

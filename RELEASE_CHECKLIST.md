@@ -157,6 +157,50 @@ Implementation checkpoint — source and automated CI only; this is not a live-p
 - [x] Refreshed Mini App visual hierarchy, cards, controls, responsive spacing and navigation surfaces while preserving existing page IDs and event hooks.
 - [ ] Verify external TikTok / YouTube / Instagram view counts manually or via an approved platform API; APPNEST does not fabricate or automatically infer views.
 - [ ] Verify notification delivery and the full analytics/rewards flows in the real Telegram Android WebView.
-- [ ] Apply the Stage 9 migration to the isolated integration D1 only after explicit approval for that test-environment migration; no production migration or deployment is authorized by this checkpoint.
+- [x] Applied 20261204_stage6_ton_payouts.sql, its two follow-up migrations, 20261204_stage8_ad_reports.sql and 20261204_stage9_developer_analytics_rewards.sql only to appnest-integration-db on 2026-12-04; no production migration was run.
 - [ ] Verify version-level counters after real version-tagged APK downloads; earlier history remains unassigned by design.
+- [x] Verified the isolated D1 version_id columns, foreign-key relationship and ticket/download write-read path with a disposable fixture; the fixture was removed. This is a database-level test, not a real Worker APK download.
 
+
+
+## Stage 10 — Integration, Security and Release Readiness (2026-12-04)
+
+### Verified on isolated infrastructure
+
+- [x] Confirmed appnest-integration-api, appnest-integration-db and appnest-integration-files exist in the connected Cloudflare account.
+- [x] Confirmed the integration Worker has DB bound to appnest-integration-db and FILES bound to appnest-integration-files; BOT_TOKEN is configured as a secret binding.
+- [x] GitHub Actions run #949 for commit fc98cd660ced6f82749548c11d92bfd8c0c648fd completed successfully.
+- [x] CI performed a real HTTPS health request to the isolated integration Worker. Its read-only D1 query and R2 list probes both passed.
+- [x] CI performed real public API smoke requests to /api/categories and /api/apps, checked HTTP 200, JSON success and CORS for the preview origin.
+- [x] Applied the five pending isolated D1 migrations: Stage 6 TON payout schema and follow-ups, Stage 8 ad reports, and Stage 9 developer analytics/reward reviews.
+- [x] D1 migration ledger now contains 26 entries. The new version-tracking columns and indexes are present.
+- [x] A disposable D1 fixture verified that a download ticket and download event can both reference the exact APK version. The fixture was deleted afterwards.
+- [x] PRAGMA foreign_key_check returned zero rows after migration and fixture cleanup.
+- [x] R2 control-plane probe successfully uploaded, read and deleted a disposable object in appnest-integration-files; a subsequent GET returned 404.
+- [x] Existing CI on the Stage 9 commit passed 116 Worker tests and 52 Python tests, including payment idempotency, forged webhook rejection, paid APK entitlement checks, course access checks, ad frequency limits, migration constraints, UI/API route contracts, RU/TJ/EN, mobile CSS and preview API isolation.
+- [x] Replaced the legacy appnest-web.anas-grow-up-3.workers.dev Telegram menu-button target in Worker source with the stable Pages URL https://appnest-ekd.pages.dev/; removed the legacy origin from the Worker CORS allowlist and added a regression test.
+- [x] Updated legacy immutable Pages URL normalization in main.py to resolve to the stable production Pages domain. The Python polling entrypoint remains intentionally disabled because the live bot is Worker-webhook based.
+
+### Not yet verified — do not mark as release-ready
+
+- [ ] Run the full real integration harness with a dedicated test bot, separate disposable Telegram users and dedicated test channels.
+- [ ] Verify actual Worker-bound R2 multipart create/part/complete/abort/retry flows, APK SHA-256 validation and private-object delivery. The direct R2 control-plane probe above is not a multipart Worker test.
+- [ ] Verify real Telegram Stars invoices, pre_checkout_query, successful_payment, duplicate webhook delivery, mismatched amounts/users, cancellation and refund using a dedicated test bot/account. Current 116 Worker tests are automated tests, not real purchases.
+- [ ] Verify initData age limits and replay/ticket replay against the deployed current Worker with real Telegram-signed test data.
+- [ ] Verify cross-user APK access denial and R2 object privacy through the live Worker endpoints.
+- [ ] Complete manual click-through of every user/admin button, form, navigation route, loading/error/empty state and purchase/download flow in Telegram Android WebView and Android Chrome.
+- [ ] Verify notification delivery and external creator-view evidence against actual TikTok/YouTube/Instagram accounts or approved platform APIs.
+- [ ] Verify real Android low-memory behavior, reduced-motion behavior, performance and browser console errors.
+- [ ] Deploy the updated Worker source to the isolated integration Worker only after confirming the identity of its existing BOT_TOKEN secret and preserving its bindings. The current Cloudflare metadata proves the secret binding exists but does not reveal whether it is a dedicated test bot.
+- [ ] Deploy the Worker source update and invoke the authenticated /admin/telegram/menu-button action before claiming the live Telegram menu button has changed. The source fix alone does not update Telegram's already-stored menu button.
+- [ ] Investigate the two high-severity npm dependency audit advisories reported during CI dependency installation.
+
+### Release and production boundary
+
+- The current branch's Pages preview deployment succeeded, but the canonical production Pages deployment still points to the older main deployment.
+- Production Worker appnest-api, production D1 appnest-db and production R2 appnest-files were not changed.
+- No production migration, production Worker deployment, production Pages deployment, bot webhook change or live Telegram menu-button update was performed during this audit.
+- The active bot is Worker-webhook based. The legacy Python entrypoint explicitly refuses to start a competing polling process. Its source can be corrected here, but changing a stored Telegram menu button requires the authenticated Worker action after deployment.
+- Do not delete the old Worker, production database, APK objects or historical user records as part of a Mini App version replacement. Retire old entry points only after the new production release is accepted and the live bot has been switched.
+
+**Stage 10 status: partially verified, not release-ready.** Isolated D1/R2 connectivity, migration integrity, R2 object lifecycle, CI and public API smoke checks have passed. Real Telegram Stars, live multipart Worker uploads, full security abuse scenarios, physical Telegram WebView acceptance and the live bot menu-button switch remain unverified.

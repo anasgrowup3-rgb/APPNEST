@@ -1,7 +1,7 @@
 /* APPNEST 2.0 — FIELD NOTES design system
    Warm editorial surfaces, forest ink, citrus signal. No legacy purple. */
 :root{
-  color-scheme:light;
+  color-scheme:dark;
   --canvas:#f4f2eb;--paper:#fffefa;--paper-2:#eeece3;--paper-3:#e5e2d8;
   --ink:#17231d;--ink-2:#31443a;--muted:#69766d;--faint:#8c978f;
   --line:#dcded4;--line-strong:#c6cec2;

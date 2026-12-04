@@ -12,6 +12,7 @@
     "APP_ENV": "integration",
     "ADMIN_IDS": "8335750192",
     "ALLOWED_ORIGINS": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
+    "ALLOWED_ORIGIN": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
     "MINI_APP_URL": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
     "API_BASE_URL": "https://appnest-integration-api.anas-grow-up-3.workers.dev",
     "TELEGRAM_WEBHOOK_URL": "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/telegram/webhook",

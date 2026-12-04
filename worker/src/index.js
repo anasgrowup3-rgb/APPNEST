@@ -992,12 +992,16 @@ async function handle(request, env) {
   if(path.startsWith("/developer/apps/")&&path.endsWith("/submit")&&method==="POST"){
     const appId=Number(path.split("/")[3]);
     if(!Number.isSafeInteger(appId)||appId<1)return fail("Некорректное приложение");
-    const app=await env.DB.prepare("SELECT id,status,apk_key,platforms_json FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
+    const app=await env.DB.prepare("SELECT id,status,apk_key,apk_sha256,platforms_json FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
     if(!app)return fail("Приложение не найдено среди ваших",404);
     if(!app.apk_key&&safeArray(app.platforms_json).includes("android"))return fail("Сначала загрузите APK");
     if(!["draft","rejected","archived"].includes(app.status))return fail("Приложение уже отправлено или опубликовано",409);
     await env.DB.prepare("UPDATE appnest_apps SET status='pending_review',updated_at=datetime('now') WHERE id=? AND created_by=?").bind(appId,userId).run();
-    await audit(env,userId,"app.submit_review",String(appId));
+    if(app.apk_key&&app.apk_sha256){
+      await env.DB.prepare("INSERT OR IGNORE INTO appnest_apk_security_reviews(app_id,apk_sha256,status,scanner_name,findings_json) VALUES(?,?,'not_scanned','APPNEST archive integrity only','[]')").bind(appId,String(app.apk_sha256)).run();
+    }
+    await audit(env,userId,"app.submit_review",String(appId),"APK security scan not configured; queued for moderation");
+
     return json({success:true,status:"pending_review"});
   }
   if(path==="/payments/products"&&method==="GET"){
@@ -2118,6 +2122,10 @@ async function handle(request, env) {
       }else return fail("Неизвестное действие");
       await audit(env,userId,"course.enrollment.review",String(id),JSON.stringify(b));
       return json({success:true});
+    }
+    if(path==="/admin/security-reviews"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT s.id,s.app_id,a.title app_title,a.created_by,s.apk_sha256,s.status,s.scanner_name,s.scanner_reference,s.findings_json,s.created_at,s.reviewed_at FROM appnest_apk_security_reviews s JOIN appnest_apps a ON a.id=s.app_id ORDER BY CASE s.status WHEN 'malicious' THEN 0 WHEN 'suspicious' THEN 1 WHEN 'not_scanned' THEN 2 ELSE 3 END,s.id DESC LIMIT 200").all();
+      return json({success:true,reviews:results,warning:"not_scanned означает, что антивирусная проверка не выполнялась; проверка ZIP/целостности не является malware scan."});
     }
     if(path==="/admin/content-reports"&&method==="GET"){
       const {results=[]}=await env.DB.prepare("SELECT r.*,u.first_name,u.username FROM appnest_content_reports r LEFT JOIN users u ON u.telegram_id=r.reporter_id ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'investigating' THEN 1 ELSE 2 END,r.id DESC LIMIT 200").all();

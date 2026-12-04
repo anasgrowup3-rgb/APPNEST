@@ -1,3 +1,4 @@
+# Production release pipeline: validate first, then deploy the pinned production Worker on main.
 name: APPNEST validation
 on:
   pull_request:

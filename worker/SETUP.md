@@ -206,6 +206,7 @@ Required Worker variables/secrets (never commit them):
 - `TONCENTER_API_KEY` — Cloudflare secret for the corresponding TON Center API.
 - `TON_CONNECT_APP_URL` — public HTTPS origin of the deployed Mini App, for example the existing APPNEST Pages origin.
 - `TON_CONNECT_DOMAIN` — exact hostname used in the TON Connect manifest and proof. It must match the Mini App domain.
+- `TON_CONNECT_TWA_RETURN_URL` — canonical Telegram Mini App deep link (`https://t.me/<bot_username>/<app_short_name>`). TON Connect UI uses it to return from a wallet to the Mini App inside Telegram.
 
 The creator links a wallet using TON Connect and a server-issued single-use `ton_proof` challenge. The Worker serves a public manifest and a 180×180 PNG icon with wildcard CORS, as required by TON Connect wallet discovery. The Worker verifies a standard Wallet V1R1–V5R1 StateInit, derived address, extracted public key, domain, timestamp and Ed25519 signature before storing the wallet. Unsupported wallet contracts are rejected rather than trusting a client-supplied public key.
 

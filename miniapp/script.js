@@ -1118,6 +1118,8 @@
       ["payments", "/admin/payments/overview"],
       ["monetizationSettings", "/admin/monetization/settings"],
       ["reviews", "/admin/reviews"],
+      ["reports", "/admin/content-reports"],
+      ["creatorPayouts", "/admin/creator-payouts"],
       ["manualPromotions", "/admin/manual-promotions"]
     ];
     const settled = await Promise.allSettled(sectionRequests.map(([, path]) => request(path)));
@@ -1155,6 +1157,8 @@
     const autopilotRecommendations = result.recommendations || { recommendations: [] };
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
     const reviewsData = result.reviews || { reviews: [] };
+    const reportsData = result.reports || { reports: [] };
+    const creatorPayoutsData = result.creatorPayouts || { payouts: [] };
     const manualPromotionsData = result.manualPromotions || { promotions: [] };
     const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:0,fixed_fee_stars:0,paid_apps_enabled:1,free_apps_enabled:1};
     const subscriptionSetting = result.subscription || {};
@@ -1375,6 +1379,12 @@
       if(actions.length){const box=document.createElement("div");box.className="admin-actions";actions.forEach(action=>{const button=document.createElement("button");button.type="button";button.textContent=action.label;Object.assign(button.dataset,action.data);box.append(button);});article.append(box);}
       host.append(article);
     };
+    const reportHost=$("#adminContentReportsList");
+    if(reportHost&&failures.reports)reportHost.innerHTML=notice("reports");
+    if(reportHost&&!failures.reports){(reportsData.reports||[]).forEach(x=>addAdminRow(reportHost,"#"+x.id+" · "+x.target_type+" "+x.target_id,x.reason+" · "+x.status+" · "+(x.first_name||x.reporter_id)+" · "+x.created_at,[{label:"В работу",data:{contentReport:String(x.id),status:"investigating"}},{label:"Решено",data:{contentReport:String(x.id),status:"resolved"}},{label:"Отклонить",data:{contentReport:String(x.id),status:"rejected"}}]));if(!reportHost.children.length)reportHost.textContent="Новых жалоб нет.";}
+    const payoutHost=$("#adminCreatorPayoutsList");
+    if(payoutHost&&failures.creatorPayouts)payoutHost.innerHTML=notice("creatorPayouts");
+    if(payoutHost&&!failures.creatorPayouts){(creatorPayoutsData.payouts||[]).forEach(x=>addAdminRow("#"+x.id+" · "+(x.first_name||x.creator_id),Number(x.amount_stars)+" ⭐ · "+x.status+" · "+x.created_at,[{label:"Одобрить",data:{creatorPayout:String(x.id),status:"approved"}},{label:"Отметить выплаченным",data:{creatorPayout:String(x.id),status:"paid"}},{label:"Отклонить",data:{creatorPayout:String(x.id),status:"rejected"}}]));if(!payoutHost.children.length)payoutHost.textContent="Заявок на выплаты пока нет.";}
     const courseList=$("#adminCoursesList");
     if(courseList&&failures.courses) courseList.innerHTML=notice("courses");
     if(courseList&&!failures.courses){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
@@ -1740,6 +1750,10 @@
       return;
     }
 
+    const contentReport=event.target.closest("[data-content-report]");
+    if(contentReport){const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/content-reports/"+contentReport.dataset.contentReport,{method:"PATCH",body:JSON.stringify({status:contentReport.dataset.status,note})}).then(()=>{toast("Статус жалобы обновлён");loadAdmin();}).catch(e=>toast(e.message));return;}
+    const creatorPayout=event.target.closest("[data-creator-payout]");
+    if(creatorPayout){const warning=creatorPayout.dataset.status==="paid"?"Подтверждаешь, что Stars уже выплачены автору вне APPNEST?":"Изменить статус заявки на выплату?";if(confirm(warning)){const note=prompt("Комментарий или реквизиты ручной обработки (необязательно)","")||"";request("/admin/creator-payouts/"+creatorPayout.dataset.creatorPayout,{method:"PATCH",body:JSON.stringify({status:creatorPayout.dataset.status,note})}).then(()=>{toast("Заявка обновлена");loadAdmin();}).catch(e=>toast(e.message));}return;}
     const reviewAction=event.target.closest("[data-review-action]");
     if(reviewAction){request("/admin/reviews/"+reviewAction.dataset.reviewAction,{method:"PATCH",body:JSON.stringify({status:reviewAction.dataset.status})}).then(()=>{toast("Решение по отзыву сохранено");loadAdmin();}).catch(e=>toast(e.message));return;}
     const manualPromotionToggle=event.target.closest("[data-manual-promotion-toggle]");

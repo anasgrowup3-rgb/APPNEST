@@ -470,9 +470,36 @@ async function rebuildStarEntitlements(env,userId){
 
 const PRODUCTION_TELEGRAM_WEBHOOK_URL = "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook";
 const PRODUCTION_MINI_APP_URL = "https://appnest-ekd.pages.dev";
-function telegramWebhookUrl(env) { return clean(env.TELEGRAM_WEBHOOK_URL || PRODUCTION_TELEGRAM_WEBHOOK_URL, 500); }
-function miniAppUrl(env) { return clean(env.MINI_APP_URL || PRODUCTION_MINI_APP_URL, 500).replace(/\/$/, ""); }
-function apiBaseUrl(env) { return clean(env.API_BASE_URL || "https://appnest-api.anas-grow-up-3.workers.dev", 500).replace(/\/$/, ""); }
+function telegramWebhookUrl(env) {
+  const configured = clean(env.TELEGRAM_WEBHOOK_URL, 500);
+  if (env.APP_ENV === "integration") {
+    try {
+      const url = new URL(configured);
+      return url.protocol === "https:" && url.hostname.startsWith("appnest-integration-api.") && url.pathname === "/api/telegram/webhook" ? url.href : "";
+    } catch { return ""; }
+  }
+  return configured || PRODUCTION_TELEGRAM_WEBHOOK_URL;
+}
+function miniAppUrl(env) {
+  const configured = clean(env.MINI_APP_URL, 500).replace(/\/$/, "");
+  if (env.APP_ENV === "integration") {
+    try {
+      const url = new URL(configured);
+      return url.protocol === "https:" && url.hostname.endsWith(".appnest-ekd.pages.dev") && url.hostname !== "appnest-ekd.pages.dev" && url.pathname === "/" ? url.origin : "";
+    } catch { return ""; }
+  }
+  return (configured || PRODUCTION_MINI_APP_URL).replace(/\/$/, "");
+}
+function apiBaseUrl(env) {
+  const configured = clean(env.API_BASE_URL, 500).replace(/\/$/, "");
+  if (env.APP_ENV === "integration") {
+    try {
+      const url = new URL(configured);
+      return url.protocol === "https:" && url.hostname.startsWith("appnest-integration-api.") && url.pathname === "/" ? url.origin : "";
+    } catch { return ""; }
+  }
+  return configured || "https://appnest-api.anas-grow-up-3.workers.dev";
+}
 let telegramWebhookCheckAt = 0;
 
 async function telegramApi(env, method, payload = {}) {
@@ -490,6 +517,8 @@ async function telegramWebhookSecret(env) {
 }
 async function ensureTelegramWebhook(env) {
   if (!env.BOT_TOKEN) return { status: "missing_bot_token" };
+  const webhookUrl = telegramWebhookUrl(env);
+  if (!webhookUrl) return { status: env.APP_ENV === "integration" ? "missing_integration_webhook_url" : "missing_webhook_url" };
   const secret = await telegramWebhookSecret(env);
   const commands = [
     { command: "start", description: "Запустить APPNEST" },
@@ -501,7 +530,7 @@ async function ensureTelegramWebhook(env) {
     { command: "id", description: "Мой Telegram ID" }
   ];
   await telegramApi(env, "setWebhook", {
-    url: telegramWebhookUrl(env),
+    url: webhookUrl,
     secret_token: secret,
     allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member", "my_chat_member"],
     drop_pending_updates: false,
@@ -552,7 +581,8 @@ const TELEGRAM_BOT_TEXT = {
 };
 function telegramKeyboard(language, env) {
   const t = TELEGRAM_BOT_TEXT[language] || TELEGRAM_BOT_TEXT.ru;
-  return { inline_keyboard: [[{ text: t.open, web_app: { url: miniAppUrl(env) } }]] };
+  const url = miniAppUrl(env);
+  return url ? { inline_keyboard: [[{ text: t.open, web_app: { url } }]] } : null;
 }
 function telegramLanguageKeyboard() {
   return { inline_keyboard: [[
@@ -574,10 +604,15 @@ async function telegramSaveLanguage(env, userId, language) {
   await env.DB.prepare("UPDATE users SET language=? WHERE telegram_id=?").bind(language, String(userId)).run();
 }
 async function signedInternalTelegramEvent(env, path, event) {
+  const baseUrl = apiBaseUrl(env);
+  if (!baseUrl) {
+    const response = fail("APPNEST API base URL is not configured", 503);
+    return { response, data: { success: false, error: "APPNEST API base URL is not configured" } };
+  }
   const body = JSON.stringify(event);
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = hex(await hmac(encoder.encode(env.BOT_TOKEN), encoder.encode(timestamp + "." + body)));
-  const request = new Request(apiBaseUrl(env) + "/api" + path, {
+  const request = new Request(baseUrl + "/api" + path, {
     method: "POST",
     headers: { "content-type": "application/json", "X-Appnest-Timestamp": timestamp, "X-Appnest-Signature": signature },
     body
@@ -3097,7 +3132,7 @@ async function cleanupExpired(env) {
   ]);
 }
 function safeArray(value) { try { const x=JSON.parse(value||"[]"); return Array.isArray(x)?x:[]; } catch { return []; } }
-export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
+export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot, telegramWebhookUrl, miniAppUrl, apiBaseUrl };
 export default {
   async scheduled(event, env, ctx) {
     const scheduledAt = new Date(Number(event?.scheduledTime) || Date.now());

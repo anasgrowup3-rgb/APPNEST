@@ -31,6 +31,8 @@ EXPECTED_TABLES = {
     "appnest_course_lessons", "appnest_course_progress", "appnest_course_creator_ledger",
     "appnest_content_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
     "appnest_creator_payout_requests", "appnest_course_monetization_settings",
+    "appnest_ton_payout_settings", "appnest_creator_ton_wallets", "appnest_ton_wallet_challenges",
+    "appnest_creator_payout_items", "appnest_ton_payouts", "appnest_platform_fee_ledger",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -87,9 +89,39 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
+            "idx_ton_wallet_challenge_expiry", "idx_creator_payout_items_request",
+            "idx_ton_payout_queue", "idx_platform_fee_ledger_created",
             "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status", "idx_user_notifications_inbox"
         } <= indexes)
 
+
+    def test_ton_payouts_are_disabled_by_default_and_source_earnings_can_be_reserved_again(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('ton-creator','TON Creator')")
+        settings = self.db.execute(
+            "SELECT enabled,network,rate_nano_per_star,min_payout_stars,hold_days FROM appnest_ton_payout_settings WHERE id=1"
+        ).fetchone()
+        self.assertEqual(settings, (0, "testnet", "0", 100, 7))
+        first = self.db.execute(
+            "INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('ton-creator',50)"
+        ).lastrowid
+        self.db.execute(
+            "INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,?,?,?)",
+            (first, "app", 42, 50)
+        )
+        self.db.execute("UPDATE appnest_creator_payout_requests SET status='rejected' WHERE id=?", (first,))
+        second = self.db.execute(
+            "INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('ton-creator',50)"
+        ).lastrowid
+        self.db.execute(
+            "INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,?,?,?)",
+            (second, "app", 42, 50)
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM appnest_creator_payout_items WHERE source_type='app' AND source_id=42").fetchone()[0],
+            2
+        )
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_stage5_user_preferences_notifications_and_foreign_keys(self):
         self.apply_all()

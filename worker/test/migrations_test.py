@@ -138,6 +138,7 @@ class MigrationSmokeTest(unittest.TestCase):
                            WHERE invoice_payload='invoice-1' AND status='pending'""")
         purchase = self.db.execute("SELECT status,amount_stars,currency,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone()
         self.assertEqual(purchase, ('paid',75,'XTR','charge-1'))
+        self.assertEqual(self.db.execute("SELECT payout_status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone()[0], 'pending')
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars)
                                VALUES(?,'buyer-2','invoice-2',75)""", (app_id,))
@@ -382,6 +383,7 @@ class MigrationSmokeTest(unittest.TestCase):
         self.db.execute("INSERT INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES('learner','2026-12-04')")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_content_reports WHERE status='open'").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT terms_version FROM appnest_user_legal_acceptances WHERE user_id='learner'").fetchone()[0], '2026-12-04')
+        self.assertEqual(self.db.execute("SELECT commission_percent FROM appnest_course_monetization_settings WHERE id=1").fetchone()[0], 15)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 if __name__ == "__main__":

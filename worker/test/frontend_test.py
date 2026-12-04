@@ -269,5 +269,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('id="adminAnalytics" aria-live="polite"', HTML)
         self.assertIn("Все доступные разделы загружены.", JS)
 
+
+    def test_every_admin_tab_has_a_matching_panel_and_prices_are_editable(self):
+        admin_tabs = set(re.findall(r'data-admin-tab="([^"]+)"', HTML))
+        admin_panels = set(re.findall(r'id="adminPanel-([^"]+)"', HTML))
+        self.assertEqual(admin_tabs, admin_panels)
+        workspace_tabs = set(re.findall(r'data-extra-tab="([a-z-]+)"', JS))
+        workspace_panels = set(re.findall(r'data-extra-panel=\\?"([a-z-]+)\\?"', JS))
+        self.assertEqual(workspace_tabs, workspace_panels)
+        self.assertIn('data-pro-product-form', JS)
+        self.assertIn('/admin/payments/products/', JS)
+        self.assertIn('name="price_stars"', JS)
+
 if __name__ == "__main__":
     unittest.main()

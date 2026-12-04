@@ -18,6 +18,9 @@ jobs:
       - name: Install Worker runtime dependencies
         working-directory: worker
         run: npm ci --ignore-scripts
+      - name: Build Worker bundle without deploying
+        working-directory: worker
+        run: npx wrangler deploy --dry-run --outdir ../worker-dist
       - name: Dependency security audit
         working-directory: worker
         run: npm audit --audit-level=high
@@ -74,3 +77,10 @@ jobs:
       - name: D1 migration smoke test
         working-directory: worker
         run: python -m unittest discover -s test -p '*_test.py' -v
+      - name: Upload built Worker bundle for isolated integration deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: appnest-worker-bundle-${{ github.sha }}
+          path: worker-dist/
+          if-no-files-found: error
+          retention-days: 2

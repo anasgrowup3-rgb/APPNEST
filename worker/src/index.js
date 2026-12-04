@@ -2944,9 +2944,9 @@ export { sha256Readable, cleanupExpired, mediaObject, runAnalyticsAutopilot };
 export default {
   async scheduled(event, env, ctx) {
     const scheduledAt = new Date(Number(event?.scheduledTime) || Date.now());
-    const tasksToRun = [ensureTelegramWebhook(env), processTonPayoutQueue(env)];
+    const tasksToRun = [processTonPayoutQueue(env)];
     if (scheduledAt.getUTCMinutes() === 0) {
-      tasksToRun.push(cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env));
+      tasksToRun.push(ensureTelegramWebhook(env), cleanupExpired(env), runPromotionEngine(env), runAnalyticsAutopilot(env));
     }
     const tasks = Promise.allSettled(tasksToRun).then(results => {
       for (const result of results) {

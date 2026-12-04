@@ -1979,7 +1979,7 @@ async function handle(request, env) {
           menu_button: {
             type: "web_app",
             text: "Открыть APPNEST",
-            web_app: { url: "https://appnest-web.anas-grow-up-3.workers.dev/" }
+            web_app: { url: "https://appnest-ekd.pages.dev/" }
           }
         })
       });
@@ -1989,7 +1989,7 @@ async function handle(request, env) {
         const message = clean(telegramResult.description || "Не удалось настроить кнопку Telegram", 300);
         return fail(retry ? message + " (повторите через " + retry + " сек.)" : message, telegramResponse.status === 429 ? 429 : 502);
       }
-      await audit(env, userId, "telegram.menu_button", "appnest-web");
+      await audit(env, userId, "telegram.menu_button", "appnest-pages");
       return json({ success: true, text: "Открыть APPNEST" });
     }
 
@@ -3115,7 +3115,7 @@ export default {
       ctx.waitUntil(ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); }));
     }
     const origin = request.headers.get("Origin");
-    const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(","), "https://appnest-web.anas-grow-up-3.workers.dev"]
+    const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(",")]
       .map(value => value.trim()).filter(Boolean);
     const cors = { "vary": "Origin", "access-control-allow-credentials": "true" };
     if (origin && allowedOrigins.includes(origin)) cors["access-control-allow-origin"] = origin;

@@ -259,3 +259,5 @@ button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:ca
 .platform-picker input{accent-color:var(--brand-2)!important}
 #developerCourseForm{border-color:var(--line)!important;background:linear-gradient(145deg,#252632,#1d1e28)!important;box-shadow:var(--shadow-soft)}
 .course-filters input,.course-filters select{border-color:var(--line-strong)!important;background:linear-gradient(145deg,#242530,#1b1c25)!important;color:var(--ink)!important}
+
+.empty-icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}

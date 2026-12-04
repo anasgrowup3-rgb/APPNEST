@@ -1281,13 +1281,14 @@ async function handle(request, env) {
     const id=Number(path.split("/")[2]);
     if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
     const course=await env.DB.prepare("SELECT id,price_stars,price_usd,status,created_by FROM appnest_courses WHERE id=?").bind(id).first();
-    if(!course||course.status!=="published")return fail("Курс не найден",404);
+    const isCreator=!!course&&String(course.created_by)===String(userId);
+    if(!course||(course.status!=="published"&&!isCreator))return fail("Курс не найден",404);
     const enrollment=await env.DB.prepare("SELECT id,status,payment_status FROM appnest_course_enrollments WHERE course_id=? AND user_id=?").bind(id,String(userId)).first();
-    const hasAccess=String(course.created_by)===String(userId)||((Number(course.price_stars)===0&&Number(course.price_usd)===0)||(enrollment?.status==="active"&&enrollment?.payment_status==="paid"));
+    const hasAccess=isCreator||((Number(course.price_stars)===0&&Number(course.price_usd)===0)||(enrollment?.status==="active"&&enrollment?.payment_status==="paid"));
     const {results=[]}=await env.DB.prepare("SELECT id,title,description,content_url,sort_order,duration_minutes,is_preview FROM appnest_course_lessons WHERE course_id=? ORDER BY sort_order,id").bind(id).all();
     const progress=hasAccess&&enrollment?.id?await env.DB.prepare("SELECT lesson_id FROM appnest_course_progress WHERE enrollment_id=?").bind(enrollment.id).all():{results:[]};
     const done=new Set((progress.results||[]).map(x=>Number(x.lesson_id)));
-    return json({success:true,has_access:hasAccess,lessons:results.map(x=>({...x,content_url:hasAccess||Number(x.is_preview)===1?x.content_url:"",completed:done.has(Number(x.id))}))});
+    return json({success:true,has_access:hasAccess,is_creator:isCreator,lessons:results.map(x=>({...x,content_url:hasAccess||Number(x.is_preview)===1?x.content_url:"",completed:done.has(Number(x.id))}))});
   }
   if(path.startsWith("/courses/")&&path.includes("/lessons/")&&path.endsWith("/progress")&&method==="POST"){
     const match=path.match(/^\/courses\/(\d+)\/lessons\/(\d+)\/progress$/),courseId=Number(match?.[1]),lessonId=Number(match?.[2]);

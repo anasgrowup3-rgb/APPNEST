@@ -215,6 +215,7 @@
         <div id="authNameWrap" hidden><label for="authName">Имя</label><input id="authName" name="name" maxlength="80" autocomplete="name" placeholder="Как тебя называть"></div>
         <label for="authEmail">Электронная почта</label><input id="authEmail" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com">
         <label for="authPassword">Пароль</label><input id="authPassword" name="password" type="password" minlength="10" maxlength="128" required autocomplete="current-password" placeholder="Минимум 10 символов">
+        <label id="authTermsWrap" class="auth-foot" hidden><input id="authTermsAccepted" name="terms_accepted" type="checkbox" style="width:auto;display:inline-block;margin-right:8px" required> Я принимаю правила APPNEST. Сторонние приложения загружаются независимыми авторами; проверка платформы не гарантирует абсолютную безопасность каждого файла. Запрещены вредоносные и незаконные материалы.</label>
         <button class="auth-submit" type="submit" id="authSubmit">Войти в APPNEST</button><button type="button" id="authGuest" class="auth-guest" style="width:100%;margin-top:10px;border:1px solid #3a3a4a;border-radius:12px;padding:13px;background:#191a26;color:#eee;font-weight:700">Продолжить как гость</button><button type="button" id="authRecovery" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid #3a3a4a;border-radius:12px;padding:12px;background:transparent;color:#c9c7d8">Вход администратора по резервному коду</button><button type="button" id="authTelegramAdmin" class="auth-guest" style="width:100%;margin-top:8px;border:1px solid rgba(169,156,255,.5);border-radius:12px;padding:12px;background:rgba(149,101,255,.12);color:#c9c7ff" >Войти администратором через Telegram</button>
         <div class="auth-error" id="authError" role="alert"></div>
       </form>
@@ -226,6 +227,8 @@
       mode=button.dataset.authMode;
       gate.querySelectorAll("[data-auth-mode]").forEach(x=>x.classList.toggle("active",x===button));
       $("#authNameWrap",gate).hidden=mode!=="register";
+      $("#authTermsWrap",gate).hidden=mode!=="register";
+      $("#authTermsAccepted",gate).required=mode==="register";
       $("#authPassword",gate).autocomplete=mode==="register"?"new-password":"current-password";
       $("#authPassword",gate).minLength=mode==="register"?10:1;
       $("#authSubmit",gate).textContent=mode==="register"?"Создать аккаунт":"Войти в APPNEST";
@@ -236,6 +239,8 @@
       const button=$("#authSubmit",gate),error=$("#authError",gate);
       button.disabled=true;error.textContent="";
       const data=Object.fromEntries(new FormData(event.currentTarget));
+      data.terms_accepted=mode==="register"&&$("#authTermsAccepted",gate)?.checked===true;
+      if(mode==="register"&&!data.terms_accepted){error.textContent="Для регистрации нужно принять правила APPNEST.";button.disabled=false;return;}
       try{
         await request(mode==="register"?"/auth/register":"/auth/login",{method:"POST",body:JSON.stringify(data)});
         gate.classList.remove("open");
@@ -921,11 +926,17 @@
     host.innerHTML='<p class="admin-empty">Загружаем курсы…</p>';
     try{
       const data=await request("/courses?language="+encodeURIComponent(state.language));
-      host.innerHTML=(data.courses||[]).map(course=>{
+      let courseRows=(data.courses||[]);
+      const query=($("#courseSearch")?.value||"").trim().toLocaleLowerCase();
+      if(query)courseRows=courseRows.filter(x=>(x.title+" "+x.summary+" "+x.description+" "+x.category).toLocaleLowerCase().includes(query));
+      const sort=$("#courseSort")?.value||"new";
+      if(sort==="price")courseRows.sort((a,b)=>Number(a.price_stars||0)-Number(b.price_stars||0));
+      if(sort==="popular")courseRows.sort((a,b)=>Number(b.lesson_count||0)-Number(a.lesson_count||0));
+      host.innerHTML=courseRows.map(course=>{
         const paid=Number(course.price_usd)>0, stars=Number(course.price_stars)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending"&&course.payment_status!=="paid"&&!stars;
         const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";
         const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(stars?"Купить · "+Number(course.price_stars)+" ⭐":paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
-        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+'</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'</div></article>';
+        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+' · '+Number(course.lesson_count||0)+' уроков</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'<button type="button" data-course-lessons="'+course.id+'">Уроки и прогресс</button><button type="button" data-report-target="course" data-report-id="'+course.id+'">Пожаловаться</button></div></article>';
       }).join("")||'<p class="admin-empty">Курсы пока не опубликованы. Загляни позже.</p>';
       applyTranslations(host);
     }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
@@ -983,12 +994,14 @@
     const host=$("#developerWorkspace");
     if(!host)return;
     try {
-      const [apps,promotions,plans,summary,rewards,earnings]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards"),request("/developer/earnings")]);
+      const [apps,promotions,plans,summary,rewards,earnings,courses]=await Promise.all([request("/developer/apps"),request("/developer/promotions"),request("/payments/products"),request("/developer/analytics/summary"),request("/developer/creator-rewards"),request("/developer/earnings"),request("/developer/courses")]);
       host.hidden=false;
       const developerAppsHost=$("#developerAppsList");
       if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button><button data-dev-app-edit="'+a.id+'" data-title="'+escapeHTML(a.title)+'" data-description="'+escapeHTML(a.description||"")+'" data-category="'+escapeHTML(a.category||"")+'" data-developer="'+escapeHTML(a.developer||"")+'">Изменить</button>':'')+'<button data-dev-app-update="'+a.id+'">Обновить APK</button><button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
       const earningTotals=earnings.totals||{};
       if(developerAppsHost)developerAppsHost.insertAdjacentHTML("afterbegin",'<div class="admin-metric-grid"><p>Продажи: <strong>'+Number(earningTotals.purchases||0)+'</strong></p><p>Начислено: <strong>'+Number(earningTotals.developer_net_stars||0)+' ⭐</strong></p><p>Комиссия APPNEST: <strong>'+Number(earningTotals.platform_fee_stars||0)+' ⭐</strong></p><p>Выплаты: <strong>Ожидают ручной обработки</strong></p></div>');
+      const courseHost=$("#developerCoursesList");
+      if(courseHost){courseHost.innerHTML=(courses.courses||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.status)+' · модерация: '+escapeHTML(x.review_status||"pending")+' · уроков: '+Number(x.lesson_count||0)+' · начислено: '+Number(x.earned_stars||0)+' ⭐</small></div><div class="admin-actions"><button type="button" data-course-add-lesson="'+x.id+'">Добавить урок</button><button type="button" data-course-submit="'+x.id+'">Отправить на проверку</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не создал курсы. Заполни форму ниже, чтобы начать.</p>';}
       const select=$("#developerAppSelect");
       if(select){
         const eligible=(apps.apps||[]).filter(a=>a.status==="published");

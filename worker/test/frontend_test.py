@@ -7,6 +7,7 @@ HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
 WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
+DESIGN_CSS = (ROOT / "miniapp" / "design-system.css").read_text(encoding="utf-8")
 ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
 
 INTEGRATION = (ROOT / "worker" / "test" / "real-integration.mjs").read_text(encoding="utf-8")
@@ -149,14 +150,26 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v28-stage6-ton-payout-history", HTML)
+        self.assertIn("script.js?v=appnest-v29-fixed-brand-theme", HTML)
         self.assertIn("developerTonConnectButton", HTML)
         self.assertIn("developerTonPayoutHistory", HTML)
         self.assertIn("TON_CONNECT_UI", JS)
         self.assertIn("/developer/ton-wallet/verify", JS)
-        self.assertIn("style.css?v=appnest-v15-stage6-course-creators", HTML)
+        self.assertIn("style.css?v=appnest-soft3d-2", HTML)
+        self.assertIn("design-system.css?v=appnest-soft3d-2", HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
+
+    def test_single_fixed_brand_theme_has_no_user_theme_switch(self):
+        self.assertNotIn("themeToggle", HTML)
+        self.assertNotIn("themeToggle", JS)
+        self.assertNotIn("appnest-theme", JS)
+        self.assertIn('document.body.dataset.theme = "dark";', JS)
+        self.assertIn('--canvas:#171820', DESIGN_CSS)
+        self.assertIn('--brand:#6041a8', DESIGN_CSS)
+        self.assertIn('--brand-2:#8b6bd6', DESIGN_CSS)
+        self.assertIn('--brand-3:#a78bfa', DESIGN_CSS)
+        self.assertIn('--brand-4:#c4b5fd', DESIGN_CSS)
 
     def test_telegram_navigation_uses_capture_phase_and_search_icon_is_accessible(self):
         self.assertIn('event => {\n    const origin = event.target instanceof Element', JS)

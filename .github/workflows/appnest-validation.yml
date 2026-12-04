@@ -19,7 +19,7 @@ jobs:
         working-directory: worker
         run: |
           npm audit --json > /tmp/appnest-npm-audit.json || true
-          npm audit fix --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts || true
           npm ci --ignore-scripts
           node - <<'NODE'
           const fs = require('node:fs');

@@ -916,11 +916,12 @@ async function handle(request, env) {
   if(path==="/developer/earnings/payout-request"&&method==="POST"){
     const b=await readJson(request),note=clean(b.note,500);
     const available=await env.DB.prepare("SELECT COALESCE(SUM(creator_net_stars),0) amount FROM appnest_course_creator_ledger WHERE creator_id=? AND payout_status='pending'").bind(String(userId)).first();
-    const appAvailable=await env.DB.prepare("SELECT COALESCE(SUM(p.developer_net_stars),0) amount FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL").bind(String(userId)).first();
+    const appAvailable=await env.DB.prepare("SELECT COALESCE(SUM(p.developer_net_stars),0) amount FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL AND p.payout_status='pending'").bind(String(userId)).first();
     const amount=Number(available?.amount||0)+Number(appAvailable?.amount||0);
     if(!Number.isSafeInteger(amount)||amount<1)return fail("Пока нет доступного начисленного баланса",409);
     const ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note) VALUES(?,?,?)").bind(String(userId),amount,note).run();
     await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='requested' WHERE creator_id=? AND payout_status='pending'").bind(String(userId)).run();
+    await env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='requested' WHERE app_id IN (SELECT id FROM appnest_apps WHERE created_by=?) AND status='paid' AND payout_status='pending'").bind(String(userId)).run();
     await audit(env,userId,"creator.payout.request",String(ins.meta.last_row_id),String(amount)+" XTR");
     return json({success:true,id:ins.meta.last_row_id,amount_stars:amount,status:"pending",message:"Заявка передана на ручную проверку. Автоматический перевод Stars не заявляется."},201);
   }
@@ -2091,7 +2092,10 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(id)||id<1||!["approved","paid","rejected"].includes(b.status))return fail("Некорректный статус выплаты");
       const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),clean(b.note,1000),b.status,id).run();
       if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
-      if(b.status==="paid")await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();
+      if(b.status==="paid"){
+        await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='paid' WHERE app_id IN (SELECT a.id FROM appnest_apps a JOIN appnest_creator_payout_requests p ON p.creator_id=a.created_by WHERE p.id=?) AND payout_status='requested'").bind(id).run();
+      }
       await audit(env,userId,"creator.payout.moderate",String(id),b.status);
       return json({success:true,status:b.status});
     }

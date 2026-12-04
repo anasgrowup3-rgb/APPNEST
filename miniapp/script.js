@@ -1399,7 +1399,7 @@
         <h3>Кампании</h3>${sponsorRows}
       </section>
       <section data-extra-panel="monetization" hidden><h3>Платное продвижение приложений</h3><p>Заявки на платные места в каталоге.</p>${notice("promotions")}${promotionRows}<hr><h3>Developer Pro</h3><p>Расширенная аналитика скачиваний.</p>${notice("developerPlans")}${planRows}</section>
-      <section data-extra-panel="users" hidden><h3>Пользователи</h3>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name)} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"}</small></div><button data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
+      <section data-extra-panel="users" hidden><h3>Пользователи и роли</h3><p>Роль разработчика определяется по опубликованным/созданным приложениям или курсам. Роль администратора меняется только с подтверждением и записывается в журнал.</p>${notice("users")}${(users.users||[]).map(u=>`<article class="admin-data-row"><div><strong>${escapeHTML(u.first_name||"Пользователь")} @${escapeHTML(u.username||"")}</strong><small>${escapeHTML(u.telegram_id)} · ${u.is_blocked?"заблокирован":"активен"} · ${u.is_admin?"Администратор":u.is_developer?"Разработчик":"Пользователь"}</small></div><div class="admin-actions"><button type="button" data-user-role="${escapeHTML(u.telegram_id)}" data-role="${u.is_admin?"user":"admin"}">${u.is_admin?"Снять роль админа":"Назначить админом"}</button><button type="button" data-user-block="${escapeHTML(u.telegram_id)}" data-blocked="${u.is_blocked?0:1}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></div></article>`).join("") || (failures.users ? "" : '<p class="admin-empty">Пользователей пока нет.</p>')}</section>
       <section data-extra-panel="notifications" hidden><h3>Уведомления</h3>${notice("notifications")}<form id="notificationForm"><input name="title" placeholder="Заголовок" required><textarea name="message" placeholder="Сообщение" required></textarea><button>Опубликовать</button></form><h3>Опубликованные уведомления</h3>${(notifications.notifications||[]).map(n=>`<article class="admin-data-row"><strong>${escapeHTML(n.title)} <small>· ${n.active?"активно":"скрыто"}</small></strong><button data-notification-toggle="${n.id}" data-active="${n.active?0:1}">${n.active?"Скрыть":"Показать"}</button></article>`).join("") || (failures.notifications ? "" : '<p class="admin-empty">Уведомлений пока нет.</p>')}</section>
       <section data-extra-panel="audit" hidden><h3>Журнал действий</h3>${notice("audit")}${auditRows}</section>
       <section data-extra-panel="telegram" hidden><h3>Подключение Telegram</h3><p>Установить кнопку запуска APPNEST в меню бота.</p><button class="primary-button" id="telegramMenuButton" type="button">Установить кнопку «Открыть APPNEST»</button><hr><h3>Проверка канала</h3><p>Добавь бота администратором канала. Обязательная подписка останется выключенной до твоего решения.</p><form id="channelVerifyForm"><input name="chat_id" placeholder="@username или ссылка на канал" required><button class="secondary-button">Проверить и подключить канал</button></form><div id="channelVerifyResult"></div><hr><h3>Диагностика APPNEST</h3><button type="button" class="secondary-button" id="runDiagnostics">Проверить API, D1, R2 и Telegram</button><div id="diagnosticsResult"></div><hr><h3>Резервный доступ администратора</h3><p>Одноразовые коды для входа, если Telegram и обычный вход недоступны.</p><button type="button" class="secondary-button" id="generateRecoveryCodes">Создать 8 резервных кодов</button><button type="button" class="secondary-button" id="revokeRecoveryCodes">Отозвать все коды</button></section>
@@ -1912,6 +1912,18 @@
       return;
     }
 
+    const userRole=event.target.closest("[data-user-role]");
+    if(userRole){
+      const role=userRole.dataset.role;
+      const message=role==="admin"?"Выдать этому пользователю права администратора? Он сможет управлять платформой и пользователями.":"Снять роль администратора? Действие будет записано в журнал.";
+      if(!confirm(message))return;
+      userRole.disabled=true;
+      request("/admin/users/"+encodeURIComponent(userRole.dataset.userRole)+"/role",{method:"PATCH",body:JSON.stringify({role})})
+        .then(()=>{toast("Роль пользователя обновлена");loadAdmin();})
+        .catch(error=>toast(error.message||"Не удалось изменить роль"))
+        .finally(()=>{userRole.disabled=false;});
+      return;
+    }
     const contentReport=event.target.closest("[data-content-report]");
     if(contentReport){const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/content-reports/"+contentReport.dataset.contentReport,{method:"PATCH",body:JSON.stringify({status:contentReport.dataset.status,note})}).then(()=>{toast("Статус жалобы обновлён");loadAdmin();}).catch(e=>toast(e.message));return;}
     if(event.target.closest("#developerPayoutRequestButton")){

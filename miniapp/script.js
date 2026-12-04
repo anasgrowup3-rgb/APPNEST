@@ -1117,6 +1117,7 @@
       ["autopilot", "/admin/autopilot/settings"],
       ["recommendations", "/admin/autopilot/recommendations"],
       ["payments", "/admin/payments/overview"],
+      ["courseMonetization", "/admin/course-monetization"],
       ["monetizationSettings", "/admin/monetization/settings"],
       ["reviews", "/admin/reviews"],
       ["reports", "/admin/content-reports"],
@@ -1158,6 +1159,7 @@
     const autopilotSettings = result.autopilot || { settings: { enabled: 0, last_run_day: null } };
     const autopilotRecommendations = result.recommendations || { recommendations: [] };
     const paymentsData = result.payments || { products: [], payments: [], totals: {} };
+    const courseMonetizationData = result.courseMonetization || { settings: { commission_percent: 15 } };
     const reviewsData = result.reviews || { reviews: [] };
     const reportsData = result.reports || { reports: [] };
     const creatorPayoutsData = result.creatorPayouts || { payouts: [] };

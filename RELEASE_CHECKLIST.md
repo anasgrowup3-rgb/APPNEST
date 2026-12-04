@@ -191,14 +191,14 @@ Implementation checkpoint — source and automated CI only; this is not a live-p
 - [ ] Complete manual click-through of every user/admin button, form, navigation route, loading/error/empty state and purchase/download flow in Telegram Android WebView and Android Chrome.
 - [ ] Verify notification delivery and external creator-view evidence against actual TikTok/YouTube/Instagram accounts or approved platform APIs.
 - [ ] Verify real Android low-memory behavior, reduced-motion behavior, performance and browser console errors.
-- [ ] Deploy the updated Worker source to the isolated integration Worker only after confirming the identity of its existing BOT_TOKEN secret and preserving its bindings. The current Cloudflare metadata proves the secret binding exists but does not reveal whether it is a dedicated test bot.
+- [ ] Replace the deployed integration Worker source before testing Stage 9/paid-app/course flows. Read-only inspection of its deployed script shows it lacks the version_id download write, Stage 9 developer analytics route, paid-app purchase gate and course-lesson route, and still contains the legacy appnest-web menu URL. Its BOT_TOKEN secret identity cannot be verified from Cloudflare metadata, so do not overwrite bindings or call Telegram until a dedicated test-bot identity is confirmed.
 - [ ] Deploy the Worker source update and invoke the authenticated /admin/telegram/menu-button action before claiming the live Telegram menu button has changed. The source fix alone does not update Telegram's already-stored menu button.
 - [ ] Investigate the two high-severity npm dependency audit advisories reported during CI dependency installation.
 
 ### Release and production boundary
 
 - The current branch's Pages preview deployment succeeded, but the canonical production Pages deployment still points to the older main deployment.
-- Production Worker appnest-api, production D1 appnest-db and production R2 appnest-files were not changed.
+- Production Worker appnest-api, production D1 appnest-db and production R2 appnest-files were not changed. Read-only inspection also shows the deployed production Worker is behind the current branch: it lacks the paid-app purchase gate, course-lesson route and Stage 9 version_id analytics write, and still contains the legacy menu URL. A Pages-only 2.0 deployment would therefore not be a complete release.
 - No production migration, production Worker deployment, production Pages deployment, bot webhook change or live Telegram menu-button update was performed during this audit.
 - The active bot is Worker-webhook based. The legacy Python entrypoint explicitly refuses to start a competing polling process. Its source can be corrected here, but changing a stored Telegram menu button requires the authenticated Worker action after deployment.
 - Do not delete the old Worker, production database, APK objects or historical user records as part of a Mini App version replacement. Retire old entry points only after the new production release is accepted and the live bot has been switched.

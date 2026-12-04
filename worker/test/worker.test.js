@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot, validateApkArchive } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot, validateApkArchive, telegramWebhookUrl, miniAppUrl, apiBaseUrl } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -1607,4 +1607,38 @@ test("ad complaint submission is unique and administrators can moderate reports"
   const moderate=await call("/admin/ad-reports/12",{method:"PATCH",initData:signedInitData(42),environment,body:{status:"resolved",note:"Reviewed"}});
   assert.equal(moderate.status,200);
   assert.equal(updated,1);
+});
+
+test("integration runtime refuses production Telegram, Mini App and API URL fallbacks", () => {
+  assert.equal(telegramWebhookUrl({ APP_ENV: "integration" }), "");
+  assert.equal(miniAppUrl({ APP_ENV: "integration" }), "");
+  assert.equal(apiBaseUrl({ APP_ENV: "integration" }), "");
+
+  assert.equal(
+    telegramWebhookUrl({
+      APP_ENV: "integration",
+      TELEGRAM_WEBHOOK_URL: "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook"
+    }),
+    ""
+  );
+  assert.equal(
+    miniAppUrl({ APP_ENV: "integration", MINI_APP_URL: "https://appnest-ekd.pages.dev" }),
+    ""
+  );
+  assert.equal(
+    apiBaseUrl({ APP_ENV: "integration", API_BASE_URL: "https://appnest-api.anas-grow-up-3.workers.dev" }),
+    ""
+  );
+
+  const preview = "https://feat-appnest-stable-api.appnest-ekd.pages.dev";
+  const api = "https://appnest-integration-api.anas-grow-up-3.workers.dev";
+  assert.equal(
+    telegramWebhookUrl({ APP_ENV: "integration", TELEGRAM_WEBHOOK_URL: api + "/api/telegram/webhook" }),
+    api + "/api/telegram/webhook"
+  );
+  assert.equal(miniAppUrl({ APP_ENV: "integration", MINI_APP_URL: preview }), preview);
+  assert.equal(apiBaseUrl({ APP_ENV: "integration", API_BASE_URL: api }), api);
+  assert.equal(telegramWebhookUrl({}), "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook");
+  assert.equal(miniAppUrl({}), "https://appnest-ekd.pages.dev");
+  assert.equal(apiBaseUrl({}), "https://appnest-api.anas-grow-up-3.workers.dev");
 });

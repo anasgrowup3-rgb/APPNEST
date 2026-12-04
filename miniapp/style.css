@@ -1774,3 +1774,7 @@ button,input,textarea,select{font-family:inherit}
 #authTermsWrap{display:block;line-height:1.55;color:#b9bfd0}
 #authTermsWrap[hidden]{display:none}
 @media(max-width:420px){.course-filters{grid-template-columns:1fr}.course-filters select{min-height:44px}}
+
+.course-cover{display:block;width:100%;max-height:180px;object-fit:cover;border-radius:14px;margin:0 0 12px}
+#courseMonetizationForm{display:grid;gap:10px;padding:14px;margin:14px 0;border:1px solid var(--border,rgba(173,183,255,.14));border-radius:16px}
+#courseMonetizationForm input{width:100%}

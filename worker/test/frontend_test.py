@@ -267,9 +267,16 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('/growth/campaigns', WORKER)
         self.assertIn('permission_confirmed', WORKER)
 
-    def test_telegram_bot_menu_and_inline_button_use_stable_pages_domain(self):
-        self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev/" }', WORKER)
-        self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev" }', WORKER)
+    def test_telegram_bot_urls_are_environment_configurable_with_production_fallback(self):
+        self.assertIn('function telegramWebhookUrl(env)', WORKER)
+        self.assertIn('env.TELEGRAM_WEBHOOK_URL || PRODUCTION_TELEGRAM_WEBHOOK_URL', WORKER)
+        self.assertIn('function miniAppUrl(env)', WORKER)
+        self.assertIn('env.MINI_APP_URL || PRODUCTION_MINI_APP_URL', WORKER)
+        self.assertIn('web_app: { url: miniAppUrl(env) }', WORKER)
+        self.assertIn('web_app: { url: miniAppUrl(env) + "/" }', WORKER)
+        self.assertIn('function apiBaseUrl(env)', WORKER)
+        self.assertIn('env.API_BASE_URL || "https://appnest-api.anas-grow-up-3.workers.dev"', WORKER)
+        self.assertIn('miniAppUrl(env)', WORKER)
         self.assertNotIn("appnest-web.anas-grow-up-3.workers.dev", WORKER)
 
 

@@ -1,15 +1,7 @@
 import { Buffer } from "buffer";
 import { mnemonicToPrivateKey, signVerify } from "@ton/crypto";
-import {
-  Address,
-  Cell,
-  TonClient,
-  WalletContractV4,
-  SendMode,
-  contractAddress,
-  internal,
-  loadStateInit
-} from "@ton/ton";
+import { Address, Cell, contractAddress, loadStateInit } from "@ton/core";
+import { TonClient, WalletContractV4, SendMode, internal } from "@ton/ton";
 
 const PROOF_PREFIX = Buffer.from("ton-proof-item-v2/", "utf8");
 const CONNECT_PREFIX = Buffer.from([0xff, 0xff, ...Buffer.from("ton-connect", "utf8")]);

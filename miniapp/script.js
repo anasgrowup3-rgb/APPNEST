@@ -1216,6 +1216,8 @@
       ["reviews", "/admin/reviews"],
       ["reports", "/admin/content-reports"],
       ["creatorPayouts", "/admin/creator-payouts"],
+      ["tonConfig", "/admin/ton-payouts/config"],
+      ["tonPayouts", "/admin/ton-payouts"],
       ["securityReviews", "/admin/security-reviews"],
       ["manualPromotions", "/admin/manual-promotions"]
     ];
@@ -1257,6 +1259,8 @@
     const reviewsData = result.reviews || { reviews: [] };
     const reportsData = result.reports || { reports: [] };
     const creatorPayoutsData = result.creatorPayouts || { payouts: [] };
+    const tonConfigData = result.tonConfig || { settings: {}, runtime: {} };
+    const tonPayoutsData = result.tonPayouts || { payouts: [] };
     const securityReviewsData = result.securityReviews || { reviews: [], warning: "" };
     const manualPromotionsData = result.manualPromotions || { promotions: [] };
     const monetizationSettings = result.monetizationSettings?.settings || {app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:0,fixed_fee_stars:0,paid_apps_enabled:1,free_apps_enabled:1};
@@ -1486,6 +1490,20 @@
     const payoutHost=$("#adminCreatorPayoutsList");
     if(payoutHost&&failures.creatorPayouts)payoutHost.innerHTML=notice("creatorPayouts");
     if(payoutHost&&!failures.creatorPayouts){(creatorPayoutsData.payouts||[]).forEach(x=>addAdminRow("#"+x.id+" · "+(x.first_name||x.creator_id),Number(x.amount_stars)+" ⭐ · "+x.status+" · "+x.created_at,[{label:"Одобрить",data:{creatorPayout:String(x.id),status:"approved"}},{label:"Отметить выплаченным",data:{creatorPayout:String(x.id),status:"paid"}},{label:"Отклонить",data:{creatorPayout:String(x.id),status:"rejected"}}]));if(!payoutHost.children.length)payoutHost.textContent="Заявок на выплаты пока нет.";}
+    const tonConfigHost=$("#adminTonPayoutConfig");
+    if(tonConfigHost){
+      const settings=tonConfigData.settings||{},runtime=tonConfigData.runtime||{},treasury=runtime.treasury||{};
+      const readiness=treasury.configured&&treasury.deployed
+        ? "Казна готова · "+escapeHTML(treasury.address||"")+" · "+escapeHTML(treasury.balance_ton||"0")+" TON · "+escapeHTML(runtime.network||"testnet")
+        : "Казна не готова: "+escapeHTML(treasury.error||"кошелёк не настроен или не активирован в сети");
+      tonConfigHost.innerHTML='<p><strong>'+readiness+'</strong></p><form id="adminTonPayoutConfigForm"><label>Сеть<select name="network"><option value="testnet" '+((settings.network||"testnet")==="testnet"?"selected":"")+'>Testnet (проверочная сеть)</option><option value="mainnet" '+(settings.network==="mainnet"?"selected":"")+'>Mainnet (реальные средства)</option></select></label><label>Курс: nanoTON за 1 Telegram Star<input name="rate_nano_per_star" inputmode="numeric" pattern="[0-9]+" value="'+escapeHTML(String(settings.rate_nano_per_star||"0"))+'" required></label><label>Минимальная выплата (Stars)<input name="min_payout_stars" type="number" min="1" max="100000000" value="'+Number(settings.min_payout_stars||100)+'" required></label><label>Защитный срок после оплаты (дней)<input name="hold_days" type="number" min="0" max="90" value="'+Number(settings.hold_days??7)+'" required></label><label><input name="enabled" type="checkbox" '+(settings.enabled===1?"checked":"")+'> Включить автоматические выплаты</label><button class="secondary-button" type="submit">Сохранить настройки TON</button><small>Курс задаётся администратором вручную и фиксируется в каждой выплате. Это не биржевая котировка. Mainnet нельзя включить без отдельного разрешения и завершённого тестирования testnet.</small></form>';
+      const form=$("#adminTonPayoutConfigForm");
+      if(form&&!form.dataset.bound){form.dataset.bound="1";form.addEventListener("submit",async event=>{event.preventDefault();const button=form.querySelector("button[type=submit]");button.disabled=true;const d=new FormData(form);try{await request("/admin/ton-payouts/config",{method:"PATCH",body:JSON.stringify({network:d.get("network"),rate_nano_per_star:String(d.get("rate_nano_per_star")||"0"),min_payout_stars:Number(d.get("min_payout_stars")),hold_days:Number(d.get("hold_days")),enabled:d.get("enabled")==="on"})});toast("Настройки TON сохранены");loadAdmin();}catch(error){toast(error.message||"Не удалось сохранить настройки TON");}finally{button.disabled=false;}});}
+    }
+    const tonPayoutHost=$("#adminTonPayoutsList");
+    if(tonPayoutHost&&failures.tonPayouts)tonPayoutHost.innerHTML=notice("tonPayouts");
+    if(tonPayoutHost&&!failures.tonPayouts){(tonPayoutsData.payouts||[]).forEach(x=>addAdminRow("#"+x.id+" · "+(x.first_name||x.creator_id),Number(x.amount_stars)+" ⭐ → "+(Number(x.amount_nano||0)/1e9).toFixed(4)+" TON · "+x.network+" · "+x.status+(x.tx_hash?" · "+x.tx_hash.slice(0,16)+"…":"")+(x.last_error?" · "+x.last_error:"")));if(!tonPayoutHost.children.length)tonPayoutHost.textContent="Очередь TON-выплат пока пуста.";}
+
     const securityHost=$("#adminSecurityReviewsList");
     if(securityHost&&failures.securityReviews)securityHost.innerHTML=notice("securityReviews");
     if(securityHost&&!failures.securityReviews){(securityReviewsData.reviews||[]).forEach(x=>addAdminRow(securityHost,x.app_title+" · "+x.status,x.scanner_name+" · SHA-256 "+String(x.apk_sha256||"").slice(0,16)+"… · "+x.created_at));if(!securityHost.children.length)securityHost.textContent="APK-файлы пока не отправлялись на проверку.";}

@@ -905,8 +905,24 @@ async function handle(request, env) {
     return json({success:true,purchases:results});
   }
   if(path==="/developer/earnings"&&method==="GET"){
-    const totals=await env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(amount_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(developer_net_stars),0) developer_net_stars FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid'").bind(userId).first();
-    return json({success:true,totals:{purchases:Number(totals?.purchases||0),gross_stars:Number(totals?.gross_stars||0),platform_fee_stars:Number(totals?.platform_fee_stars||0),developer_net_stars:Number(totals?.developer_net_stars||0),payout_status:"pending_manual"}});
+    const [apps,courses,payouts]=await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(amount_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(developer_net_stars),0) developer_net_stars FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid'").bind(userId).first(),
+      env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(gross_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(creator_net_stars),0) developer_net_stars FROM appnest_course_creator_ledger WHERE creator_id=?").bind(String(userId)).first(),
+      env.DB.prepare("SELECT id,amount_stars,status,created_at,paid_at FROM appnest_creator_payout_requests WHERE creator_id=? ORDER BY id DESC LIMIT 20").bind(String(userId)).all()
+    ]);
+    const sum=key=>Number(apps?.[key]||0)+Number(courses?.[key]||0);
+    return json({success:true,totals:{purchases:sum("purchases"),gross_stars:sum("gross_stars"),platform_fee_stars:sum("platform_fee_stars"),developer_net_stars:sum("developer_net_stars"),payout_status:"manual_review",apps:apps||{},courses:courses||{}},payout_requests:payouts.results||[]});
+  }
+  if(path==="/developer/earnings/payout-request"&&method==="POST"){
+    const b=await readJson(request),note=clean(b.note,500);
+    const available=await env.DB.prepare("SELECT COALESCE(SUM(creator_net_stars),0) amount FROM appnest_course_creator_ledger WHERE creator_id=? AND payout_status='pending'").bind(String(userId)).first();
+    const appAvailable=await env.DB.prepare("SELECT COALESCE(SUM(p.developer_net_stars),0) amount FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL").bind(String(userId)).first();
+    const amount=Number(available?.amount||0)+Number(appAvailable?.amount||0);
+    if(!Number.isSafeInteger(amount)||amount<1)return fail("Пока нет доступного начисленного баланса",409);
+    const ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note) VALUES(?,?,?)").bind(String(userId),amount,note).run();
+    await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='requested' WHERE creator_id=? AND payout_status='pending'").bind(String(userId)).run();
+    await audit(env,userId,"creator.payout.request",String(ins.meta.last_row_id),String(amount)+" XTR");
+    return json({success:true,id:ins.meta.last_row_id,amount_stars:amount,status:"pending",message:"Заявка передана на ручную проверку. Автоматический перевод Stars не заявляется."},201);
   }
   if(path.startsWith("/apps/")&&path.endsWith("/purchase")&&method==="POST"){
     const appId=Number(path.split("/")[2]);
@@ -1416,6 +1432,21 @@ async function handle(request, env) {
     const token=hex(crypto.getRandomValues(new Uint8Array(32))),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
     await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});
+  }
+  if(path==="/reports"&&method==="POST"){
+    const b=await readJson(request),type=clean(b.target_type,16),id=Number(b.target_id),reason=clean(b.reason,80),details=clean(b.details,2000);
+    if(!["app","course","review","developer"].includes(type)||!Number.isSafeInteger(id)||id<1||reason.length<3)return fail("Укажите объект, причину и описание жалобы");
+    let exists=null;
+    if(type==="app")exists=await env.DB.prepare("SELECT id FROM appnest_apps WHERE id=? AND status='published'").bind(id).first();
+    else if(type==="course")exists=await env.DB.prepare("SELECT id FROM appnest_courses WHERE id=? AND status='published'").bind(id).first();
+    else if(type==="review")exists=await env.DB.prepare("SELECT id FROM appnest_app_reviews WHERE id=? AND status='approved'").bind(id).first();
+    else exists=await env.DB.prepare("SELECT telegram_id id FROM users WHERE telegram_id=?").bind(String(id)).first();
+    if(!exists)return fail("Объект жалобы не найден",404);
+    try{
+      const ins=await env.DB.prepare("INSERT INTO appnest_content_reports(reporter_id,target_type,target_id,reason,details) VALUES(?,?,?,?,?)").bind(String(userId),type,id,reason,details).run();
+      await audit(env,userId,"content.report",String(ins.meta.last_row_id),type+":"+id);
+      return json({success:true,id:ins.meta.last_row_id,status:"open"},201);
+    }catch(error){if(String(error?.message||"").includes("UNIQUE"))return fail("Вы уже отправляли жалобу на этот объект",409);throw error;}
   }
   if(path.startsWith("/apps/")&&path.endsWith("/reviews")&&method==="GET"){
     const appId=Number(path.split("/")[2]);
@@ -2038,6 +2069,31 @@ async function handle(request, env) {
       }else return fail("Неизвестное действие");
       await audit(env,userId,"course.enrollment.review",String(id),JSON.stringify(b));
       return json({success:true});
+    }
+    if(path==="/admin/content-reports"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT r.*,u.first_name,u.username FROM appnest_content_reports r LEFT JOIN users u ON u.telegram_id=r.reporter_id ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'investigating' THEN 1 ELSE 2 END,r.id DESC LIMIT 200").all();
+      return json({success:true,reports:results});
+    }
+    if(path.startsWith("/admin/content-reports/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["investigating","resolved","rejected"].includes(b.status))return fail("Некорректный статус жалобы");
+      const changed=await env.DB.prepare("UPDATE appnest_content_reports SET status=?,moderator_id=?,moderator_note=?,updated_at=datetime('now') WHERE id=?").bind(b.status,String(userId),clean(b.note,1000),id).run();
+      if(!changed.meta?.changes)return fail("Жалоба не найдена",404);
+      await audit(env,userId,"content.report.moderate",String(id),b.status);
+      return json({success:true,status:b.status});
+    }
+    if(path==="/admin/creator-payouts"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT p.*,u.first_name,u.username FROM appnest_creator_payout_requests p LEFT JOIN users u ON u.telegram_id=p.creator_id ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END,p.id DESC LIMIT 200").all();
+      return json({success:true,payouts:results});
+    }
+    if(path.startsWith("/admin/creator-payouts/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["approved","paid","rejected"].includes(b.status))return fail("Некорректный статус выплаты");
+      const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),clean(b.note,1000),b.status,id).run();
+      if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
+      if(b.status==="paid")await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();
+      await audit(env,userId,"creator.payout.moderate",String(id),b.status);
+      return json({success:true,status:b.status});
     }
     if(path==="/admin/reviews"&&method==="GET"){
       const {results=[]}=await env.DB.prepare("SELECT r.id,r.app_id,a.title app_title,r.user_id,u.first_name,u.username,r.rating,r.review_text,r.status,r.created_at FROM appnest_app_reviews r JOIN appnest_apps a ON a.id=r.app_id LEFT JOIN users u ON u.telegram_id=r.user_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.id DESC LIMIT 200").all();

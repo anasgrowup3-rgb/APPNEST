@@ -1542,3 +1542,23 @@ test("growth campaign clicks require an impression and campaign editing validate
   const invalid=await call("/admin/growth/campaigns/3",{method:"PATCH",initData:signedInitData(42),environment,body:{target_url:"http://unsafe.example"}});
   assert.equal(invalid.status,400);
 });
+
+
+test("admin can finish an ad campaign and overview exposes real ad and Stars finance metrics", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let finished=0;
+  environment.DB.prepare=sql=>sql.includes("UPDATE appnest_ad_campaigns SET active=0,ends_at=datetime('now')")
+    ? {bind:()=>({run:async()=>{finished++;return{meta:{changes:1}};}})}
+    : original(sql);
+  const finish=await call("/admin/ads/7",{method:"PATCH",initData:signedInitData(42),environment,body:{finish:true}});
+  assert.equal(finish.status,200);
+  assert.equal((await finish.json()).finished,true);
+  assert.equal(finished,1);
+  const overview=await call("/admin/overview",{initData:signedInitData(42),environment});
+  assert.equal(overview.status,200);
+  const data=await overview.json();
+  assert.ok(data.ad_stats);
+  assert.ok(data.promotion_finance);
+  assert.equal(typeof data.ad_stats.ctr,"number");
+  assert.equal(typeof data.promotion_finance.net_stars,"number");
+});

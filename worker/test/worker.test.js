@@ -892,7 +892,7 @@ test("developer basic analytics are available without Developer Pro", async () =
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.success, true);
-  assert.deepEqual(data.totals, { all: 0, week: 0, month: 0 });
+  assert.deepEqual(data.totals, { all: 0, week: 0, month: 0, unique_users_7d: 0, unique_users_30d: 0 });
   assert.deepEqual(data.apps, []);
 });
 

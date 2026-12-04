@@ -1326,3 +1326,69 @@ test("paid app invoice requires buyer terms and snapshots APPNEST commission", a
     assert.equal(invoiceBody.prices[0].amount,80);
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test("registration requires explicit APPNEST legal and third-party safety consent", async () => {
+  const response=await call("/auth/register",{method:"POST",body:{email:"consent@example.com",name:"Consent User",password:"correct-horse-battery"}});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/принять условия APPNEST/i);
+});
+
+test("developer course creation requires creator terms and stores a draft for moderation", async () => {
+  const environment=env(),writes=[];
+  const original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>original(sql).bind(...args).first(),
+      all:async()=>original(sql).bind(...args).all(),
+      run:async()=>{if(sql.includes("INSERT INTO appnest_courses"))writes.push({sql,args});return{meta:{changes:1,last_row_id:77}};}
+    })
+  });
+  const denied=await call("/developer/courses",{method:"POST",initData:signedInitData(424242),body:{title:"Course",summary:"Summary",description:"Full course",terms_accepted:false},environment});
+  assert.equal(denied.status,400);
+  const created=await call("/developer/courses",{method:"POST",initData:signedInitData(424242),body:{title:"Course",summary:"Summary",description:"Full course",terms_accepted:true,price_stars:50,channel_access_enabled:false},environment});
+  assert.equal(created.status,201);
+  assert.equal((await created.json()).review_status,"pending");
+  assert.equal(writes.length,1);
+  assert.match(writes[0].sql,/review_status/);
+  assert.equal(writes[0].args[9],"424242");
+});
+
+test("paid course lessons hide non-preview content until server-side enrollment is active", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>{
+        if(sql.includes("SELECT id,price_stars,price_usd,status,created_by FROM appnest_courses"))return{id:12,price_stars:40,price_usd:0,status:"published",created_by:"creator"};
+        if(sql.includes("SELECT id,status,payment_status FROM appnest_course_enrollments"))return null;
+        return base(sql).bind(...args).first();
+      },
+      all:async()=>{
+        if(sql.includes("SELECT id,title,description,content_url,sort_order,duration_minutes,is_preview FROM appnest_course_lessons"))return{results:[{id:1,title:"Preview",description:"Intro",content_url:"https://example.org/preview",sort_order:1,duration_minutes:5,is_preview:1},{id:2,title:"Paid lesson",description:"Private",content_url:"https://example.org/private",sort_order:2,duration_minutes:10,is_preview:0}]};
+        return base(sql).bind(...args).all();
+      },
+      run:async()=>base(sql).bind(...args).run()
+    })
+  });
+  const response=await call("/courses/12/lessons",{initData:signedInitData(424242),environment});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.has_access,false);
+  assert.equal(data.lessons[0].content_url,"https://example.org/preview");
+  assert.equal(data.lessons[1].content_url,"");
+});
+
+test("content report endpoint validates target and reason before recording", async () => {
+  const invalid=await call("/reports",{method:"POST",initData:signedInitData(424242),body:{target_type:"app",target_id:1,reason:""}});
+  assert.equal(invalid.status,400);
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);let inserted=0;
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>sql.includes("SELECT id FROM appnest_apps WHERE id=? AND status='published'")?{id:1}:base(sql).bind(...args).first(),
+      run:async()=>{if(sql.includes("INSERT INTO appnest_content_reports"))inserted++;return{meta:{changes:1,last_row_id:8}};},
+      all:async()=>base(sql).bind(...args).all()
+    })
+  });
+  const accepted=await call("/reports",{method:"POST",initData:signedInitData(424242),body:{target_type:"app",target_id:1,reason:"malware",details:"Suspicious APK"},environment});
+  assert.equal(accepted.status,201);
+  assert.equal(inserted,1);
+});

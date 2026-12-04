@@ -1676,8 +1676,8 @@ async function handle(request, env) {
     if(path==="/admin/analytics/overview"&&method==="GET"){
       const daysValue=Number(new URL(request.url).searchParams.get("days")||30);
       const days=[7,30,90,365].includes(daysValue)?daysValue:30;
-      const safeFirst=async(sql)=>{try{return await env.DB.prepare(sql).first()||{};}catch(error){console.error("admin analytics query failed",String(error));return {};}};
-      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin analytics query failed",String(error));return [];}};
+      const safeFirst=async(sql)=>{try{return await env.DB.prepare(sql).first()||{};}catch(error){console.error("admin analytics query failed",String(error));throw new Error("Не удалось прочитать данные аналитики");}};
+      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin analytics query failed",String(error));throw new Error("Не удалось прочитать данные аналитики");}};
       const [totals,daily,topApps,payments,proUsers,growth,visits,visitsByDay,topPages]=await Promise.all([
         safeFirst("SELECT (SELECT COUNT(*) FROM appnest_apps WHERE status='published') apps,(SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM appnest_downloads) downloads,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-7 days')) downloads_7d,(SELECT COUNT(*) FROM appnest_downloads WHERE created_at>=datetime('now','-30 days')) downloads_30d,(SELECT COUNT(*) FROM appnest_courses WHERE status='published') courses,(SELECT COUNT(*) FROM (SELECT id FROM appnest_pro_payments WHERE status='paid' UNION ALL SELECT id FROM appnest_promotion_payments WHERE status='paid' UNION ALL SELECT id FROM appnest_app_purchases WHERE status='paid' UNION ALL SELECT id FROM appnest_course_payments WHERE status='paid')) purchases,(SELECT COALESCE(SUM(amount_stars),0) FROM (SELECT amount_stars FROM appnest_pro_payments WHERE status='paid' UNION ALL SELECT amount_stars FROM appnest_promotion_payments WHERE status='paid' UNION ALL SELECT amount_stars FROM appnest_app_purchases WHERE status='paid' UNION ALL SELECT amount_stars FROM appnest_course_payments WHERE status='paid')) stars_revenue"),
         safeAll("SELECT day,downloads,new_users,active_users,referrals,campaign_impressions,campaign_clicks FROM appnest_analytics_daily WHERE scope_key='all' AND day>=date('now','-"+days+" days') ORDER BY day DESC LIMIT "+days),
@@ -2631,8 +2631,8 @@ async function handle(request, env) {
       return json({success:true,user_id:id,role});
     }
     if (path === "/admin/overview" && method === "GET") {
-      const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));return fallback;}};
-      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin overview query failed",String(error));return [];}};
+      const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));throw new Error("Не удалось прочитать данные панели управления");}};
+      const safeAll=async(sql)=>{try{return (await env.DB.prepare(sql).all()).results||[];}catch(error){console.error("admin overview query failed",String(error));throw new Error("Не удалось прочитать данные панели управления");}};
       const [apps,users,downloads,courses,purchases,activity,feedback,allApps,ads,channels,frequency,mode] = await Promise.all([
         safeFirst("SELECT COUNT(*) n FROM appnest_apps WHERE status='published'",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM users",{n:0}),

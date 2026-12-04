@@ -242,29 +242,43 @@
     }
   }
   async function request(path, options = {}) {
-    const response = await fetch(API + path, {
-      credentials: "include",
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Telegram-Init-Data": telegramAuthDisabled ? "" : initData,
-        ...( (()=>{ try { const token=localStorage.getItem("appnest-session-token"); return token ? {Authorization:"Bearer "+token} : {}; } catch { return {}; } })() ),
-        ...(options.headers || {})
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = setTimeout(() => controller?.abort(), 15000);
+    try {
+      const response = await fetch(API + path, {
+        credentials: "include",
+        ...options,
+        signal: options.signal || controller?.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": telegramAuthDisabled ? "" : initData,
+          ...( (()=>{ try { const token=localStorage.getItem("appnest-session-token"); return token ? {Authorization:"Bearer "+token} : {}; } catch { return {}; } })() ),
+          ...(options.headers || {})
+        }
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (data.session_token) { try { localStorage.setItem("appnest-session-token", data.session_token); } catch {} }
+      if (path === "/auth/logout" && response.ok) { try { localStorage.removeItem("appnest-session-token"); } catch {} }
+
+      if (!response.ok) {
+        const error = new Error(data.error || `Ошибка сервера (${response.status})`);
+        error.status = response.status;
+        error.data = data;
+        throw error;
       }
-    });
 
-    const data = await response.json().catch(() => ({}));
-    if (data.session_token) { try { localStorage.setItem("appnest-session-token", data.session_token); } catch {} }
-    if (path === "/auth/logout" && response.ok) { try { localStorage.removeItem("appnest-session-token"); } catch {} }
-
-    if (!response.ok) {
-      const error = new Error(data.error || `Ошибка сервера (${response.status})`);
-      error.status = response.status;
-      error.data = data;
+      return data;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        const timeoutError = new Error("Сервер не ответил за 15 секунд. Проверь соединение и повтори загрузку.");
+        timeoutError.code = "APPNEST_REQUEST_TIMEOUT";
+        throw timeoutError;
+      }
       throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
-
-    return data;
   }
 
   function trackPageVisit(page) {
@@ -1213,6 +1227,12 @@
 
   async function loadAdmin() {
     if (!state.isAdmin) return navigate("home");
+    const analyticsHost = $("#adminAnalytics");
+    if (analyticsHost && !analyticsHost.innerHTML.trim()) {
+      analyticsHost.innerHTML = '<div class="admin-empty" role="status">Загружаем реальные показатели из D1…</div>';
+    }
+    const initialLoadStatus = $("#adminLoadStatus");
+    if (initialLoadStatus) initialLoadStatus.textContent = "Загружаем данные разделов…";
     const sectionRequests = [
       ["overview", "/admin/overview"],
       ["adReports", "/admin/ad-reports"],
@@ -1589,6 +1609,9 @@
       console.warn("APPNEST admin sections unavailable:", Object.keys(failures));
       const status = $("#adminLoadStatus");
       if(status) status.textContent = "Не удалось загрузить отдельных разделов: " + Object.keys(failures).join(", ");
+    } else {
+      const status = $("#adminLoadStatus");
+      if(status) status.textContent = "Все доступные разделы загружены. Пустые значения показываются как реальные нули.";
     }
   }
 

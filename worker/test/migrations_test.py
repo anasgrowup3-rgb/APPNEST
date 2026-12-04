@@ -69,6 +69,10 @@ class MigrationSmokeTest(unittest.TestCase):
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )}
         self.assertEqual(EXPECTED_TABLES, tables)
+        download_columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_downloads)")}
+        ticket_columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_download_tokens)")}
+        self.assertIn("version_id", download_columns)
+        self.assertIn("version_id", ticket_columns)
         indexes = {row[0] for row in self.db.execute(
             "SELECT name FROM sqlite_master WHERE type='index'"
         )}

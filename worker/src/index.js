@@ -468,7 +468,11 @@ async function rebuildStarEntitlements(env,userId){
   }
 }
 
-const TELEGRAM_WEBHOOK_URL = "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook";
+const PRODUCTION_TELEGRAM_WEBHOOK_URL = "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook";
+const PRODUCTION_MINI_APP_URL = "https://appnest-ekd.pages.dev";
+function telegramWebhookUrl(env) { return clean(env.TELEGRAM_WEBHOOK_URL || PRODUCTION_TELEGRAM_WEBHOOK_URL, 500); }
+function miniAppUrl(env) { return clean(env.MINI_APP_URL || PRODUCTION_MINI_APP_URL, 500).replace(/\/$/, ""); }
+function apiBaseUrl(env) { return clean(env.API_BASE_URL || "https://appnest-api.anas-grow-up-3.workers.dev", 500).replace(/\/$/, ""); }
 let telegramWebhookCheckAt = 0;
 
 async function telegramApi(env, method, payload = {}) {
@@ -497,14 +501,14 @@ async function ensureTelegramWebhook(env) {
     { command: "id", description: "Мой Telegram ID" }
   ];
   await telegramApi(env, "setWebhook", {
-    url: TELEGRAM_WEBHOOK_URL,
+    url: telegramWebhookUrl(env),
     secret_token: secret,
     allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member", "my_chat_member"],
     drop_pending_updates: false,
     max_connections: 40
   });
   await telegramApi(env, "setMyCommands", { commands });
-  return { status: "configured", url: TELEGRAM_WEBHOOK_URL };
+  return { status: "configured", url: telegramWebhookUrl(env) };
 }
 async function telegramSend(env, chatId, text, replyMarkup) {
   const payload = { chat_id: chatId, text, disable_web_page_preview: true };
@@ -546,9 +550,9 @@ const TELEGRAM_BOT_TEXT = {
     pending: "Telegram received the payment, but APPNEST confirmation is still processing. Do not pay again; if access does not appear, use /paysupport."
   }
 };
-function telegramKeyboard(language) {
+function telegramKeyboard(language, env) {
   const t = TELEGRAM_BOT_TEXT[language] || TELEGRAM_BOT_TEXT.ru;
-  return { inline_keyboard: [[{ text: t.open, web_app: { url: "https://appnest-ekd.pages.dev" } }]] };
+  return { inline_keyboard: [[{ text: t.open, web_app: { url: miniAppUrl(env) } }]] };
 }
 function telegramLanguageKeyboard() {
   return { inline_keyboard: [[
@@ -573,7 +577,7 @@ async function signedInternalTelegramEvent(env, path, event) {
   const body = JSON.stringify(event);
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = hex(await hmac(encoder.encode(env.BOT_TOKEN), encoder.encode(timestamp + "." + body)));
-  const request = new Request("https://appnest-api.anas-grow-up-3.workers.dev/api" + path, {
+  const request = new Request(apiBaseUrl(env) + "/api" + path, {
     method: "POST",
     headers: { "content-type": "application/json", "X-Appnest-Timestamp": timestamp, "X-Appnest-Signature": signature },
     body
@@ -650,7 +654,7 @@ async function handleTelegramUpdate(request, env) {
       await telegramSaveLanguage(env, call.from.id, language);
       await telegramApi(env, "answerCallbackQuery", { callback_query_id: call.id });
       const t = TELEGRAM_BOT_TEXT[language];
-      await telegramSend(env, call.message.chat.id, t.welcome, telegramKeyboard(language));
+      await telegramSend(env, call.message.chat.id, t.welcome, telegramKeyboard(language, env));
     }
     return json({ success: true });
   }
@@ -663,13 +667,13 @@ async function handleTelegramUpdate(request, env) {
   const command = raw.split(/\\s+/, 1)[0].split("@", 1)[0].toLowerCase();
 
   if (command === "/start") {
-    await telegramSend(env, message.chat.id, t.welcome, telegramKeyboard(language));
+    await telegramSend(env, message.chat.id, t.welcome, telegramKeyboard(language, env));
   } else if (["/open", "/catalog", "/admin", "/addapp", "/editapp", "/deleteapp", "/apps", "/stats"].includes(command)) {
-    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language));
+    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language, env));
   } else if (command === "/language") {
     await telegramSend(env, message.chat.id, t.language, telegramLanguageKeyboard());
   } else if (command === "/help") {
-    await telegramSend(env, message.chat.id, t.help, telegramKeyboard(language));
+    await telegramSend(env, message.chat.id, t.help, telegramKeyboard(language, env));
   } else if(command==="/terms"){
     const termsUrl=env.TERMS_URL||"";
     const text=language==="en"?"APPNEST digital goods terms: paid digital apps are sold only in Telegram Stars (XTR). Access is granted only after the bot receives and verifies successful_payment. Developer earnings are recorded after the platform fee; payouts are not automatic and remain subject to manual processing. Refund and purchase disputes: use /paysupport.":language==="tj"?"Шартҳои APPNEST: барномаҳои рақамӣ танҳо бо Telegram Stars (XTR) фурӯхта мешаванд. Дастрасӣ танҳо баъди тасдиқи successful_payment дода мешавад. Даромади таҳиягар пас аз комиссия ҳисоб мешавад; пардохт автоматӣ нест ва дастӣ баррасӣ мешавад. Барои масъалаи пардохт /paysupport-ро истифода баред.":"Шартҳои APPNEST: цифровые приложения продаются только за Telegram Stars (XTR). Доступ выдаётся только после проверки successful_payment сервером. Доход разработчика учитывается за вычетом комиссии платформы; автоматических выплат пока нет, начисления ожидают ручной обработки. По возвратам и спорам используйте /paysupport.";
@@ -683,7 +687,7 @@ async function handleTelegramUpdate(request, env) {
   } else if (message.document) {
     await telegramSend(env, message.chat.id, t.document);
   } else if (raw && !raw.startsWith("/")) {
-    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language));
+    await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language, env));
   }
   return json({ success: true });
 }
@@ -703,8 +707,8 @@ async function handle(request, env) {
     return new Response(bytes,{headers:{"content-type":"image/png","cache-control":"public,max-age=86400"}});
   }
   if(path==="/ton-connect-manifest.json"&&method==="GET"){
-    const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||env.ALLOWED_ORIGINS||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
-    let validUrl="https://appnest-ekd.pages.dev";
+    const appUrl=clean(env.TON_CONNECT_APP_URL||env.MINI_APP_URL||env.ALLOWED_ORIGIN||env.ALLOWED_ORIGINS||PRODUCTION_MINI_APP_URL,300).split(",")[0].trim().replace(/\/$/,"");
+    let validUrl=miniAppUrl(env);
     try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
     const apiOrigin=new URL(request.url).origin;
     return json({url:validUrl,name:"APPNEST",iconUrl:apiOrigin+"/api/ton-connect-icon.png"},200,{"cache-control":"public,max-age=3600"});
@@ -1182,7 +1186,7 @@ async function handle(request, env) {
     }
     if(!referral)return fail("Не удалось создать реферальный код. Повторите позже.",503);
     const stats=await env.DB.prepare("SELECT COUNT(*) total,SUM(CASE WHEN status='activated' THEN 1 ELSE 0 END) activated FROM appnest_referral_attributions WHERE referrer_id=?").bind(userId).first();
-    return json({success:true,code:referral.code,share_url:"https://appnest-ekd.pages.dev/?ref="+referral.code,total:Number(stats?.total||0),activated:Number(stats?.activated||0),reward_policy:"Учитывается только приглашение нового аккаунта; денежные или платные награды не обещаются."});
+    return json({success:true,code:referral.code,share_url:miniAppUrl(env)+"/?ref="+referral.code,total:Number(stats?.total||0),activated:Number(stats?.activated||0),reward_policy:"Учитывается только приглашение нового аккаунта; денежные или платные награды не обещаются."});
   }
   if(path==="/growth/referral/claim"&&method==="POST"){
     const b=await readJson(request),code=clean(b.code,16).toUpperCase();
@@ -1979,7 +1983,7 @@ async function handle(request, env) {
           menu_button: {
             type: "web_app",
             text: "Открыть APPNEST",
-            web_app: { url: "https://appnest-ekd.pages.dev/" }
+            web_app: { url: miniAppUrl(env) + "/" }
           }
         })
       });
@@ -2900,7 +2904,7 @@ async function handle(request, env) {
   return fail("Endpoint not found",404);
 }
 
-const PROMOTION_CATALOG_URL = "https://appnest-ekd.pages.dev";
+const PROMOTION_CATALOG_URL = PRODUCTION_MINI_APP_URL;
 function promotionText(value, max = 420) {
   return clean(value, max).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -2938,7 +2942,7 @@ export function buildPromotionMessage(app, catalogUrl = PROMOTION_CATALOG_URL) {
 async function queuePromotionApp(env, appId) {
   const app = await env.DB.prepare("SELECT id,title,description,category,version,status FROM appnest_apps WHERE id=?").bind(appId).first();
   if (!app || app.status !== "published") return { queued: false, reason: "app_not_published" };
-  const message = buildPromotionMessage(app);
+  const message = buildPromotionMessage(app, miniAppUrl(env));
   if (!message) return { queued: false, reason: "app_data_incomplete" };
   const digest = hex(await crypto.subtle.digest("SHA-256", encoder.encode(message)));
   const result = await env.DB.prepare("INSERT OR IGNORE INTO appnest_promotion_queue(app_id,message,content_sha256,status) VALUES(?,?,?,'queued')").bind(app.id,message,digest).run();
@@ -3115,7 +3119,7 @@ export default {
       ctx.waitUntil(ensureTelegramWebhook(env).catch(error => { telegramWebhookCheckAt = 0; console.error("APPNEST Telegram webhook setup failed:", error?.message || "unknown error"); }));
     }
     const origin = request.headers.get("Origin");
-    const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(",")]
+    const allowedOrigins = [...(env.ALLOWED_ORIGINS || "").split(","), ...(env.ALLOWED_ORIGIN || "").split(","), miniAppUrl(env)]
       .map(value => value.trim()).filter(Boolean);
     const cors = { "vary": "Origin", "access-control-allow-credentials": "true" };
     if (origin && allowedOrigins.includes(origin)) cors["access-control-allow-origin"] = origin;

@@ -384,6 +384,9 @@ class MigrationSmokeTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_content_reports WHERE status='open'").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT terms_version FROM appnest_user_legal_acceptances WHERE user_id='learner'").fetchone()[0], '2026-12-04')
         self.assertEqual(self.db.execute("SELECT commission_percent FROM appnest_course_monetization_settings WHERE id=1").fetchone()[0], 15)
+        self.db.execute("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('creator',10)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('creator',20)")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 if __name__ == "__main__":

@@ -30,6 +30,96 @@
   };
 
   const initData = tg?.initData || "";
+  let tonConnectUi = null;
+  let activeTonChallengeId = "";
+  function setupTonWallet(earnings = {}) {
+    const status = $("#developerTonWalletStatus");
+    const button = $("#developerTonConnectButton");
+    if (!status || !button) return;
+    const savedWallet = earnings.ton_wallet;
+    if (savedWallet?.wallet_address) {
+      status.textContent = "Подтверждён: " + savedWallet.wallet_address + " · " + savedWallet.network;
+    } else {
+      status.textContent = "TON-кошелёк пока не подтверждён. Подключи его через кнопку ниже.";
+    }
+    if (!window.TON_CONNECT_UI?.TonConnectUI) {
+      status.textContent += " · Компонент TON Connect пока не загрузился.";
+      return;
+    }
+    if (!tonConnectUi) {
+      try {
+        tonConnectUi = new window.TON_CONNECT_UI.TonConnectUI({
+          manifestUrl: API + "/ton-connect-manifest.json",
+          buttonRootId: null,
+          language: "ru"
+        });
+        tonConnectUi.onStatusChange(async wallet => {
+          if (!wallet) {
+            if (!activeTonChallengeId) status.textContent = savedWallet?.wallet_address ? "Подтверждённый кошелёк сохранён на сервере." : "TON-кошелёк не подключён.";
+            return;
+          }
+          if (!activeTonChallengeId) {
+            status.textContent = "Кошелёк подключён. Для выплат требуется серверное подтверждение владения.";
+            return;
+          }
+          const proofItem = wallet.connectItems?.tonProof;
+          if (!proofItem || !("proof" in proofItem)) {
+            activeTonChallengeId = "";
+            status.textContent = "Кошелёк не предоставил TON proof. Отключи его и повтори подключение.";
+            return;
+          }
+          const challengeId = activeTonChallengeId;
+          status.textContent = "Проверяем подпись TON-кошелька…";
+          try {
+            const account = wallet.account || {};
+            const result = await request("/developer/ton-wallet/verify", {
+              method: "POST",
+              body: JSON.stringify({
+                challenge_id: challengeId,
+                address: account.address,
+                network: account.chain,
+                public_key: account.publicKey,
+                wallet_state_init: account.walletStateInit,
+                proof: proofItem.proof
+              })
+            });
+            activeTonChallengeId = "";
+            status.textContent = "Владение подтверждено: " + result.wallet.address + " · " + result.wallet.network;
+            try { tg?.HapticFeedback?.notificationOccurred?.("success"); } catch {}
+            toast("TON-кошелёк подтверждён. Теперь можно получать выплаты на него.");
+            await loadDeveloperWorkspace();
+          } catch (error) {
+            activeTonChallengeId = "";
+            status.textContent = "Не удалось подтвердить кошелёк: " + (error.message || "ошибка проверки");
+            toast(error.message || "Проверка TON-кошелька не пройдена");
+          }
+        });
+      } catch (error) {
+        status.textContent = "Не удалось запустить TON Connect: " + (error.message || "ошибка");
+        return;
+      }
+    }
+    if (!button.dataset.tonBound) {
+      button.dataset.tonBound = "1";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const challenge = await request("/developer/ton-wallet/challenge", { method: "POST", body: JSON.stringify({}) });
+          activeTonChallengeId = challenge.challenge_id;
+          tonConnectUi.setConnectRequestParameters({ state: "ready", value: { tonProof: challenge.payload } });
+          if (typeof tonConnectUi.setConnectionNetwork === "function") tonConnectUi.setConnectionNetwork(challenge.network);
+          if (tonConnectUi.connected) await tonConnectUi.disconnect();
+          await tonConnectUi.openModal();
+        } catch (error) {
+          activeTonChallengeId = "";
+          toast(error.message || "Не удалось начать подключение TON-кошелька");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+  }
+
   let telegramAuthDisabled = false;
   try { telegramAuthDisabled = localStorage.getItem("appnest-telegram-auth-disabled") === "1"; } catch {}
 
@@ -1021,6 +1111,7 @@
       const developerAppsHost=$("#developerAppsList");
       if(developerAppsHost)developerAppsHost.innerHTML=(apps.apps||[]).map(a=>'<article class="admin-data-row"><div><strong>'+escapeHTML(a.title)+'</strong><small>'+escapeHTML(a.status)+' · '+(a.distribution_mode==="paid"?"⭐ "+Number(a.price_stars||0):"Бесплатно")+'</small></div><div class="admin-actions">'+(["draft","rejected","archived"].includes(a.status)?'<button data-dev-app-submit="'+a.id+'">Отправить на проверку</button><button data-dev-app-edit="'+a.id+'" data-title="'+escapeHTML(a.title)+'" data-description="'+escapeHTML(a.description||"")+'" data-category="'+escapeHTML(a.category||"")+'" data-developer="'+escapeHTML(a.developer||"")+'">Изменить</button>':'')+'<button data-dev-app-update="'+a.id+'">Обновить APK</button><button data-dev-app-price="'+a.id+'" data-mode="'+escapeHTML(a.distribution_mode||"free")+'" data-price="'+Number(a.price_stars||0)+'">Цена</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не опубликовал приложения. Нажми «Опубликовать приложение», чтобы начать.</p>';
       const earningTotals=earnings.totals||{};
+      setupTonWallet(earnings);
       if(developerAppsHost)developerAppsHost.insertAdjacentHTML("afterbegin",'<div class="admin-metric-grid"><p>Продажи: <strong>'+Number(earningTotals.purchases||0)+'</strong></p><p>Начислено: <strong>'+Number(earningTotals.developer_net_stars||0)+' ⭐</strong></p><p>Комиссия APPNEST: <strong>'+Number(earningTotals.platform_fee_stars||0)+' ⭐</strong></p><p>Выплаты: <strong>Ожидают ручной обработки</strong></p></div>');
       const courseHost=$("#developerCoursesList");
       if(courseHost){courseHost.innerHTML=(courses.courses||[]).map(x=>'<article class="admin-data-row"><div><strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.status)+' · модерация: '+escapeHTML(x.review_status||"pending")+' · уроков: '+Number(x.lesson_count||0)+' · начислено: '+Number(x.earned_stars||0)+' ⭐</small></div><div class="admin-actions"><button type="button" data-course-edit-owner="'+x.id+'" data-title="'+escapeHTML(x.title)+'" data-summary="'+escapeHTML(x.summary||"")+'" data-description="'+escapeHTML(x.description||"")+'" data-category="'+escapeHTML(x.category||"general")+'" data-level="'+escapeHTML(x.level||"beginner")+'" data-language="'+escapeHTML(x.language||"ru")+'" data-price-stars="'+Number(x.price_stars||0)+'" data-cover-url="'+escapeHTML(x.cover_url||"")+'" data-channel-id="'+escapeHTML(x.telegram_channel_id||"")+'" data-channel-enabled="'+Number(x.channel_access_enabled||0)+'">Изменить</button><button type="button" data-course-add-lesson="'+x.id+'">Добавить урок</button><button type="button" data-course-lessons="'+x.id+'">Уроки</button><button type="button" data-course-submit="'+x.id+'">Отправить на проверку</button></div></article>').join("")||'<p class="admin-empty">Ты ещё не создал курсы. Заполни форму ниже, чтобы начать.</p>';}
@@ -1767,7 +1858,7 @@
     if(contentReport){const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/content-reports/"+contentReport.dataset.contentReport,{method:"PATCH",body:JSON.stringify({status:contentReport.dataset.status,note})}).then(()=>{toast("Статус жалобы обновлён");loadAdmin();}).catch(e=>toast(e.message));return;}
     if(event.target.closest("#developerPayoutRequestButton")){
       const button=$("#developerPayoutRequestButton");if(button)button.disabled=true;
-      request("/developer/earnings/payout-request",{method:"POST",body:JSON.stringify({note:prompt("Как с тобой связаться для ручной обработки выплаты? Не указывай пароли или коды.","")||""})}).then(result=>{toast("Заявка #"+result.id+" на "+result.amount_stars+" ⭐ отправлена на ручную проверку");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{if(button)button.disabled=false;});return;
+      request("/developer/earnings/payout-request",{method:"POST",body:JSON.stringify({note:prompt("Комментарий к заявке (необязательно). Не указывай пароли или коды.","")||""})}).then(result=>{toast(result.automatic?"Заявка #"+result.id+" поставлена в очередь автоматической выплаты TON.":"Заявка #"+result.id+" на "+result.amount_stars+" ⭐ создана. Автовыплаты пока не включены.");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{if(button)button.disabled=false;});return;
     }
     const creatorPayout=event.target.closest("[data-creator-payout]");
     if(creatorPayout){const warning=creatorPayout.dataset.status==="paid"?"Подтверждаешь, что перевод Stars/денег уже выполнен вне APPNEST? Для фиксации понадобится ID транзакции или номер квитанции.":"Изменить статус заявки на выплату?";if(confirm(warning)){const payment_reference=creatorPayout.dataset.status==="paid"?(prompt("Введи ID транзакции или номер квитанции внешней выплаты (не пароль и не код входа):","")||""):"";if(creatorPayout.dataset.status==="paid"&&!/^[A-Za-z0-9._:/-]{6,120}$/.test(payment_reference)){toast("Нужен корректный ID транзакции/квитанции (не менее 6 символов)");return;}const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/creator-payouts/"+creatorPayout.dataset.creatorPayout,{method:"PATCH",body:JSON.stringify({status:creatorPayout.dataset.status,note,payment_reference})}).then(()=>{toast("Заявка обновлена");loadAdmin();}).catch(e=>toast(e.message));}return;}

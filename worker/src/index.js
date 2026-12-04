@@ -1819,7 +1819,7 @@ async function handle(request, env) {
     if(path==="/admin/growth/overview"&&method==="GET"){
       const [referrals,campaigns,partners]=await Promise.all([
         env.DB.prepare("SELECT COUNT(*) total,COUNT(DISTINCT referrer_id) inviters FROM appnest_referral_attributions").first(),
-        env.DB.prepare("SELECT id,title,status,starts_at,ends_at,impressions,clicks,CASE WHEN impressions>0 THEN ROUND(clicks*100.0/impressions,2) ELSE 0 END ctr FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT id,title,message,cta_label,target_url,target_category,status,starts_at,ends_at,impressions,clicks,CASE WHEN impressions>0 THEN ROUND(clicks*100.0/impressions,2) ELSE 0 END ctr FROM appnest_growth_campaigns ORDER BY id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT id,name,contact_url,notes,status,permission_confirmed,created_at FROM appnest_growth_partners ORDER BY id DESC LIMIT 100").all()
       ]);
       return json({success:true,referrals:referrals||{total:0,inviters:0},campaigns:campaigns.results||[],partners:partners.results||[]});

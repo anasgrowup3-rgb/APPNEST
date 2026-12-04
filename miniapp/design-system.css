@@ -270,3 +270,16 @@ button.is-loading:after{content:"";position:absolute;left:calc(50% - 8px);top:ca
 .security-warning{border-color:rgba(217,179,109,.25)!important;background:var(--warning-wash)!important;color:var(--ink-soft)!important}
 #authTermsWrap{color:var(--muted)!important}
 #uploadProgress{accent-color:var(--brand-2)!important}
+
+/* High-specificity admin selectors are normalized to the same brand system. */
+#page-admin #adminStats .stat-card{border:1px solid var(--line)!important;border-radius:18px!important;background:linear-gradient(145deg,#252632,#1d1e28)!important;box-shadow:var(--shadow-soft)!important}
+#page-admin #adminAnalytics .admin-metric-grid p{border:1px solid var(--line)!important;border-radius:13px!important;background:var(--surface-deep)!important;color:var(--muted)!important}
+#page-admin #adminAnalytics .admin-metric-grid strong{color:var(--brand-4)!important}
+#page-admin .admin-app-row{border:1px solid var(--line)!important;border-radius:17px!important;background:linear-gradient(145deg,#252632,#1d1e28)!important;box-shadow:var(--shadow-soft)!important}
+#page-admin .admin-app-row .app-card-info p,#page-admin .admin-app-row small{color:var(--muted)!important}
+#adminExtras .admin-extra-tabs button{border:1px solid transparent!important;border-radius:11px!important;background:transparent!important;color:var(--muted)!important}
+#adminExtras .admin-extra-tabs button.active{border-color:rgba(196,181,253,.18)!important;background:linear-gradient(145deg,#39304f,#292638)!important;color:var(--brand-4)!important;box-shadow:var(--shadow-soft)!important}
+#page-admin .admin-audit-row{border-color:var(--line)!important}
+#page-admin .admin-audit-row span,#page-admin .admin-audit-row small{color:var(--muted)!important}
+.ad-report-button{border-color:var(--line-strong)!important;border-radius:10px!important;background:var(--brand-wash)!important;color:var(--brand-4)!important}
+.ad-report-button:active{background:rgba(139,107,214,.22)!important}

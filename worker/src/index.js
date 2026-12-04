@@ -1211,6 +1211,10 @@ async function handle(request, env) {
     if(!Number.isSafeInteger(campaignId)||campaignId<1||!["impression","click"].includes(eventType))return fail("Некорректное событие кампании");
     const campaign=await env.DB.prepare("SELECT id,status,starts_at,ends_at FROM appnest_growth_campaigns WHERE id=?").bind(campaignId).first();
     if(!campaign||campaign.status!=="active"||campaign.starts_at>new Date().toISOString().replace("T"," ").slice(0,19)||campaign.ends_at<new Date().toISOString().replace("T"," ").slice(0,19))return fail("Кампания сейчас неактивна",404);
+     if(eventType==="click"){
+       const impression=await env.DB.prepare("SELECT id FROM appnest_growth_events WHERE campaign_id=? AND user_id=? AND event_type='impression' AND event_day=date('now')").bind(campaignId,userId).first();
+       if(!impression)return fail("Переход можно учитывать только после показа кампании",409);
+     }
     const inserted=await env.DB.prepare("INSERT OR IGNORE INTO appnest_growth_events(campaign_id,user_id,event_type) VALUES(?,?,?)").bind(campaignId,userId,eventType).run();
     if(inserted.meta?.changes)await env.DB.prepare("UPDATE appnest_growth_campaigns SET "+(eventType==="impression"?"impressions=impressions+1":"clicks=clicks+1")+" WHERE id=?").bind(campaignId).run();
     return json({success:true,recorded:!!inserted.meta?.changes});
@@ -2192,6 +2196,11 @@ async function handle(request, env) {
     if (path.startsWith("/admin/ads/") && method === "PATCH") {
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1) return fail("Некорректная кампания");
+       if(Object.keys(b).length===1&&b.finish===true){
+         const changed=await env.DB.prepare("UPDATE appnest_ad_campaigns SET active=0,ends_at=datetime('now') WHERE id=? AND ends_at>datetime('now')").bind(id).run();
+         if(!changed.meta?.changes)return fail("Кампания уже завершена или не найдена",409);
+         await audit(env,userId,"ad.finish",String(id));return json({success:true,finished:true});
+       }
       if(Object.keys(b).length===1&&typeof b.active==="boolean"){
         const changed=await env.DB.prepare("UPDATE appnest_ad_campaigns SET active=? WHERE id=?").bind(b.active?1:0,id).run();
         if(!changed.meta?.changes) return fail("Рекламная кампания не найдена",404);

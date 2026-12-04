@@ -2427,13 +2427,6 @@
     setLanguage(event.target.value);
   });
 
-  $("#themeToggle")?.addEventListener("click", () => {
-    setTimeout(() => {
-      const theme = document.body.dataset.theme === "dark" ? "dark" : "light";
-      request("/me", { method: "PATCH", body: JSON.stringify({ theme }) })
-        .catch(error => { if(error.status !== 401) console.warn("APPNEST theme preference:", error.message); });
-    }, 0);
-  });
 
   document.addEventListener("submit", event => {
     if (event.target.id === "addAppForm") {

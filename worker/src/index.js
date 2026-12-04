@@ -2618,7 +2618,7 @@ async function handle(request, env) {
     }
     if(path.startsWith("/admin/users/")&&path.endsWith("/role")&&method==="PATCH"){
       const id=path.split("/")[3],body=await readJson(request),role=clean(body.role,20);
-      if(!/^(?:\\d{1,20}|(?:guest|web)_[0-9a-f-]{36})$/.test(id)||!["admin","user"].includes(role))return fail("Укажите пользователя и роль admin/user");
+      if(!/^(?:\d{1,20}|(?:guest|web)_[0-9a-f-]{36})$/.test(id)||!["admin","user"].includes(role))return fail("Укажите пользователя и роль admin/user");
       const target=await env.DB.prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(id).first();
       if(!target)return fail("Пользователь не найден",404);
       const envAdmins=(env.ADMIN_IDS||"").split(",").map(value=>value.trim()).filter(Boolean);

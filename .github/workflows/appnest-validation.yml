@@ -18,6 +18,7 @@ jobs:
       - name: Update and audit Worker dependencies
         working-directory: worker
         run: |
+          npm audit --json > /tmp/appnest-npm-audit.json || true
           npm audit fix --package-lock-only --ignore-scripts
           npm ci --ignore-scripts
           node - <<'NODE'

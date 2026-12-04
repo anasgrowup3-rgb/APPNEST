@@ -27,7 +27,7 @@ class MockDB {
     };
   }
 }
-const env = () => ({ DB: new MockDB(), FILES: { get: async () => null, list: async () => ({ objects: [], truncated: false }) }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://appnest-ekd.pages.dev", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
+const env = () => ({ DB: new MockDB(), FILES: { get: async () => null, list: async () => ({ objects: [], truncated: false }) }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://mini.example", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
 function signedInitData(userId = 42, ageSeconds = 0) {
   const authDate = Math.floor(Date.now() / 1000) - ageSeconds;
   const params = new URLSearchParams({
@@ -156,13 +156,13 @@ test("bearer session authenticates when cross-site cookies are unavailable", asy
 test("cross-origin state-changing requests are rejected", async () => {
   const denied=await call("/auth/guest",{method:"POST",body:{},headers:{Origin:"https://attacker.example"}});
   assert.equal(denied.status,403);
-  const allowed=await call("/auth/guest",{method:"POST",body:{terms_accepted:true},headers:{Origin:"https://appnest-ekd.pages.dev"}});
+  const allowed=await call("/auth/guest",{method:"POST",body:{terms_accepted:true},headers:{Origin:"https://mini.example"}});
   assert.equal(allowed.status,201);
 });
-test("canonical APPNEST web origin is allowed for credentialed sessions", async () => {
-  const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://appnest-ekd.pages.dev" } });
+test("configured APPNEST web origin is allowed for credentialed sessions", async () => {
+  const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://mini.example" } });
   assert.equal(response.status, 204);
-  assert.equal(response.headers.get("access-control-allow-origin"), "https://appnest-ekd.pages.dev");
+  assert.equal(response.headers.get("access-control-allow-origin"), "https://mini.example");
   assert.equal(response.headers.get("access-control-allow-credentials"), "true");
 });
 test("standalone registration rejects weak passwords before creating an account", async () => {

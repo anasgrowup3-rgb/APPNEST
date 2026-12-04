@@ -2819,6 +2819,17 @@ async function queueTonPayoutForRequest(env,requestId){
   if(!request||request.status!=="approved"||!wallet||settings?.enabled!==1||settings.network!==runtimeNetwork||wallet.network!==runtimeNetwork||!/^[1-9][0-9]{0,17}$/.test(rate)||Number(request.amount_stars)<Number(settings.min_payout_stars||100))return {queued:false,reason:"TON payout configuration or verified wallet is incomplete"};
   const treasury=await getTonTreasuryStatus(env,runtimeNetwork);
   if(!treasury.configured||!treasury.deployed)return {queued:false,reason:treasury.error||"TON treasury wallet is not deployed"};
+  const existingItems=await env.DB.prepare("SELECT COUNT(*) count FROM appnest_creator_payout_items WHERE payout_request_id=?").bind(requestId).first();
+  if(!Number(existingItems?.count||0)){
+    const [courses,apps]=await Promise.all([
+      env.DB.prepare("SELECT id,creator_net_stars amount FROM appnest_course_creator_ledger WHERE creator_id=? AND payout_status='requested' AND creator_net_stars>0").bind(String(request.creator_id)).all(),
+      env.DB.prepare("SELECT p.id,p.developer_net_stars amount FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.payout_status='requested' AND p.refunded_at IS NULL AND p.developer_net_stars>0").bind(String(request.creator_id)).all()
+    ]);
+    const backfill=[];
+    for(const row of courses.results||[])backfill.push(env.DB.prepare("INSERT OR IGNORE INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,'course',?,?)").bind(requestId,row.id,Number(row.amount)));
+    for(const row of apps.results||[])backfill.push(env.DB.prepare("INSERT OR IGNORE INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,'app',?,?)").bind(requestId,row.id,Number(row.amount)));
+    if(backfill.length)await env.DB.batch(backfill);
+  }
   const amountNano=(BigInt(request.amount_stars)*BigInt(rate)).toString();
   await env.DB.prepare("INSERT OR IGNORE INTO appnest_ton_payouts(payout_request_id,creator_id,wallet_address,network,amount_stars,rate_nano_per_star,amount_nano,status,idempotency_key) VALUES(?,?,?,?,?,?,?,'queued',?)")
     .bind(requestId,String(request.creator_id),wallet.wallet_address,runtimeNetwork,Number(request.amount_stars),rate,amountNano,"creator-payout-"+requestId).run();

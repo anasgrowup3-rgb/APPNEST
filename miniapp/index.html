@@ -256,6 +256,23 @@
           <p>Публикуй приложения, управляй ценами и смотри статистику.</p>
           <button type="button" class="primary-button full-button" id="developerAddAppButton">＋ Опубликовать приложение</button>
           <div id="developerAppsList" class="developer-request-list" aria-live="polite">Загрузка твоих приложений…</div>
+          <h4>Мои курсы</h4>
+          <div id="developerCoursesList" class="developer-request-list" aria-live="polite">Загружаем твои курсы…</div>
+          <form id="developerCourseForm">
+            <h4>Опубликовать курс</h4>
+            <label>Название<input name="title" maxlength="140" required></label>
+            <label>Краткое описание<input name="summary" maxlength="300" required></label>
+            <label>Полное описание<textarea name="description" maxlength="5000" required></textarea></label>
+            <label>Категория<input name="category" maxlength="60" value="general"></label>
+            <label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label>
+            <label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label>
+            <label>Цена в Telegram Stars (0 — бесплатно)<input name="price_stars" type="number" min="0" max="100000" value="0" required></label>
+            <label>Обложка (HTTPS)<input name="cover_url" type="url"></label>
+            <label>Telegram-канал (необязательно)<input name="telegram_channel_id" maxlength="120" placeholder="@my_course_channel"></label>
+            <label class="setting-row"><input name="channel_access_enabled" type="checkbox"> Выдавать персональное приглашение в канал после подтверждённой оплаты</label>
+            <label class="setting-row"><input name="terms_accepted" type="checkbox" required> Я владею правами на курс, его материалы и согласен с правилами публикации APPNEST.</label>
+            <button class="primary-button full-button" type="submit">Создать черновик курса</button>
+          </form>
           <form id="developerPromotionForm">
             <label>Моё приложение<select name="app_id" id="developerAppSelect" required><option value="">Загрузка…</option></select></label>
             <label>Место размещения<select name="placement"><option value="featured">Главная подборка — $10 / 7 дней или $30 / 30 дней</option><option value="category_top">Топ категории — $5 / 7 дней или $15 / 30 дней</option></select></label>
@@ -359,6 +376,10 @@
           <h1>Курсы<span>.</span></h1>
           <p>Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.</p>
         </div>
+        <div class="course-filters">
+          <input id="courseSearch" type="search" placeholder="Найти курс по названию или описанию..." aria-label="Поиск курсов">
+          <select id="courseSort" aria-label="Сортировка курсов"><option value="new">Сначала новые</option><option value="price">Сначала бесплатные</option><option value="popular">Популярные</option></select>
+        </div>
         <div id="courseList" class="developer-request-list" aria-live="polite"><p>Загружаем курсы…</p></div>
       </section>
 
@@ -372,6 +393,8 @@
         <div class="app-list" id="downloadHistory"></div>
         <h2>Покупки приложений</h2>
         <div id="appPurchaseHistory" class="developer-request-list" aria-live="polite">Загрузка покупок…</div>
+        <h2>Покупки курсов</h2>
+        <div id="coursePurchaseHistory" class="developer-request-list" aria-live="polite">Загрузка покупок курсов…</div>
         <div class="empty-state" id="historyEmpty">
           <span class="empty-icon">↓</span>
           <h3>История пока пуста</h3>
@@ -464,6 +487,10 @@
 
         <div class="admin-panel" id="adminPanel-feedback" hidden>
           <div id="adminFeedbackList"></div>
+          <h3>Жалобы на приложения и курсы</h3>
+          <div id="adminContentReportsList" class="developer-request-list" aria-live="polite">Загрузка жалоб…</div>
+          <h3>Заявки авторов на выплаты</h3>
+          <div id="adminCreatorPayoutsList" class="developer-request-list" aria-live="polite">Загрузка заявок…</div>
         </div>
 
         <div class="admin-panel" id="adminPanel-stats" hidden>

@@ -224,9 +224,10 @@ async function notifyUser(env, userId, kind, title, message, referenceType = "",
     .bind(uid,kind,clean(title,120),clean(message,2000),refType,refId,dedupe).run();
 }
 async function createCourseInvite(env, enrollmentId, userId) {
-  const row=await env.DB.prepare("SELECT e.id,e.user_id,c.id course_id,c.title,c.telegram_channel_id,c.channel_access_enabled FROM appnest_course_enrollments e JOIN appnest_courses c ON c.id=e.course_id WHERE e.id=? AND e.user_id=? AND e.status='active' AND e.payment_status='paid'").bind(enrollmentId,String(userId)).first();
+  const row=await env.DB.prepare("SELECT e.id,e.user_id,e.invite_url,e.invite_expires_at,c.id course_id,c.title,c.telegram_channel_id,c.channel_access_enabled FROM appnest_course_enrollments e JOIN appnest_courses c ON c.id=e.course_id WHERE e.id=? AND e.user_id=? AND e.status='active' AND e.payment_status='paid'").bind(enrollmentId,String(userId)).first();
   if(!row)return {success:false,error:"Доступ к курсу не подтверждён"};
   if(Number(row.channel_access_enabled)!==1||!row.telegram_channel_id)return {success:true,required:false};
+  if(row.invite_url&&row.invite_expires_at&&Date.parse(String(row.invite_expires_at).replace(" ","T")+"Z")>Date.now())return {success:true,required:true,invite_url:row.invite_url,invite_expires_at:row.invite_expires_at};
   if(!env.BOT_TOKEN){await env.DB.prepare("UPDATE appnest_course_enrollments SET invite_error='Telegram bot is not configured' WHERE id=?").bind(enrollmentId).run();return {success:false,error:"Бот Telegram не настроен"};}
   const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/createChatInviteLink",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:row.telegram_channel_id,member_limit:1,expire_date:Math.floor(Date.now()/1000)+86400,name:("APPNEST course "+row.course_id+" user "+String(userId)).slice(0,32)})});
   const data=await response.json().catch(()=>({}));
@@ -1226,7 +1227,7 @@ async function handle(request, env) {
     if(!sets.length)return fail("Нет изменений для сохранения");
     sets.push("status='draft'","review_status='pending'");
     values.push(id,String(userId));
-    await env.DB.prepare("UPDATE appnest_courses SET "+sets.join(",")+",created_at=created_at WHERE id=? AND created_by=?").bind(...values).run();
+    await env.DB.prepare("UPDATE appnest_courses SET "+sets.join(",")+",updated_at=datetime('now') WHERE id=? AND created_by=?").bind(...values).run();
     await audit(env,userId,"course.creator.update",String(id));
     return json({success:true,status:"draft",review_status:"pending"});
   }
@@ -1237,7 +1238,7 @@ async function handle(request, env) {
   if(path==="/courses"&&method==="GET"){
     const language=clean(url.searchParams.get("language"),2);
     const category=clean(url.searchParams.get("category"),60);
-    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.review_status,c.created_by,c.channel_access_enabled,c.created_at,(SELECT COALESCE(NULLIF(u.first_name,''),NULLIF(u.username,''),'Автор') FROM users u WHERE u.telegram_id=c.created_by LIMIT 1) author_name,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,
+    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.review_status,c.created_by,c.channel_access_enabled,c.created_at,(SELECT COALESCE(NULLIF(u.first_name,''),NULLIF(u.username,''),'Автор') FROM users u WHERE u.telegram_id=c.created_by LIMIT 1) author_name,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,(SELECT COUNT(*) FROM appnest_course_enrollments ce WHERE ce.course_id=c.id AND ce.status='active' AND ce.payment_status='paid') enrolled_count,
       e.status enrollment_status,e.payment_status,
       CASE WHEN (c.price_stars=0 AND c.price_usd=0) OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
       FROM appnest_courses c LEFT JOIN appnest_course_enrollments e ON e.course_id=c.id AND e.user_id=?

@@ -1000,20 +1000,28 @@ async function handle(request, env) {
       ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note,status) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM appnest_creator_payout_requests WHERE creator_id=? AND status IN ('pending','approved'))").bind(String(userId),amount,note,automatic?"approved":"pending",String(userId)).run();
     }catch{return fail("У тебя уже есть активная заявка на выплату. Дождись её обработки.",409);}
     if(!ins.meta?.changes)return fail("У тебя уже есть активная заявка на выплату. Дождись её обработки.",409);
-    const requestId=Number(ins.meta.last_row_id),statements=[];
-    for(const row of courseItems){
-      statements.push(env.DB.prepare("INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,'course',?,?)").bind(requestId,row.id,Number(row.amount)));
-      statements.push(env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='requested' WHERE id=? AND creator_id=? AND payout_status='pending'").bind(row.id,String(userId)));
-    }
-    for(const row of appItems){
-      statements.push(env.DB.prepare("INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,'app',?,?)").bind(requestId,row.id,Number(row.amount)));
-      statements.push(env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='requested' WHERE id=? AND payout_status='pending'").bind(row.id));
-    }
-    if(statements.length)await env.DB.batch(statements);
-    if(automatic){
-      const amountNano=(BigInt(amount)*BigInt(rate)).toString();
-      await env.DB.prepare("INSERT INTO appnest_ton_payouts(payout_request_id,creator_id,wallet_address,network,amount_stars,rate_nano_per_star,amount_nano,status,idempotency_key) VALUES(?,?,?,?,?,?,?,'queued',?)")
-        .bind(requestId,String(userId),wallet.wallet_address,network,amount,rate,amountNano,"creator-payout-"+requestId).run();
+    const requestId=Number(ins.meta.last_row_id);
+    try{
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) SELECT ?,'course',id,creator_net_stars FROM appnest_course_creator_ledger WHERE creator_id=? AND payout_status='pending' AND created_at<=datetime('now','-'||?||' days') AND creator_net_stars>0").bind(requestId,String(userId),holdDays),
+        env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='requested' WHERE creator_id=? AND payout_status='pending' AND created_at<=datetime('now','-'||?||' days') AND creator_net_stars>0").bind(String(userId),holdDays),
+        env.DB.prepare("INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) SELECT ?,'app',p.id,p.developer_net_stars FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL AND p.payout_status='pending' AND p.paid_at<=datetime('now','-'||?||' days') AND p.developer_net_stars>0").bind(requestId,String(userId),holdDays),
+        env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='requested' WHERE id IN (SELECT p.id FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid' AND p.refunded_at IS NULL AND p.payout_status='pending' AND p.paid_at<=datetime('now','-'||?||' days') AND p.developer_net_stars>0)").bind(String(userId),holdDays)
+      ]);
+      const reserved=await env.DB.prepare("SELECT COALESCE(SUM(amount_stars),0) amount FROM appnest_creator_payout_items WHERE payout_request_id=?").bind(requestId).first();
+      if(Number(reserved?.amount||0)!==amount)throw new Error("Creator balance changed while the payout was being reserved");
+      if(automatic){
+        const amountNano=(BigInt(amount)*BigInt(rate)).toString();
+        await env.DB.prepare("INSERT INTO appnest_ton_payouts(payout_request_id,creator_id,wallet_address,network,amount_stars,rate_nano_per_star,amount_nano,status,idempotency_key) VALUES(?,?,?,?,?,?,?,'queued',?)")
+          .bind(requestId,String(userId),wallet.wallet_address,network,amount,rate,amountNano,"creator-payout-"+requestId).run();
+      }
+    }catch(error){
+      await env.DB.batch([
+        env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='pending' WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='course') AND payout_status='requested'").bind(requestId),
+        env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='pending' WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='app') AND payout_status='requested'").bind(requestId),
+        env.DB.prepare("DELETE FROM appnest_creator_payout_requests WHERE id=?").bind(requestId)
+      ]);
+      return fail("Не удалось безопасно зарезервировать начисления. Обнови баланс и попробуй снова.",409);
     }
     await audit(env,userId,"creator.payout.request",String(requestId),String(amount)+" XTR; "+(automatic?"TON queued":"manual review"));
     return json({success:true,id:requestId,amount_stars:amount,status:automatic?"approved":"pending",automatic,network:automatic?network:null,message:automatic?"Заявка зарезервирована. Перевод TON будет отправлен автоматически после проверки очереди.":"Заявка создана. Для автоматических выплат подключи подтверждённый TON-кошелёк и дождись включения тестовой выплаты администратором."},201);
@@ -2293,21 +2301,29 @@ async function handle(request, env) {
       if(b.status==="paid"&&!/^[A-Za-z0-9._:/-]{6,120}$/.test(paymentReference))return fail("Нельзя отметить выплату завершённой без внешнего ID/квитанции перевода (минимум 6 символов).",400);
       const tonPayout=await env.DB.prepare("SELECT status FROM appnest_ton_payouts WHERE payout_request_id=?").bind(id).first();
       if(b.status==="paid"&&tonPayout&&tonPayout.status!=="confirmed")return fail("TON-перевод ещё не подтверждён в блокчейне. Нельзя закрыть заявку вручную.",409);
+      if(b.status==="rejected"&&tonPayout&&["processing","broadcast","confirmed","manual_review"].includes(tonPayout.status))return fail("Перевод уже отправляется или его результат неизвестен. Сначала проверь транзакцию в блокчейне; отклонять такую заявку нельзя.",409);
       const moderatorNote=clean(b.note,800);
       const storedNote=b.status==="paid"?"Внешняя выплата подтверждена, reference: "+paymentReference+(moderatorNote?" | "+moderatorNote:""):moderatorNote;
       const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),storedNote,b.status,id).run();
       if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
-      if(b.status==="paid"){
-        await env.DB.batch([
-          env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='course') AND payout_status='requested'").bind(id),
-          env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='paid' WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='app') AND payout_status='requested'").bind(id)
-        ]);
-      }else if(b.status==="rejected"){
-        await env.DB.batch([
-          env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='pending' WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='course') AND payout_status='requested'").bind(id),
-          env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='pending' WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='app') AND payout_status='requested'").bind(id),
-          env.DB.prepare("UPDATE appnest_ton_payouts SET status='failed',last_error='Creator payout request rejected by admin',updated_at=datetime('now') WHERE payout_request_id=? AND status='queued'").bind(id)
-        ]);
+      if(b.status==="paid"||b.status==="rejected"){
+        const itemCount=await env.DB.prepare("SELECT COUNT(*) count FROM appnest_creator_payout_items WHERE payout_request_id=?").bind(id).first();
+        const hasItems=Number(itemCount?.count||0)>0;
+        if(hasItems){
+          await env.DB.batch([
+            env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='course') AND payout_status='requested'").bind(b.status==="paid"?"paid":"pending",b.status,id),
+            env.DB.prepare("UPDATE appnest_app_purchases SET payout_status=? WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='app') AND payout_status='requested'").bind(b.status==="paid"?"paid":"pending",id)
+          ]);
+        }else{
+          const creator=await env.DB.prepare("SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?").bind(id).first();
+          if(creator){
+            await env.DB.batch([
+              env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END WHERE creator_id=? AND payout_status='requested'").bind(b.status==="paid"?"paid":"pending",b.status,String(creator.creator_id)),
+              env.DB.prepare("UPDATE appnest_app_purchases SET payout_status=? WHERE app_id IN (SELECT id FROM appnest_apps WHERE created_by=?) AND payout_status='requested'").bind(b.status==="paid"?"paid":"pending",String(creator.creator_id))
+            ]);
+          }
+        }
+        if(b.status==="rejected")await env.DB.prepare("UPDATE appnest_ton_payouts SET status='failed',last_error='Creator payout request rejected by admin',updated_at=datetime('now') WHERE payout_request_id=? AND status='queued'").bind(id).run();
       }
       if(b.status==="approved"){
         const queued=await queueTonPayoutForRequest(env,id);
@@ -2830,6 +2846,8 @@ async function queueTonPayoutForRequest(env,requestId){
     for(const row of apps.results||[])backfill.push(env.DB.prepare("INSERT OR IGNORE INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,'app',?,?)").bind(requestId,row.id,Number(row.amount)));
     if(backfill.length)await env.DB.batch(backfill);
   }
+  const reserved=await env.DB.prepare("SELECT COALESCE(SUM(amount_stars),0) amount FROM appnest_creator_payout_items WHERE payout_request_id=?").bind(requestId).first();
+  if(Number(reserved?.amount||0)!==Number(request.amount_stars))return {queued:false,reason:"Reserved source earnings do not match the payout request amount"};
   const amountNano=(BigInt(request.amount_stars)*BigInt(rate)).toString();
   await env.DB.prepare("INSERT OR IGNORE INTO appnest_ton_payouts(payout_request_id,creator_id,wallet_address,network,amount_stars,rate_nano_per_star,amount_nano,status,idempotency_key) VALUES(?,?,?,?,?,?,?,'queued',?)")
     .bind(requestId,String(request.creator_id),wallet.wallet_address,runtimeNetwork,Number(request.amount_stars),rate,amountNano,"creator-payout-"+requestId).run();

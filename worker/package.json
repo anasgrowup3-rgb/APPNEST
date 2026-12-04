@@ -10,6 +10,15 @@
     "test:integration": "node test/real-integration.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.171.0"
+  },
+  "dependencies": {
+    "@ton/crypto": "3.3.0",
+    "@ton/ton": "16.3.0",
+    "buffer": "6.0.3",
+    "@ton/core": "0.63.1"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
   }
 }

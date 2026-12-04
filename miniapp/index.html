@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b10">
+  <meta name="theme-color" content="#171820">
   <meta name="description" content="APPNEST — каталог приложений для Android, iPhone и Web">
-  <meta name="appnest-api-base" content="https://appnest-api.anas-grow-up-3.workers.dev/api">
+  <meta name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api">
   <title>APPNEST — Apps, made simple</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./style.css?v=appnest-v11-studio">
-  <link rel="stylesheet" href="./admin.css?v=appnest-admin-v6-empty-states">
+  <link rel="stylesheet" href="./style.css?v=appnest-soft3d-2">
+  <link rel="stylesheet" href="./admin.css?v=appnest-admin-section-hub-v1">
+  <link rel="stylesheet" href="./design-system.css?v=appnest-soft3d-4">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="./script.js?v=appnest-v17-admin-tabs-channel" defer></script>
+  <script src="https://unpkg.com/@tonconnect/ui@6.2.1/dist/tonconnect-ui.min.js"></script>
+  <script src="./script.js?v=appnest-v32-admin-workspace-hub" defer></script>
 </head>
 
 <body>
@@ -58,9 +60,7 @@
             <p class="welcome-subtitle" id="welcomeSubtitle">Приложения, которые делают каждый день удобнее.</p>
             <div class="hero-actions"><button class="hero-primary" data-page="catalog">Исследовать каталог <span>↗</span></button><span class="hero-note">DISCOVER · SAVE · DOWNLOAD</span></div>
           </div>
-          <div class="hero-orb" aria-hidden="true">
-            <div class="orb-inner"></div><span class="orb-core">A<span>.</span></span>
-          </div>
+          <div class="hero-object" aria-hidden="true"><span class="hero-object-core">A</span><span class="hero-object-dot"></span></div>
         </div>
 
         <div class="home-proof"><span><i>01</i> Ищи новое</span><span><i>02</i> Сохраняй лучшее</span><span><i>03</i> Скачивай удобно</span></div>
@@ -72,18 +72,11 @@
             <p>Открой подборку инструментов для работы, отдыха и повседневных задач.</p>
             <button class="featured-link" type="button" data-page="catalog">Смотреть приложения <span>↗</span></button>
           </div>
-          <div class="featured-art" aria-hidden="true">
-            <div class="featured-ring ring-one"></div>
-            <div class="featured-ring ring-two"></div>
-            <div class="featured-tile tile-back">✦</div>
-            <div class="featured-tile tile-front"><span>A</span><i>.</i></div>
-            <span class="featured-spark spark-one">✧</span>
-            <span class="featured-spark spark-two">✦</span>
-          </div>
+          <div class="featured-object" aria-hidden="true"><span class="featured-object-ring"></span><span class="featured-object-core">A.</span></div>
         </section>
 
         <form class="search-box" id="homeSearchForm">
-          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
           <input id="homeSearch" type="search" placeholder="Найти приложение..." autocomplete="off">
           <button type="submit" aria-label="Искать">Найти</button>
         </form>
@@ -98,19 +91,19 @@
 
         <div class="category-grid" id="categoryGrid">
           <button class="category-card" data-category="productivity">
-            <span class="category-icon purple">✦</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></span>
             <span>Продуктивность</span>
           </button>
           <button class="category-card" data-category="games">
-            <span class="category-icon orange">◈</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 5v8l-8 5-8-5V8zM4 8l8 5 8-5M12 13v8"/></svg></span>
             <span>Игры</span>
           </button>
           <button class="category-card" data-category="tools">
-            <span class="category-icon blue">⌘</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></span>
             <span>Инструменты</span>
           </button>
           <button class="category-card" data-category="other">
-            <span class="category-icon green">◇</span>
+            <span class="category-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 12 12 21 3 12z"/></svg></span>
             <span>Другое</span>
           </button>
         </div>
@@ -163,7 +156,7 @@
         </div>
 
         <form class="search-box catalog-search" id="catalogSearchForm">
-          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
           <input id="catalogSearch" type="search" placeholder="Название или описание...">
         </form>
 
@@ -195,7 +188,7 @@
 
         <button class="load-more-button" id="loadMoreButton" hidden>Загрузить ещё</button>
         <div class="empty-state" id="catalogEmpty" hidden>
-          <span class="empty-icon">⌕</span>
+          <span class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg></span>
           <h3>Ничего не найдено</h3>
           <p>Попробуй изменить запрос или категорию.</p>
         </div>
@@ -210,7 +203,7 @@
         </div>
         <div class="app-list" id="favoriteApps"></div>
         <div class="empty-state" id="favoritesEmpty">
-          <span class="empty-icon">♡</span>
+          <span class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11A4.8 4.8 0 0 1 12 6.4a4.8 4.8 0 0 1 8.8 2.4Z"/></svg></span>
           <h3>Пока здесь пусто</h3>
           <p>Добавляй приложения в избранное, чтобы быстро находить их.</p>
           <button class="primary-button" data-page="catalog">Открыть каталог</button>
@@ -250,10 +243,39 @@
         <section class="settings-section developer-workspace" id="developerWorkspace" hidden>
           <span class="eyebrow">FOR APP CREATORS</span>
           <h3>Инструменты разработчика</h3>
-          <p>Продвигай опубликованные приложения и смотри расширенную статистику.</p>
+          <p>Публикуй приложения, управляй ценами и смотри статистику.</p>
+          <button type="button" class="primary-button full-button" id="developerAddAppButton">＋ Опубликовать приложение</button>
+          <div id="developerAppsList" class="developer-request-list" aria-live="polite">Загрузка твоих приложений…</div>
+          <h4>Мои курсы</h4>
+          <div id="developerCoursesList" class="developer-request-list" aria-live="polite">Загружаем твои курсы…</div>
+          <section class="settings-section" id="developerTonPayoutSection">
+            <h4>TON-кошелёк для выплат</h4>
+            <p id="developerTonWalletStatus" aria-live="polite">Проверяем подключение TON-кошелька…</p>
+            <button type="button" class="secondary-button full-button" id="developerTonConnectButton">Подключить и подтвердить TON-кошелёк</button>
+            <small>APPNEST проверяет владение кошельком через одноразовую подпись TON Connect. Seed-фразу и приватный ключ вводить в APPNEST не нужно.</small>
+          </section>
+          <button type="button" class="secondary-button full-button" id="developerPayoutRequestButton">Запросить выплату начислений</button>
+          <small>Начисления в Stars конвертируются по курсу, установленному администратором. Реальный перевод TON возможен только при включённой и пополненной казне выплат.</small>
+          <h4>История TON-выплат</h4>
+          <div id="developerTonPayoutHistory" class="developer-request-list" aria-live="polite">История выплат появится после первой заявки.</div>
+          <form id="developerCourseForm">
+            <h4>Опубликовать курс</h4>
+            <label>Название<input name="title" maxlength="140" required></label>
+            <label>Краткое описание<input name="summary" maxlength="300" required></label>
+            <label>Полное описание<textarea name="description" maxlength="5000" required></textarea></label>
+            <label>Категория<input name="category" maxlength="60" value="general"></label>
+            <label>Уровень<select name="level"><option value="beginner">Начальный</option><option value="intermediate">Средний</option><option value="advanced">Продвинутый</option><option value="all">Любой</option></select></label>
+            <label>Язык<select name="language"><option value="ru">Русский</option><option value="tj">Тоҷикӣ</option><option value="en">English</option></select></label>
+            <label>Цена в Telegram Stars (0 — бесплатно)<input name="price_stars" type="number" min="0" max="10000" value="0" required></label>
+            <label>Обложка (HTTPS)<input name="cover_url" type="url"></label>
+            <label>Telegram-канал (необязательно)<input name="telegram_channel_id" maxlength="120" placeholder="@my_course_channel"></label>
+            <label class="setting-row"><input name="channel_access_enabled" type="checkbox"> Выдавать персональное приглашение в канал после подтверждённой оплаты</label>
+            <label class="setting-row"><input name="terms_accepted" type="checkbox" required> Я владею правами на курс, его материалы и согласен с правилами публикации APPNEST.</label>
+            <button class="primary-button full-button" type="submit">Создать черновик курса</button>
+          </form>
           <form id="developerPromotionForm">
             <label>Моё приложение<select name="app_id" id="developerAppSelect" required><option value="">Загрузка…</option></select></label>
-            <label>Место размещения<select name="placement"><option value="featured">Главная подборка — $10 / 7 дней или $30 / 30 дней</option><option value="category_top">Топ категории — $5 / 7 дней или $15 / 30 дней</option></select></label>
+            <label>Место размещения<select name="placement"><option value="featured" disabled>Главная подборка — загрузка тарифа…</option><option value="category_top" disabled>Топ категории — загрузка тарифа…</option></select></label>
             <label>Срок<select name="duration_days"><option value="7">7 дней</option><option value="30">30 дней</option></select></label>
             <button class="primary-button full-button">Отправить заявку на продвижение</button>
           </form>
@@ -283,6 +305,11 @@
           </section>
           <h3>Моя статистика</h3>
           <div id="developerAnalyticsSummary" class="developer-request-list" aria-live="polite">Загрузка статистики…</div>
+          <label class="analytics-period-control">Период расширенной аналитики
+            <select id="developerAnalyticsPeriod" aria-label="Период аналитики">
+              <option value="3">3 дня</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30" selected>30 дней</option><option value="60">60 дней</option>
+            </select>
+          </label>
           <button type="button" class="secondary-button full-button" id="developerAnalyticsButton">Открыть расширенную аналитику Pro</button>
           <div id="developerAnalyticsResults"></div>
           <hr>
@@ -354,6 +381,10 @@
           <h1>Курсы<span>.</span></h1>
           <p>Обучение для разработчиков и пользователей. Есть бесплатные и платные программы.</p>
         </div>
+        <div class="course-filters">
+          <input id="courseSearch" type="search" placeholder="Найти курс по названию или описанию..." aria-label="Поиск курсов">
+          <select id="courseSort" aria-label="Сортировка курсов"><option value="new">Сначала новые</option><option value="price">Сначала бесплатные</option><option value="popular">Популярные</option></select>
+        </div>
         <div id="courseList" class="developer-request-list" aria-live="polite"><p>Загружаем курсы…</p></div>
       </section>
 
@@ -365,11 +396,50 @@
           <h1>Загрузки<span>.</span></h1>
         </div>
         <div class="app-list" id="downloadHistory"></div>
+        <h2>Покупки приложений</h2>
+        <div id="appPurchaseHistory" class="developer-request-list" aria-live="polite">Загрузка покупок…</div>
+        <h2>Покупки курсов</h2>
+        <div id="coursePurchaseHistory" class="developer-request-list" aria-live="polite">Загрузка покупок курсов…</div>
         <div class="empty-state" id="historyEmpty">
-          <span class="empty-icon">↓</span>
+          <span class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 21h16"/></svg></span>
           <h3>История пока пуста</h3>
           <p>Здесь появятся приложения, которые ты скачивал.</p>
         </div>
+      </section>
+
+      <!-- DIGITAL GOODS TERMS -->
+      <section class="page" id="page-terms" data-page="terms">
+        <div class="page-heading">
+          <button class="back-button" data-page="profile">← Назад</button>
+          <span class="eyebrow">APPNEST · DIGITAL GOODS</span>
+          <h1>Условия продаж<span>.</span></h1>
+          <p>Правила покупки и публикации цифровых приложений.</p>
+        </div>
+        <article class="release-notes">
+          <h2>Русский</h2>
+          <h3>Покупки</h3>
+          <p>Цифровые приложения внутри APPNEST оплачиваются исключительно Telegram Stars (XTR). Нажатие кнопки или возврат из окна оплаты не подтверждает платёж. Доступ появляется только после получения и серверной проверки события successful_payment.</p>
+          <h3>Цена и комиссия</h3>
+          <p>Цена в Stars показывается до оплаты. APPNEST применяет комиссию, размер которой может изменяться в настройках платформы. Для каждой покупки фиксируются цена, комиссия и сумма разработчика; изменение будущей комиссии не меняет уже совершённые покупки.</p>
+          <h3>Разработчики и выплаты</h3>
+          <p>Разработчик подтверждает право распространять приложение и отвечает за его содержимое, описание, разрешения и соблюдение законодательства. Доход после комиссии отражается в финансовом журнале. Автоматическая выплата разработчику не обещается: начисления могут ожидать отдельной ручной обработки.</p>
+          <h3>Возвраты и поддержка</h3>
+          <p>Если возникла проблема с покупкой, открой Профиль → Обратная связь или отправь боту команду /paysupport. Укажи ID покупки, приложение и дату. Возврат проводится через Telegram Stars только после проверки обращения; после подтверждённого возврата доступ к платному приложению прекращается.</p>
+          <h3>Модерация</h3>
+          <p>Новые приложения и обновления могут проходить проверку. APPNEST может отклонить или приостановить приложение, нарушающее правила платформы или права третьих лиц.</p>
+        </article>
+        <article class="release-notes">
+          <h2>Тоҷикӣ</h2>
+          <p>Барномаҳои рақамӣ дар APPNEST танҳо бо Telegram Stars (XTR) пардохт мешаванд. Дастрасӣ танҳо пас аз гирифтани successful_payment ва санҷиши серверӣ дода мешавад.</p>
+          <p>Нарх ва комиссия пеш аз харид нишон дода мешаванд. Комиссияи оянда ба харидҳои қаблӣ таъсир намерасонад. Даромади таҳиягар пас аз комиссия сабт мешавад; пардохти автоматӣ кафолат дода намешавад.</p>
+          <p>Таҳиягар барои ҳуқуқи паҳнкунӣ ва муҳтавои барнома масъул аст. Барои мушкилоти харид ба Профил → Бозхӯрд ё фармони /paysupport муроҷиат кунед. Баргардонидани Stars пас аз санҷиш анҷом дода мешавад ва дастрасӣ қатъ мегардад.</p>
+        </article>
+        <article class="release-notes">
+          <h2>English</h2>
+          <p>Digital apps inside APPNEST are paid exclusively in Telegram Stars (XTR). Access is granted only after the server receives and verifies successful_payment; returning from the invoice screen is not proof of payment.</p>
+          <p>The price and platform commission are shown before checkout. Each purchase stores its price, fee and developer net amount. Future fee changes do not alter completed receipts. Developer earnings are recorded after the fee; automatic payouts are not promised and may require separate manual processing.</p>
+          <p>Developers are responsible for distribution rights and app content. For purchase issues, use Profile → Feedback or /paysupport. Refunds are reviewed and processed through Telegram Stars; confirmed refunds revoke app access.</p>
+        </article>
       </section>
 
       <!-- NOTIFICATIONS -->
@@ -381,7 +451,7 @@
         </div>
         <div class="notification-list" id="notificationList"></div>
         <div class="empty-state" id="notificationsEmpty">
-          <span class="empty-icon">♧</span>
+          <span class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></span>
           <h3>Пока нет уведомлений</h3>
           <p>Важные новости и обновления появятся здесь.</p>
         </div>
@@ -403,15 +473,19 @@
         </div>
 
         <div class="admin-stats-grid" id="adminStats">
-          <div class="stat-card"><strong id="adminAppsCount">—</strong><span>Приложения</span></div>
+          <div class="stat-card"><strong id="adminAppsCount">—</strong><span>Опубликованные приложения</span></div>
           <div class="stat-card"><strong id="adminUsersCount">—</strong><span>Пользователи</span></div>
+          <div class="stat-card"><strong id="adminCoursesCount">—</strong><span>Курсы</span></div>
+          <div class="stat-card"><strong id="adminPurchasesCount">—</strong><span>Покупки</span></div>
           <div class="stat-card"><strong id="adminDownloadsCount">—</strong><span>Скачивания</span></div>
-          <div class="stat-card"><strong id="adminVisitsCount">0</strong><span>Посещения</span></div>
+          <div class="stat-card"><strong id="adminVisitsCount">—</strong><span>Посещения</span></div>
+          <div class="stat-card"><strong id="adminActiveUsersCount">—</strong><span>Активные за 7 дней</span></div>
+          <div class="stat-card"><strong id="adminRevenueCount">—</strong><span>Выручка · Stars</span></div>
         </div>
 
         <div class="admin-tabs">
           <button type="button" class="admin-tab active" data-admin-tab="apps" aria-selected="true">Приложения</button>
-          <button type="button" class="admin-tab" data-admin-tab="feedback" aria-selected="false">Отзывы</button>
+          <button type="button" class="admin-tab" data-admin-tab="feedback" aria-selected="false">Обратная связь</button>
           <button type="button" class="admin-tab" data-admin-tab="stats" aria-selected="false">Статистика</button>
         </div>
 
@@ -422,10 +496,22 @@
 
         <div class="admin-panel" id="adminPanel-feedback" hidden>
           <div id="adminFeedbackList"></div>
+          <h3>Жалобы на приложения и курсы</h3>
+          <div id="adminContentReportsList" class="developer-request-list" aria-live="polite">Загрузка жалоб…</div>
+          <h3>Заявки авторов на выплаты</h3>
+          <div id="adminCreatorPayoutsList" class="developer-request-list" aria-live="polite">Загрузка заявок…</div>
+          <h3>Автоматические выплаты TON</h3>
+          <div id="adminTonPayoutConfig" class="developer-request-list" aria-live="polite">Загрузка настроек TON…</div>
+          <div id="adminTonPayoutsList" class="developer-request-list" aria-live="polite">Загрузка очереди TON…</div>
+          <h3>Проверка APK</h3>
+          <div id="adminSecurityReviewsList" class="developer-request-list" aria-live="polite">Загрузка статусов проверки…</div>
+          <small>«Не проверено» означает, что автоматический антивирусный анализ не выполнялся. Проверка архива APK не гарантирует отсутствие вредоносного кода.</small>
         </div>
 
         <div class="admin-panel" id="adminPanel-stats" hidden>
-          <div id="adminAnalytics"></div>
+          <div id="adminAnalytics" aria-live="polite">
+            <div class="admin-empty" role="status">Статистика загрузится здесь после проверки соединения с базой данных.</div>
+          </div>
         </div>
       </section>
 
@@ -434,19 +520,19 @@
     <!-- Bottom navigation -->
     <nav class="bottom-nav" id="bottomNav" aria-label="Основная навигация">
       <button class="nav-item active" data-page="home">
-        <span class="nav-icon">⌂</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg></span>
         <span>Главная</span>
       </button>
       <button class="nav-item" data-page="catalog">
-        <span class="nav-icon">◫</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="16" rx="1.5"/><rect x="14" y="4" width="6" height="7" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></span>
         <span>Каталог</span>
       </button>
       <button class="nav-item" data-page="favorites">
-        <span class="nav-icon">♡</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11A4.8 4.8 0 0 1 12 6.4a4.8 4.8 0 0 1 8.8 2.4Z"/></svg></span>
         <span>Избранное</span>
       </button>
       <button class="nav-item" data-page="profile">
-        <span class="nav-icon">◉</span>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg></span>
         <span>Профиль</span>
       </button>
     </nav>

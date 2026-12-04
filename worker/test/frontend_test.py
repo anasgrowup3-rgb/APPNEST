@@ -7,6 +7,7 @@ HTML = (ROOT / "miniapp" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "miniapp" / "script.js").read_text(encoding="utf-8")
 WORKER = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
 CSS = (ROOT / "miniapp" / "style.css").read_text(encoding="utf-8")
+DESIGN_CSS = (ROOT / "miniapp" / "design-system.css").read_text(encoding="utf-8")
 ADMIN_CSS = (ROOT / "miniapp" / "admin.css").read_text(encoding="utf-8")
 
 INTEGRATION = (ROOT / "worker" / "test" / "real-integration.mjs").read_text(encoding="utf-8")
@@ -135,6 +136,11 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('data.downloads_by_day', JS)
 
 
+    def test_analytics_distinguishes_empty_data_from_failed_api(self):
+        self.assertIn('const analyticsMetric = value => failures.analytics ? "—" : (Number(value) || 0);', JS)
+        self.assertIn('analyticsMetric(analyticsData.totals.visits_total)', JS)
+        self.assertIn('analyticsMetric(analyticsData.totals.downloads)', JS)
+
     def test_admin_dashboard_isolated_loads_and_retries_each_section(self):
         self.assertIn("Promise.allSettled(sectionRequests.map", JS)
         self.assertIn("data-admin-retry", JS)
@@ -143,11 +149,60 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("adminRetry", JS)
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
-        self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v17-admin-tabs-channel", HTML)
-        self.assertIn("style.css?v=appnest-v11-studio", HTML)
+        self.assertIn("./admin.css?v=appnest-admin-section-hub-v1", HTML)
+        self.assertIn("script.js?v=appnest-v32-admin-workspace-hub", HTML)
+        self.assertIn("developerTonConnectButton", HTML)
+        self.assertIn("developerTonPayoutHistory", HTML)
+        self.assertIn("TON_CONNECT_UI", JS)
+        self.assertIn("/developer/ton-wallet/verify", JS)
+        self.assertIn("style.css?v=appnest-soft3d-2", HTML)
+        self.assertIn("design-system.css?v=appnest-soft3d-4", HTML)
+        self.assertIn('name="theme-color" content="#171820"', HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)
+
+    def test_admin_workspace_is_a_compact_section_hub_with_back_navigation(self):
+        self.assertIn('const activeExtraTab = "";', JS)
+        self.assertIn('extra.classList.toggle("has-open-panel", Boolean(selected));', JS)
+        self.assertIn('back.dataset.extraBack = "1";', JS)
+        self.assertIn('← Все разделы', JS)
+        self.assertIn('root.classList.add("has-open-panel");', JS)
+        self.assertIn('#adminExtras.has-open-panel .admin-extra-tabs{display:none}', ADMIN_CSS)
+        self.assertIn('grid-template-columns:repeat(2,minmax(0,1fr))', ADMIN_CSS)
+        self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))', ADMIN_CSS)
+        self.assertIn('min-height:62px', ADMIN_CSS)
+
+    def test_single_fixed_brand_theme_has_no_user_theme_switch(self):
+        self.assertNotIn("themeToggle", HTML)
+        self.assertNotIn("themeToggle", JS)
+        self.assertNotIn("appnest-theme", JS)
+        self.assertNotIn("dataset.theme", JS)
+        self.assertIn("color-scheme:dark", DESIGN_CSS)
+        self.assertIn('--canvas:#171820', DESIGN_CSS)
+        self.assertIn('--brand:#6041a8', DESIGN_CSS)
+        self.assertIn('--brand-2:#8b6bd6', DESIGN_CSS)
+        self.assertIn('--brand-3:#a78bfa', DESIGN_CSS)
+        self.assertIn('--brand-4:#c4b5fd', DESIGN_CSS)
+
+    def test_telegram_navigation_uses_capture_phase_and_search_icon_is_accessible(self):
+        self.assertIn('event => {\n    const origin = event.target instanceof Element', JS)
+        self.assertIn('event.stopImmediatePropagation();', JS)
+        self.assertIn('document.addEventListener("click"', JS)
+        self.assertEqual(HTML.count('class="search-icon"'), 2)
+        self.assertIn('.search-box .search-icon', DESIGN_CSS)
+
+    def test_admin_tabs_are_handled_in_capture_phase_for_telegram_webviews(self):
+        self.assertIn('origin?.closest("[data-admin-tab]")', JS)
+        self.assertIn('origin?.closest("[data-extra-tab]")', JS)
+        self.assertIn('root.querySelectorAll(".admin-panel")', JS)
+        self.assertIn('root.querySelectorAll("[data-extra-panel]")', JS)
+        self.assertIn(">Обратная связь</button>", HTML)
+
+    def test_navigation_uses_collection_selector_helper(self):
+        self.assertIn('$$(".page").forEach', JS)
+        self.assertIn('$$("[data-pro-product]").forEach', JS)
+        self.assertIn('$$("#page-admin [data-admin-tab]").forEach', JS)
+        self.assertIn('$$("#page-admin .admin-panel").forEach', JS)
 
     def test_upload_completion_retry_keeps_http_status(self):
         self.assertIn('error.status = response.status', JS)
@@ -173,8 +228,9 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
                       "/telegram/payments-precheckout", "/telegram/payments-webhook"):
             self.assertIn(route, WORKER)
         self.assertIn("openInvoice", JS)
-        self.assertIn("successful_payment", (ROOT / "main.py").read_text(encoding="utf-8"))
-        self.assertIn("pre_checkout_query_handler", (ROOT / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("successful_payment", WORKER)
+        self.assertIn("pre_checkout_query", WORKER)
+        self.assertNotIn("bot.infinity_polling(", (ROOT / "main.py").read_text(encoding="utf-8"))
         self.assertIn("currency:\"XTR\"", WORKER)
         self.assertIn("refundStarPayment", WORKER)
 
@@ -189,8 +245,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("autopilotEnabled", JS)
         self.assertIn("Telegram Stars", JS)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_admin_ads_panel_lists_existing_campaigns_and_has_empty_state(self):
+        self.assertIn('data-extra-panel="ads"', JS)
+        self.assertIn("const campaignRows =", JS)
+        self.assertIn('<h3>Текущие кампании</h3><div class="admin-record-list">${campaignRows}</div>', JS)
+        self.assertIn("Рекламных кампаний пока нет.", JS)
+        for action in ("data-ad-toggle", "data-ad-edit", "data-ad-delete"):
+            self.assertIn(action, JS)
+
+    def test_preview_uses_isolated_integration_worker(self):
+        self.assertIn('name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api"', HTML)
+        self.assertNotIn("https://appnest-api.anas-grow-up-3.workers.dev/api", HTML + JS)
 
     def test_growth_system_admin_and_user_controls_are_wired(self):
         self.assertIn('data-extra-tab="growth"', JS)
@@ -201,3 +266,49 @@ if __name__ == "__main__":
         self.assertIn('/growth/recommendations', JS)
         self.assertIn('/growth/campaigns', WORKER)
         self.assertIn('permission_confirmed', WORKER)
+
+    def test_telegram_bot_urls_are_environment_configurable_without_production_fallback(self):
+        self.assertIn('function telegramWebhookUrl(env)', WORKER)
+        self.assertIn('function miniAppUrl(env)', WORKER)
+        self.assertIn('function apiBaseUrl(env)', WORKER)
+        self.assertIn('env.APP_ENV === "integration"', WORKER)
+        self.assertIn('appnest-integration-api.', WORKER)
+        self.assertIn('appnest-ekd.pages.dev', WORKER)
+        self.assertIn('const url = miniAppUrl(env)', WORKER)
+        self.assertIn('web_app: { url }', WORKER)
+        self.assertIn('return url ? { inline_keyboard:', WORKER)
+        self.assertIn('miniAppUrl(env)', WORKER)
+        self.assertNotIn("appnest-web.anas-grow-up-3.workers.dev", WORKER)
+        self.assertIn('integration runtime refuses production Telegram, Mini App and API URL fallbacks', (ROOT / "worker" / "test" / "worker.test.js").read_text(encoding="utf-8"))
+
+
+    def test_admin_requests_are_bounded_and_statistics_never_start_blank(self):
+        self.assertIn("const timeoutId = setTimeout", JS)
+        self.assertIn("APPNEST_REQUEST_TIMEOUT", JS)
+        self.assertIn("Загружаем реальные показатели из D1", JS)
+        self.assertIn('id="adminAnalytics" aria-live="polite"', HTML)
+        self.assertIn("Все доступные разделы загружены.", JS)
+
+
+    def test_every_admin_tab_has_a_matching_panel_and_prices_are_editable(self):
+        admin_tabs = set(re.findall(r'data-admin-tab="([^"]+)"', HTML))
+        admin_panels = set(re.findall(r'id="adminPanel-([^"]+)"', HTML))
+        self.assertEqual(admin_tabs, admin_panels)
+        workspace_tabs = set(re.findall(r'data-extra-tab="([a-z-]+)"', JS))
+        workspace_panels = set(re.findall(r'data-extra-panel=\\?"([a-z-]+)\\?"', JS))
+        self.assertEqual(workspace_tabs, workspace_panels)
+        self.assertIn('data-pro-product-form', JS)
+        self.assertIn('/admin/payments/products/', JS)
+        self.assertIn('name="price_stars"', JS)
+
+
+    def test_developer_promotion_prices_are_loaded_from_admin_managed_products(self):
+        self.assertIn('value="featured" disabled', HTML)
+        self.assertIn('value="category_top" disabled', HTML)
+        self.assertNotIn("$10 / 7 дней", HTML)
+        self.assertNotIn("$5 / 7 дней", HTML)
+        self.assertIn("promotions.prices?.[key]", JS)
+        self.assertIn("option.disabled=!price?.active", JS)
+
+if __name__ == "__main__":
+    unittest.main()

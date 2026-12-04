@@ -15,15 +15,139 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Worker runtime dependencies
+        working-directory: worker
+        run: npm ci --ignore-scripts
+      - name: Build Worker bundle without deploying
+        working-directory: worker
+        run: npx wrangler deploy --dry-run --config wrangler.integration.jsonc --outdir ../worker-dist
+      - name: Build production Worker bundle without deploying
+        working-directory: worker
+        run: npx wrangler deploy --dry-run --config wrangler.jsonc --outdir ../worker-dist-production
+      - name: Dependency security audit
+        working-directory: worker
+        run: npm audit --audit-level=high
       - name: Worker and Mini App syntax
         run: |
           node --check worker/src/index.js
           node --check miniapp/script.js
           node --check worker/test/real-integration.mjs
           python -m py_compile main.py
+      - name: Isolated integration Worker health
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request, urllib.error
+          url = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health"
+          request = urllib.request.Request(url, headers={"Origin": "https://feat-appnest-stable-api.appnest-ekd.pages.dev", "User-Agent": "APPNEST-Integration-Smoke/1.0"})
+          for attempt in range(10):
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      data = json.load(response)
+              except urllib.error.HTTPError as error:
+                  print(f"Integration Worker HTTP {error.code}: {error.read().decode(errors='replace')}")
+                  raise
+              if data.get("success") is True and data.get("status") == "online" and data.get("checks") == {"d1": True, "r2": True}:
+                  print("Integration Worker online; read-only D1 query and R2 list succeeded")
+                  break
+              if attempt == 9:
+                  raise SystemExit(f"Integration Worker health probes failed: {data}")
+              time.sleep(3)
+          PY
+      - name: Public Mini App API smoke tests
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          base = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api"
+          origin = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"
+          for route, key in (("/categories", "categories"), ("/apps", "apps")):
+              request = urllib.request.Request(
+                  base + route,
+                  headers={"Origin": origin, "User-Agent": "APPNEST-Public-API-Smoke/1.0"},
+              )
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  assert response.status == 200, (route, response.status)
+                  assert response.headers.get("Access-Control-Allow-Origin") == origin, route
+                  payload = json.load(response)
+              assert payload.get("success") is True, (route, payload)
+              assert isinstance(payload.get(key), list), (route, payload)
+              print(f"{route}: OK ({len(payload[key])} records)")
+          PY
       - name: Worker tests
         working-directory: worker
         run: npm test
       - name: D1 migration smoke test
         working-directory: worker
         run: python -m unittest discover -s test -p '*_test.py' -v
+      - name: Upload built Worker bundle for isolated integration deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: appnest-worker-bundle-${{ github.sha }}
+          path: worker-dist/
+          if-no-files-found: error
+          retention-days: 2
+      - name: Deploy Worker to isolated integration environment only
+        id: deploy_integration
+        if: github.ref == 'refs/heads/feat/appnest-stable-api'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f40bac20e33648ca225d23a214d7f07a
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN is required: refusing to report a green integration run while the isolated Worker is stale."
+            exit 1
+          fi
+          npx wrangler deploy --config wrangler.integration.jsonc
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: Verify isolated Worker after deployment
+        if: steps.deploy_integration.outputs.deployed == 'true'
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          url = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health"
+          request = urllib.request.Request(url, headers={"Origin": "https://feat-appnest-stable-api.appnest-ekd.pages.dev", "User-Agent": "APPNEST-Integration-Smoke/1.0"})
+          with urllib.request.urlopen(request, timeout=20) as response:
+              payload = json.load(response)
+          assert payload.get("success") is True and payload.get("status") == "online", payload
+          assert payload.get("checks") == {"d1": True, "r2": True}, payload
+          print("Isolated Worker deployed; D1 and R2 health checks passed.")
+          PY
+      - name: Deploy Worker to production
+        id: deploy_production
+        if: github.ref == 'refs/heads/main'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f40bac20e33648ca225d23a214d7f07a
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN is required; refusing to deploy production without authenticated access."
+            exit 1
+          fi
+          npx wrangler deploy --config wrangler.jsonc
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: Verify production Worker and bindings
+        if: steps.deploy_production.outputs.deployed == 'true'
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          base = "https://appnest-api.anas-grow-up-3.workers.dev/api"
+          origin = "https://appnest-ekd.pages.dev"
+          request = urllib.request.Request(
+              base + "/health",
+              headers={"Origin": origin, "User-Agent": "APPNEST-Production-Release-Smoke/1.0"},
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              payload = json.load(response)
+          assert payload.get("success") is True and payload.get("status") == "online", payload
+          assert payload.get("checks") == {"d1": True, "r2": True}, payload
+          for route, key in (("/categories", "categories"), ("/apps", "apps")):
+              req = urllib.request.Request(base + route, headers={"Origin": origin})
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  data = json.load(response)
+                  assert response.headers.get("Access-Control-Allow-Origin") == origin
+              assert data.get("success") is True and isinstance(data.get(key), list), data
+          print("Production Worker online; D1/R2 and public API smoke checks passed.")
+          PY

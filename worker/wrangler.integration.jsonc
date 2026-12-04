@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "appnest-integration-api",
+  "main": "src/index.js",
+  "account_id": "f40bac20e33648ca225d23a214d7f07a",
+  "compatibility_date": "2026-11-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "vars": {
+    "APP_ENV": "integration",
+    "ADMIN_IDS": "8335750192",
+    "ALLOWED_ORIGINS": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
+    "ALLOWED_ORIGIN": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
+    "MINI_APP_URL": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
+    "API_BASE_URL": "https://appnest-integration-api.anas-grow-up-3.workers.dev",
+    "TELEGRAM_WEBHOOK_URL": "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/telegram/webhook",
+    "TON_CONNECT_APP_URL": "https://feat-appnest-stable-api.appnest-ekd.pages.dev",
+    "TELEGRAM_AUTH_MAX_AGE": "86400"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "appnest-integration-db",
+      "database_id": "1c7ce4c2-8445-4849-b33c-facc66c00290"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "appnest-integration-files"
+    }
+  ]
+}

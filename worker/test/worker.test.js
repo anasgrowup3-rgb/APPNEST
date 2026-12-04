@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
-import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot } from "../src/index.js";
+import worker, { sha256Readable, cleanupExpired, mediaObject, buildPromotionMessage, runPromotionEngine, runAnalyticsAutopilot, validateApkArchive, telegramWebhookUrl, miniAppUrl, apiBaseUrl } from "../src/index.js";
 
 const TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS_ONLY";
 class MockDB {
@@ -9,9 +9,11 @@ class MockDB {
     return {
       bind: (...args) => ({
         first: async () => {
+          if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
           if (sql.includes("SELECT is_blocked")) return { is_blocked: 0 };
           if (sql.includes("SELECT count FROM appnest_rate_limits")) return { count: 1 };
           if (sql.includes("SELECT language FROM users")) return { language: "ru" };
+          if (sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")) return { id: 1 };
           if (sql.includes("FROM appnest_apps WHERE id=? AND status='published'")) return { id: 1, apk_key: "apk/test.apk" };
           if (sql.includes("COUNT(*)")) return { n: 0 };
           return null;
@@ -19,13 +21,13 @@ class MockDB {
         all: async () => ({ results: [] }),
         run: async () => ({ meta: { changes: 1, last_row_id: 1 } })
       }),
-      first: async () => null,
+      first: async () => sql.includes("SELECT 1 AS ok") ? { ok: 1 } : null,
       all: async () => ({ results: [] }),
       run: async () => ({ meta: { changes: 1, last_row_id: 1 } })
     };
   }
 }
-const env = () => ({ DB: new MockDB(), FILES: { get: async () => null }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://mini.example", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
+const env = () => ({ DB: new MockDB(), FILES: { get: async () => null, list: async () => ({ objects: [], truncated: false }) }, BOT_TOKEN: TOKEN, ADMIN_IDS: "42", ALLOWED_ORIGIN: "https://mini.example", TELEGRAM_SUBSCRIPTIONS_ENABLED: "true" });
 function signedInitData(userId = 42, ageSeconds = 0) {
   const authDate = Math.floor(Date.now() / 1000) - ageSeconds;
   const params = new URLSearchParams({
@@ -61,10 +63,30 @@ test("anonymous page visit endpoint validates and records a session visit", asyn
   assert.equal(rejected.status, 400);
 });
 
-test("health endpoint is available without Telegram session", async () => {
+test("TON Connect manifest and PNG icon are public and CORS-open", async () => {
+  const manifestResponse=await worker.fetch(new Request("https://api.example/api/ton-connect-manifest.json",{headers:{Origin:"https://wallet.example"}}),{ALLOWED_ORIGIN:"https://appnest-ekd.pages.dev"});
+  assert.equal(manifestResponse.status,200);
+  assert.equal(manifestResponse.headers.get("access-control-allow-origin"),"*");
+  assert.equal(manifestResponse.headers.get("access-control-allow-credentials"),null);
+  const manifest=await manifestResponse.json();
+  assert.equal(manifest.name,"APPNEST");
+  assert.equal(manifest.url,"https://appnest-ekd.pages.dev");
+  assert.match(manifest.iconUrl,/\/api\/ton-connect-icon\.png$/);
+  const iconResponse=await worker.fetch(new Request(manifest.iconUrl,{headers:{Origin:"https://wallet.example"}}),{});
+  assert.equal(iconResponse.status,200);
+  assert.equal(iconResponse.headers.get("access-control-allow-origin"),"*");
+  assert.match(iconResponse.headers.get("content-type"),/image\/png/);
+  const bytes=new Uint8Array(await iconResponse.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0,8)],[137,80,78,71,13,10,26,10]);
+});
+
+test("health endpoint performs read-only D1 and R2 binding probes without Telegram session", async () => {
   const response = await call("/health");
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).status, "online");
+  const body = await response.json();
+  assert.equal(body.success, true);
+  assert.equal(body.status, "online");
+  assert.deepEqual(body.checks, { d1: true, r2: true });
 });
 
 test("sponsor membership forwarder requires a fresh BOT_TOKEN HMAC signature", async () => {
@@ -82,7 +104,7 @@ test("sponsor membership forwarder requires a fresh BOT_TOKEN HMAC signature", a
 });
 
 test("guest access creates a server session without email or Telegram", async () => {
-  const response = await call("/auth/guest", { method: "POST", body: {} });
+  const response = await call("/auth/guest", { method: "POST", body: { terms_accepted: true } });
   assert.equal(response.status, 201);
   assert.match(response.headers.get("set-cookie") || "", /appnest_session=.*HttpOnly/);
   const data = await response.json();
@@ -90,6 +112,27 @@ test("guest access creates a server session without email or Telegram", async ()
   assert.equal(data.guest, true);
   assert.equal(data.is_admin, false);
   assert.match(data.session_token || "", /^[a-f0-9]{64}$/);
+});
+test("guest registration cannot bypass APPNEST legal and third-party safety consent", async () => {
+  const response=await call("/auth/guest",{method:"POST",body:{}});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/необходимо принять условия APPNEST/i);
+});
+test("Telegram auto-login blocks first-time users until legal consent is recorded", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>sql.includes("SELECT is_blocked FROM users WHERE telegram_id=?")
+    ? {bind:()=>({first:async()=>null})}
+    : original(sql);
+  const response=await call("/me",{initData:signedInitData(424242),environment});
+  assert.equal(response.status,428);
+});
+test("Telegram admin login requires consent for a user without an acceptance record", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>sql.includes("FROM appnest_user_legal_acceptances WHERE user_id=? AND terms_version=?")
+    ? {bind:()=>({first:async()=>null})}
+    : original(sql);
+  const response=await call("/auth/admin-telegram",{method:"POST",body:{},initData:signedInitData(42),environment});
+  assert.equal(response.status,428);
 });
 test("bearer session authenticates when cross-site cookies are unavailable", async () => {
   const token = "a".repeat(64);
@@ -113,13 +156,13 @@ test("bearer session authenticates when cross-site cookies are unavailable", asy
 test("cross-origin state-changing requests are rejected", async () => {
   const denied=await call("/auth/guest",{method:"POST",body:{},headers:{Origin:"https://attacker.example"}});
   assert.equal(denied.status,403);
-  const allowed=await call("/auth/guest",{method:"POST",body:{},headers:{Origin:"https://appnest-web.anas-grow-up-3.workers.dev"}});
+  const allowed=await call("/auth/guest",{method:"POST",body:{terms_accepted:true},headers:{Origin:"https://mini.example"}});
   assert.equal(allowed.status,201);
 });
-test("canonical APPNEST web origin is allowed for credentialed sessions", async () => {
-  const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://appnest-web.anas-grow-up-3.workers.dev" } });
+test("configured APPNEST web origin is allowed for credentialed sessions", async () => {
+  const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://mini.example" } });
   assert.equal(response.status, 204);
-  assert.equal(response.headers.get("access-control-allow-origin"), "https://appnest-web.anas-grow-up-3.workers.dev");
+  assert.equal(response.headers.get("access-control-allow-origin"), "https://mini.example");
   assert.equal(response.headers.get("access-control-allow-credentials"), "true");
 });
 test("standalone registration rejects weak passwords before creating an account", async () => {
@@ -234,6 +277,26 @@ test("user can persist one of the supported UI languages", async () => {
   assert.equal((await response.json()).language, "tj");
 });
 
+test("Telegram initData rejects duplicate signed fields and future timestamps", async () => {
+  const duplicated = signedInitData(42) + "&auth_date=" + Math.floor(Date.now()/1000);
+  assert.equal((await call("/me", { initData: duplicated })).status, 401);
+  assert.equal((await call("/me", { initData: signedInitData(42, -120) })).status, 401);
+});
+
+test("user can persist a validated theme without changing language", async () => {
+  const response = await call("/me", { method: "PATCH", initData: signedInitData(42), body: { theme: "dark" } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).theme, "dark");
+  const invalid = await call("/me", { method: "PATCH", initData: signedInitData(42), body: { theme: "purple" } });
+  assert.equal(invalid.status, 400);
+});
+
+test("user-specific notification read state is owner-scoped", async () => {
+  const response = await call("/notifications/5/read", { method: "POST", initData: signedInitData(42), body: {} });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).success, true);
+});
+
 test("CORS rejects an origin other than the configured Mini App", async () => {
   const response = await call("/health", { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
   assert.equal(response.status, 204);
@@ -345,7 +408,7 @@ test("scheduled cleanup aborts expired R2 multipart sessions and batches retenti
   };
   await cleanupExpired(customEnv);
   assert.equal(aborted,true);
-  assert.equal(batchCount,6);
+  assert.equal(batchCount,7);
 });
 
 test("published media lookup requires an exact referenced key and media namespace", async () => {
@@ -413,7 +476,7 @@ test("multipart image upload streams a part, completes, and attaches media using
               if (sql.includes("SELECT is_blocked")) return {is_blocked:0};
               if (sql.includes("SELECT count FROM appnest_rate_limits")) return {count:1};
               if (sql.includes("SELECT * FROM appnest_upload_sessions")) return session;
-              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code FROM appnest_apps")) return {id:5,version_code:1};
+              if (sql.includes("SELECT id FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by,status FROM appnest_apps") || sql.includes("SELECT id,version_code,created_by FROM appnest_apps") || sql.includes("SELECT id,created_by FROM appnest_apps")) return {id:5,version_code:1,created_by:"42",status:"published"};
               if (sql.includes("SELECT screenshots_json")) return {screenshots_json:"[]"};
               if (sql.includes("COALESCE(SUM(size_bytes)")) return {n:0};
               return null;
@@ -465,7 +528,7 @@ test("multipart image upload streams a part, completes, and attaches media using
     method:"PUT",initData:signedInitData(42),environment,rawBody:png,
     headers:{"Content-Length":String(png.length)}
   });
-  assert.equal(part.status,200);
+  assert.equal(part.status,200,await part.clone().text());
   assert.deepEqual(uploaded,png);
   const finish=await call("/admin/uploads/"+uploadId+"/complete",{
     method:"POST",initData:signedInitData(42),environment,body:{}
@@ -829,8 +892,31 @@ test("developer basic analytics are available without Developer Pro", async () =
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.success, true);
-  assert.deepEqual(data.totals, { all: 0, week: 0, month: 0 });
+  assert.deepEqual(data.totals, { all: 0, week: 0, month: 0, unique_users_7d: 0, unique_users_30d: 0 });
   assert.deepEqual(data.apps, []);
+});
+
+test("developer advanced analytics is Pro-gated and accepts only supported periods", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let proEnabled=false;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements"))
+      return{bind:()=>({first:async()=>proEnabled?{id:1}:null})};
+    return original(sql);
+  };
+  const denied=await call("/developer/analytics?days=7",{initData:signedInitData(7),environment});
+  assert.equal(denied.status,403);
+  proEnabled=true;
+  const invalid=await call("/developer/analytics?days=9",{initData:signedInitData(7),environment});
+  assert.equal(invalid.status,400);
+  const valid=await call("/developer/analytics?days=14",{initData:signedInitData(7),environment});
+  assert.equal(valid.status,200);
+  const data=await valid.json();
+  assert.equal(data.summary.period_days,14);
+  assert.equal(data.summary.unique_users,0);
+  assert.deepEqual(data.periods,[3,7,14,30,60]);
+  assert.ok(Array.isArray(data.categories));
+  assert.ok(Array.isArray(data.versions));
 });
 
 test("paid Stars course materials stay private until verified enrollment", async () => {
@@ -1076,7 +1162,8 @@ test("Stars pre-checkout accepts a matching pending course order only", async ()
   const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
   const response=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
   assert.equal(response.status,200);
-  assert.equal((await response.json()).ok,true);
+  const precheckoutResult=await response.json();
+  assert.equal(precheckoutResult.ok,true,JSON.stringify(precheckoutResult));
 });
 
 test("verified Telegram Stars payment automatically unlocks the paid course", async () => {
@@ -1086,6 +1173,8 @@ test("verified Telegram Stars payment automatically unlocks the paid course", as
     if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return {bind:()=>({first:async()=>null})};
     if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return {bind:()=>({first:async()=>null})};
     if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return {bind:()=>({first:async()=>({id:9,enrollment_id:4,course_id:12,user_id:"424242",amount_stars:40,status:"pending",telegram_charge_id:null})})};
+    if(sql.includes("SELECT commission_percent FROM appnest_course_monetization_settings"))return {first:async()=>({commission_percent:15})};
+    if(sql.includes("SELECT created_by FROM appnest_courses"))return {bind:()=>({first:async()=>({created_by:"course-creator"})})};
     return {bind:(...args)=>({first:async()=>null,all:async()=>({results:[]}),run:async()=>{writes.push({sql,args});return {meta:{changes:1,last_row_id:1}};}})};
   };
   const timestamp=String(Math.floor(Date.now()/1000));
@@ -1097,6 +1186,7 @@ test("verified Telegram Stars payment automatically unlocks the paid course", as
   assert.equal(result.course,true);
   assert.equal(result.activated,true);
   assert.ok(writes.some(x=>x.sql.includes("UPDATE appnest_course_enrollments SET status='active',payment_status='paid'")));
+  assert.ok(writes.some(x=>x.sql.includes("INSERT OR IGNORE INTO appnest_course_creator_ledger")));
 });
 
 test("Telegram user can activate the one-time APPNEST Pro trial", async () => {
@@ -1195,4 +1285,360 @@ test("authenticated users can release an unpaid Stars invoice after cancelling c
   const response=await call("/payments/cancel",{method:"POST",initData:signedInitData(424242),body:{}});
   assert.equal(response.status,200);
   assert.equal((await response.json()).cancelled,true);
+});
+
+test("paid APK download endpoints deny access until a server-confirmed purchase exists", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,apk_key,distribution_mode,price_stars FROM appnest_apps"))return{bind:()=>({first:async()=>({id:1,apk_key:"apk/private.apk",distribution_mode:"paid",price_stars:80})})};
+    if(sql.includes("FROM appnest_app_purchases"))return{bind:()=>({first:async()=>null,all:async()=>({results:[]}),run:async()=>({meta:{changes:0}})})};
+    return base(sql);
+  };
+  const ticket=await call("/apps/1/download-ticket",{method:"POST",initData:signedInitData(424242),body:{},environment});
+  assert.equal(ticket.status,402);
+  assert.equal((await ticket.json()).payment_required,true);
+  const direct=await call("/apps/1/download",{method:"POST",initData:signedInitData(424242),body:{},environment});
+  assert.equal(direct.status,402);
+});
+
+test("paid app Stars pre-checkout validates the exact buyer, XTR amount and pending invoice", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_pro_payments WHERE invoice_payload"))return{bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT id FROM appnest_app_purchases WHERE invoice_payload"))return{bind:(payload,user,amount)=>({first:async()=>payload==="appnest:app:1:unique"&&user==="424242"&&amount===80?{id:12}:null})};
+    return base(sql);
+  };
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({pre_checkout_query:{id:"app-q",from:{id:424242},invoice_payload:"appnest:app:1:unique",currency:"XTR",total_amount:80}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const response=await call("/telegram/payments-precheckout",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ok,true);
+});
+
+test("paid app successful_payment creates one entitlement receipt and ignores webhook retries", async () => {
+  const environment=env(),state={status:"pending",charge:null,seen:false};
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT update_id FROM appnest_payment_webhook_updates"))return state.seen?{update_id:126}:null;
+      if(sql.includes("SELECT id,user_id,amount_stars,status FROM appnest_pro_payments"))return null;
+      if(sql.includes("SELECT id,enrollment_id,course_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_course_payments"))return null;
+      if(sql.includes("SELECT id,app_id,user_id,amount_stars,platform_fee_stars,status,telegram_charge_id FROM appnest_app_purchases"))return{id:12,app_id:1,user_id:"424242",amount_stars:80,status:state.status,telegram_charge_id:state.charge};
+      return null;
+    },
+    run:async()=>{
+      if(sql.startsWith("UPDATE appnest_app_purchases SET status='paid'")){state.status="paid";state.charge=args[0];}
+      if(sql.startsWith("INSERT OR IGNORE INTO appnest_payment_webhook_updates"))state.seen=true;
+      return{meta:{changes:1,last_row_id:12}};
+    },
+    all:async()=>({results:[]})
+  })});
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const rawBody=JSON.stringify({update_id:126,message:{from:{id:424242},successful_payment:{invoice_payload:"appnest:app:1:unique",currency:"XTR",total_amount:80,telegram_payment_charge_id:"app-charge-1",provider_payment_charge_id:""}}});
+  const signature=createHmac("sha256",TOKEN).update(timestamp+"."+rawBody).digest("hex");
+  const first=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal(first.status,200);
+  assert.equal((await first.json()).app_purchase,true);
+  assert.equal(state.status,"paid");
+  const retry=await call("/telegram/payments-webhook",{method:"POST",rawBody,headers:{"X-Appnest-Timestamp":timestamp,"X-Appnest-Signature":signature},environment});
+  assert.equal((await retry.json()).duplicate,true);
+});
+
+test("APK archive validation requires a central-directory AndroidManifest.xml entry", async () => {
+  const makeArchive=name=>{
+    const fileName=new TextEncoder().encode(name),local=new Uint8Array(4),central=new Uint8Array(46+fileName.length),eocd=new Uint8Array(22);
+    new DataView(local.buffer).setUint32(0,0x04034b50,true);
+    const cd=new DataView(central.buffer);cd.setUint32(0,0x02014b50,true);cd.setUint16(28,fileName.length,true);central.set(fileName,46);
+    const end=new DataView(eocd.buffer);end.setUint32(0,0x06054b50,true);end.setUint16(8,1,true);end.setUint16(10,1,true);end.setUint32(12,central.length,true);end.setUint32(16,local.length,true);
+    const all=new Uint8Array(local.length+central.length+eocd.length);all.set(local);all.set(central,local.length);all.set(eocd,local.length+central.length);return all;
+  };
+  const validate=async bytes=>validateApkArchive({FILES:{get:async(_key,range)=>{const part=bytes.slice(range.range.offset,range.range.offset+range.range.length);return{arrayBuffer:async()=>part.buffer.slice(part.byteOffset,part.byteOffset+part.byteLength)};}}},"apk/test.apk",bytes.length);
+  assert.equal(await validate(makeArchive("AndroidManifest.xml")),true);
+  assert.equal(await validate(makeArchive("assets/data.bin")),false);
+});
+
+test("paid app invoice requires buyer terms and snapshots APPNEST commission", async () => {
+  const environment=env(),inserted=[];
+  environment.DB.prepare=sql=>({bind:(...args)=>({
+    first:async()=>{
+      if(sql.includes("SELECT is_blocked"))return{is_blocked:0};
+      if(sql.includes("SELECT language FROM users"))return{language:"ru"};
+      if(sql.includes("SELECT id,title,status,distribution_mode,price_stars,apk_key FROM appnest_apps"))return{id:1,title:"Paid app",status:"published",distribution_mode:"paid",price_stars:80,apk_key:"apk/private.apk"};
+      if(sql.includes("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled"))return{app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:1,fixed_fee_stars:3,paid_apps_enabled:1};
+      if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid'"))return null;
+      if(sql.includes("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='pending'"))return null;
+      if(sql.includes("SELECT count FROM appnest_rate_limits"))return{count:0};
+      return null;
+    },
+    run:async()=>{if(sql.includes("INSERT INTO appnest_app_purchases"))inserted.push(args);return{meta:{changes:1,last_row_id:55}};},
+    all:async()=>({results:[]})
+  }),first:async()=>sql.includes("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled")?{app_min_price_stars:50,app_commission_percent:15,fixed_fee_enabled:1,fixed_fee_stars:3,paid_apps_enabled:1}:null,run:async()=>({meta:{changes:1}})});
+  const originalFetch=globalThis.fetch;
+  let invoiceBody=null;
+  globalThis.fetch=async(url,options)=>{invoiceBody=JSON.parse(options.body);return new Response(JSON.stringify({ok:true,result:"https://t.me/$test-invoice"}),{status:200,headers:{"content-type":"application/json"}});};
+  try{
+    const denied=await call("/apps/1/purchase",{method:"POST",initData:signedInitData(424242),body:{},environment});
+    assert.equal(denied.status,400);
+    const created=await call("/apps/1/purchase",{method:"POST",initData:signedInitData(424242),body:{terms_accepted:true},environment});
+    assert.equal(created.status,200);
+    const result=await created.json();
+    assert.equal(result.invoice_url,"https://t.me/$test-invoice");
+    assert.equal(result.platform_fee_stars,15);
+    assert.equal(result.developer_net_stars,65);
+    assert.equal(inserted.length,1);
+    assert.equal(invoiceBody.currency,"XTR");
+    assert.equal(invoiceBody.provider_token,undefined);
+    assert.equal(invoiceBody.prices[0].amount,80);
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test("registration requires explicit APPNEST legal and third-party safety consent", async () => {
+  const response=await call("/auth/register",{method:"POST",body:{email:"consent@example.com",name:"Consent User",password:"correct-horse-battery"}});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/принять условия APPNEST/i);
+});
+
+test("developer course creation requires creator terms and stores a draft for moderation", async () => {
+  const environment=env(),writes=[];
+  const original=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>original(sql).bind(...args).first(),
+      all:async()=>original(sql).bind(...args).all(),
+      run:async()=>{if(sql.includes("INSERT INTO appnest_courses"))writes.push({sql,args});return{meta:{changes:1,last_row_id:77}};}
+    })
+  });
+  const denied=await call("/developer/courses",{method:"POST",initData:signedInitData(424242),body:{title:"Course",summary:"Summary",description:"Full course",terms_accepted:false},environment});
+  assert.equal(denied.status,400);
+  const created=await call("/developer/courses",{method:"POST",initData:signedInitData(424242),body:{title:"Course",summary:"Summary",description:"Full course",terms_accepted:true,price_stars:50,channel_access_enabled:false},environment});
+  assert.equal(created.status,201);
+  assert.equal((await created.json()).review_status,"pending");
+  assert.equal(writes.length,1);
+  assert.match(writes[0].sql,/review_status/);
+  assert.equal(writes[0].args[9],"424242");
+});
+
+test("paid course lessons hide non-preview content until server-side enrollment is active", async () => {
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>{
+        if(sql.includes("SELECT id,price_stars,price_usd,status,created_by FROM appnest_courses"))return{id:12,price_stars:40,price_usd:0,status:"published",created_by:"creator"};
+        if(sql.includes("SELECT id,status,payment_status FROM appnest_course_enrollments"))return null;
+        return base(sql).bind(...args).first();
+      },
+      all:async()=>{
+        if(sql.includes("SELECT id,title,description,content_url,sort_order,duration_minutes,is_preview FROM appnest_course_lessons"))return{results:[{id:1,title:"Preview",description:"Intro",content_url:"https://example.org/preview",sort_order:1,duration_minutes:5,is_preview:1},{id:2,title:"Paid lesson",description:"Private",content_url:"https://example.org/private",sort_order:2,duration_minutes:10,is_preview:0}]};
+        return base(sql).bind(...args).all();
+      },
+      run:async()=>base(sql).bind(...args).run()
+    })
+  });
+  const response=await call("/courses/12/lessons",{initData:signedInitData(424242),environment});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.has_access,false);
+  assert.equal(data.lessons[0].content_url,"https://example.org/preview");
+  assert.equal(data.lessons[1].content_url,"");
+});
+
+test("content report endpoint validates target and reason before recording", async () => {
+  const invalid=await call("/reports",{method:"POST",initData:signedInitData(424242),body:{target_type:"app",target_id:1,reason:""}});
+  assert.equal(invalid.status,400);
+  const environment=env(),base=environment.DB.prepare.bind(environment.DB);let inserted=0;
+  environment.DB.prepare=sql=>({
+    bind:(...args)=>({
+      first:async()=>sql.includes("SELECT id FROM appnest_apps WHERE id=? AND status='published'")?{id:1}:base(sql).bind(...args).first(),
+      run:async()=>{if(sql.includes("INSERT INTO appnest_content_reports"))inserted++;return{meta:{changes:1,last_row_id:8}};},
+      all:async()=>base(sql).bind(...args).all()
+    })
+  });
+  const accepted=await call("/reports",{method:"POST",initData:signedInitData(424242),body:{target_type:"app",target_id:1,reason:"malware",details:"Suspicious APK"},environment});
+  assert.equal(accepted.status,201);
+  assert.equal(inserted,1);
+});
+
+
+test("admin analytics period is restricted to supported ranges and reports the selected range", async () => {
+  const response=await call("/admin/analytics/overview?days=7",{initData:signedInitData(42)});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.period_days,7);
+  const fallback=await call("/admin/analytics/overview?days=13",{initData:signedInitData(42)});
+  assert.equal(fallback.status,200);
+  assert.equal((await fallback.json()).period_days,30);
+});
+
+test("admin can grant a database-backed administrator role and the action is audited", async () => {
+  const environment=env();
+  const original=environment.DB.prepare.bind(environment.DB);
+  let granted=0,audited=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT telegram_id FROM users WHERE telegram_id=?"))return{bind:()=>({first:async()=>({telegram_id:"7"})})};
+    if(sql.includes("INSERT OR IGNORE INTO appnest_admins(user_id)"))return{bind:()=>({run:async()=>{granted++;return{meta:{changes:1}};}})};
+    if(sql.includes("INSERT INTO appnest_admin_audit"))return{bind:()=>({run:async()=>{audited++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const response=await call("/admin/users/7/role",{method:"PATCH",initData:signedInitData(42),body:{role:"admin"},environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).role,"admin");
+  assert.equal(granted,1);
+  assert.equal(audited,1);
+});
+
+test("administrator role management rejects unauthenticated and non-admin callers", async () => {
+  assert.equal((await call("/admin/users/7/role",{method:"PATCH",body:{role:"admin"}})).status,401);
+  assert.equal((await call("/admin/users/7/role",{method:"PATCH",initData:signedInitData(7),body:{role:"admin"}})).status,403);
+});
+
+
+test("admin developer directory is protected and returns a real empty collection when no creators exist", async () => {
+  assert.equal((await call("/admin/developers")).status,401);
+  const response=await call("/admin/developers",{initData:signedInitData(42)});
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).developers,[]);
+});
+
+
+test("admin lesson management is protected and can create a validated course lesson", async () => {
+  assert.equal((await call("/admin/courses/1/lessons")).status,401);
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let inserted=0,audited=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_courses WHERE id=?"))return{bind:()=>({first:async()=>({id:1})})};
+    if(sql.includes("INSERT INTO appnest_course_lessons"))return{bind:()=>({run:async()=>{inserted++;return{meta:{changes:1,last_row_id:9}};}})};
+    if(sql.includes("INSERT INTO appnest_admin_audit"))return{bind:()=>({run:async()=>{audited++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const response=await call("/admin/courses/1/lessons",{method:"POST",initData:signedInitData(42),environment,body:{
+    title:"Первый урок",description:"Введение",content_url:"https://example.com/lesson",sort_order:1,duration_minutes:12,is_preview:true
+  }});
+  assert.equal(response.status,201);
+  assert.equal((await response.json()).id,9);
+  assert.equal(inserted,1);
+  assert.equal(audited,1);
+  const invalid=await call("/admin/courses/1/lessons",{method:"POST",initData:signedInitData(42),environment,body:{
+    title:"Небезопасный урок",content_url:"javascript:alert(1)",sort_order:1,duration_minutes:12
+  }});
+  assert.equal(invalid.status,400);
+});
+
+
+test("ad impressions are capped at three daily and click counts are idempotent per user/day", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let impressions=0,clicks=0,campaignImpressions=0,campaignClicks=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_ad_campaigns WHERE id=? AND active=1"))return{bind:()=>({first:async()=>({id:7})})};
+    if(sql.includes("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,impressions)"))return{bind:()=>({run:async()=>{if(impressions>=3)return{meta:{changes:0}};impressions++;return{meta:{changes:1}};}})};
+    if(sql.includes("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,clicks) SELECT"))return{bind:()=>({run:async()=>{if(clicks>=1||impressions===0)return{meta:{changes:0}};clicks++;return{meta:{changes:1}};}})};
+    if(sql.includes("UPDATE appnest_ad_campaigns SET impressions=impressions+1"))return{bind:()=>({run:async()=>{campaignImpressions++;return{meta:{changes:1}};}})};
+    if(sql.includes("UPDATE appnest_ad_campaigns SET clicks=clicks+1"))return{bind:()=>({run:async()=>{campaignClicks++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  for(let n=0;n<3;n++)assert.equal((await call("/ads/7/impression",{method:"POST",initData:signedInitData(7),environment})).status,200);
+  const limited=await call("/ads/7/impression",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await limited.json()).limited,true);
+  const firstClick=await call("/ads/7/click",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await firstClick.json()).recorded,true);
+  const duplicateClick=await call("/ads/7/click",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await duplicateClick.json()).recorded,false);
+  assert.equal(campaignImpressions,3);
+  assert.equal(campaignClicks,1);
+});
+
+test("growth campaign clicks require an impression and campaign editing validates HTTPS and dates", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let saved=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,status,starts_at,ends_at FROM appnest_growth_campaigns"))return{bind:()=>({first:async()=>({id:3,status:"active",starts_at:"2000-01-01 00:00:00",ends_at:"2999-01-01 00:00:00"})})};
+    if(sql.includes("SELECT id FROM appnest_growth_events WHERE campaign_id=?"))return{bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT * FROM appnest_growth_campaigns WHERE id=?"))return{bind:()=>({first:async()=>({id:3,title:"Old",message:"Old message",cta_label:"Open",target_url:"https://example.com",target_category:"",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-31 00:00:00",status:"draft",impressions:0,clicks:0})})};
+    if(sql.includes("UPDATE appnest_growth_campaigns SET title="))return{bind:()=>({run:async()=>{saved++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const noImpression=await call("/growth/events",{method:"POST",initData:signedInitData(7),environment,body:{campaign_id:3,event_type:"click"}});
+  assert.equal(noImpression.status,409);
+  const updated=await call("/admin/growth/campaigns/3",{method:"PATCH",initData:signedInitData(42),environment,body:{title:"Updated campaign",target_url:"https://example.com/new",starts_at:"2026-12-02 00:00:00",ends_at:"2026-12-20 00:00:00",status:"active"}});
+  assert.equal(updated.status,200);
+  assert.equal((await updated.json()).status,"active");
+  assert.equal(saved,1);
+  const invalid=await call("/admin/growth/campaigns/3",{method:"PATCH",initData:signedInitData(42),environment,body:{target_url:"http://unsafe.example"}});
+  assert.equal(invalid.status,400);
+});
+
+
+test("admin can finish an ad campaign and overview exposes real ad and Stars finance metrics", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let finished=0;
+  environment.DB.prepare=sql=>sql.includes("UPDATE appnest_ad_campaigns SET active=0,ends_at=datetime('now')")
+    ? {bind:()=>({run:async()=>{finished++;return{meta:{changes:1}};}})}
+    : original(sql);
+  const finish=await call("/admin/ads/7",{method:"PATCH",initData:signedInitData(42),environment,body:{finish:true}});
+  assert.equal(finish.status,200);
+  assert.equal((await finish.json()).finished,true);
+  assert.equal(finished,1);
+  const overview=await call("/admin/overview",{initData:signedInitData(42),environment});
+  assert.equal(overview.status,200);
+  const data=await overview.json();
+  assert.ok(data.ad_stats);
+  assert.ok(data.promotion_finance);
+  assert.equal(typeof data.ad_stats.ctr,"number");
+  assert.equal(typeof data.promotion_finance.net_stars,"number");
+});
+
+
+test("ad complaint submission is unique and administrators can moderate reports", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let created=0,updated=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_ad_campaigns WHERE id=?"))return{bind:()=>({first:async()=>({id:4})})};
+    if(sql.includes("INSERT INTO appnest_ad_reports"))return{bind:()=>({run:async()=>{created++;return{meta:{changes:1,last_row_id:12}};}})};
+    if(sql.includes("UPDATE appnest_ad_reports SET status="))return{bind:()=>({run:async()=>{updated++;return{meta:{changes:1}};}})};
+    if(sql.includes("FROM appnest_ad_reports r JOIN"))return{all:async()=>({results:[{id:12,ad_id:4,ad_title:"Test ad",reason:"Misleading",status:"open"}]})};
+    return original(sql);
+  };
+  const report=await call("/ads/4/report",{method:"POST",initData:signedInitData(7),environment,body:{reason:"Misleading",details:"The destination is unrelated"}});
+  assert.equal(report.status,201);
+  assert.equal((await report.json()).status,"open");
+  assert.equal(created,1);
+  const list=await call("/admin/ad-reports",{initData:signedInitData(42),environment});
+  assert.equal(list.status,200);
+  assert.equal((await list.json()).reports[0].id,12);
+  const moderate=await call("/admin/ad-reports/12",{method:"PATCH",initData:signedInitData(42),environment,body:{status:"resolved",note:"Reviewed"}});
+  assert.equal(moderate.status,200);
+  assert.equal(updated,1);
+});
+
+test("integration runtime refuses production Telegram, Mini App and API URL fallbacks", () => {
+  assert.equal(telegramWebhookUrl({ APP_ENV: "integration" }), "");
+  assert.equal(miniAppUrl({ APP_ENV: "integration" }), "");
+  assert.equal(apiBaseUrl({ APP_ENV: "integration" }), "");
+
+  assert.equal(
+    telegramWebhookUrl({
+      APP_ENV: "integration",
+      TELEGRAM_WEBHOOK_URL: "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook"
+    }),
+    ""
+  );
+  assert.equal(
+    miniAppUrl({ APP_ENV: "integration", MINI_APP_URL: "https://appnest-ekd.pages.dev" }),
+    ""
+  );
+  assert.equal(
+    apiBaseUrl({ APP_ENV: "integration", API_BASE_URL: "https://appnest-api.anas-grow-up-3.workers.dev" }),
+    ""
+  );
+
+  const preview = "https://feat-appnest-stable-api.appnest-ekd.pages.dev";
+  const api = "https://appnest-integration-api.anas-grow-up-3.workers.dev";
+  assert.equal(
+    telegramWebhookUrl({ APP_ENV: "integration", TELEGRAM_WEBHOOK_URL: api + "/api/telegram/webhook" }),
+    api + "/api/telegram/webhook"
+  );
+  assert.equal(miniAppUrl({ APP_ENV: "integration", MINI_APP_URL: preview }), preview);
+  assert.equal(apiBaseUrl({ APP_ENV: "integration", API_BASE_URL: api }), api);
+  assert.equal(telegramWebhookUrl({}), "https://appnest-api.anas-grow-up-3.workers.dev/api/telegram/webhook");
+  assert.equal(miniAppUrl({}), "https://appnest-ekd.pages.dev");
+  assert.equal(apiBaseUrl({}), "https://appnest-api.anas-grow-up-3.workers.dev");
 });

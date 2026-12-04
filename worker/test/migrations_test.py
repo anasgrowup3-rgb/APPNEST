@@ -25,7 +25,15 @@ EXPECTED_TABLES = {
     "appnest_payment_webhook_updates", "appnest_analytics_daily",
     "appnest_promotion_products", "appnest_promotion_payments",
     "appnest_course_payments", "appnest_autopilot_settings", "appnest_autopilot_recommendations",
-    "appnest_page_visits",
+    "appnest_page_visits", "appnest_app_reviews", "appnest_manual_promotions",
+    "appnest_app_price_history", "appnest_app_purchases", "appnest_monetization_settings",
+    "appnest_user_preferences", "appnest_user_notifications",
+    "appnest_course_lessons", "appnest_course_progress", "appnest_course_creator_ledger",
+    "appnest_content_reports", "appnest_ad_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
+    "appnest_creator_payout_requests", "appnest_course_monetization_settings",
+    "appnest_ton_payout_settings", "appnest_creator_ton_wallets", "appnest_ton_wallet_challenges",
+    "appnest_creator_payout_items", "appnest_ton_payouts", "appnest_platform_fee_ledger",
+    "appnest_creator_reward_reviews",
 }
 
 class MigrationSmokeTest(unittest.TestCase):
@@ -61,6 +69,10 @@ class MigrationSmokeTest(unittest.TestCase):
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )}
         self.assertEqual(EXPECTED_TABLES, tables)
+        download_columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_downloads)")}
+        ticket_columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_download_tokens)")}
+        self.assertIn("version_id", download_columns)
+        self.assertIn("version_id", ticket_columns)
         indexes = {row[0] for row in self.db.execute(
             "SELECT name FROM sqlite_master WHERE type='index'"
         )}
@@ -82,8 +94,120 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_autopilot_recommendations_status", "idx_appnest_promotion_payments_promotion",
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
-            "idx_page_visits_day", "idx_page_visits_page_day"
+            "idx_ton_wallet_challenge_expiry", "idx_creator_payout_items_request", "idx_creator_payout_items_source",
+            "idx_ton_payout_queue", "idx_platform_fee_ledger_created", "idx_ad_reports_queue",
+            "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status", "idx_user_notifications_inbox"
         } <= indexes)
+
+
+    def test_ton_payouts_are_disabled_by_default_and_source_earnings_can_be_reserved_again(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('ton-creator','TON Creator')")
+        settings = self.db.execute(
+            "SELECT enabled,network,rate_nano_per_star,min_payout_stars,hold_days FROM appnest_ton_payout_settings WHERE id=1"
+        ).fetchone()
+        self.assertEqual(settings, (0, "testnet", "0", 100, 7))
+        first = self.db.execute(
+            "INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('ton-creator',50)"
+        ).lastrowid
+        self.db.execute(
+            "INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,?,?,?)",
+            (first, "app", 42, 50)
+        )
+        self.db.execute("UPDATE appnest_creator_payout_requests SET status='rejected' WHERE id=?", (first,))
+        second = self.db.execute(
+            "INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('ton-creator',50)"
+        ).lastrowid
+        self.db.execute(
+            "INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id,amount_stars) VALUES(?,?,?,?)",
+            (second, "app", 42, 50)
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM appnest_creator_payout_items WHERE source_type='app' AND source_id=42").fetchone()[0],
+            2
+        )
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+
+    def test_ton_payout_migration_adds_fee_refund_state(self):
+        self.apply_all()
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(appnest_platform_fee_ledger)")}
+        self.assertTrue({"status", "refunded_at"} <= columns)
+
+    def test_platform_fee_ledger_tracks_stars_refunds(self):
+        self.apply_all()
+        self.db.execute("""INSERT INTO appnest_platform_fee_ledger(source_type,source_id,creator_id,gross_stars,platform_fee_stars)
+                           VALUES('app',7,'creator',100,15)""")
+        self.assertEqual(
+            self.db.execute("SELECT status,refunded_at FROM appnest_platform_fee_ledger WHERE source_type='app' AND source_id=7").fetchone(),
+            ("earned", None)
+        )
+        self.db.execute("UPDATE appnest_platform_fee_ledger SET status='refunded',refunded_at=datetime('now') WHERE source_type='app' AND source_id=7")
+        self.assertEqual(
+            self.db.execute("SELECT status,refunded_at IS NOT NULL FROM appnest_platform_fee_ledger WHERE source_type='app' AND source_id=7").fetchone(),
+            ("refunded", 1)
+        )
+
+    def test_stage5_user_preferences_notifications_and_foreign_keys(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('stage5-user','Stage 5')")
+        self.db.execute("INSERT INTO appnest_user_preferences(user_id,theme,telegram_blocked) VALUES('stage5-user','dark',1)")
+        self.db.execute("""INSERT INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
+                           VALUES('stage5-user','purchase','Purchase confirmed','App is ready','app','7','purchase:app:7:stage5-user')""")
+        preference = self.db.execute("SELECT theme,telegram_blocked FROM appnest_user_preferences WHERE user_id='stage5-user'").fetchone()
+        self.assertEqual(preference, ('dark', 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_user_preferences(user_id,theme) VALUES('stage5-user','purple')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_user_notifications(user_id,kind,title,message,reference_type,reference_id,dedupe_key)
+                               VALUES('stage5-user','purchase','Duplicate','Duplicate','app','7','purchase:app:7:stage5-user')""")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_catalog_reviews_and_manual_promotions_constraints(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('reviewer','Reviewer')")
+        self.db.execute("""INSERT INTO appnest_apps(title,description,category,apk_key,apk_sha256,status,created_by)
+                           VALUES('Catalog app','Description','tools','','','published','reviewer')""")
+        app_id = self.db.execute("SELECT id FROM appnest_apps").fetchone()[0]
+        self.db.execute("INSERT INTO appnest_app_reviews(app_id,user_id,rating,review_text) VALUES(?,?,5,'Great app')", (app_id, "reviewer"))
+        review = self.db.execute("SELECT rating,status FROM appnest_app_reviews WHERE app_id=? AND user_id='reviewer'", (app_id,)).fetchone()
+        self.assertEqual(review, (5, "pending"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_app_reviews(app_id,user_id,rating) VALUES(?,?,6)", (app_id, "reviewer"))
+        self.db.execute("""INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by)
+                           VALUES(?,'home_featured',100,'2026-12-01 00:00:00','2026-12-10 00:00:00','reviewer')""", (app_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_manual_promotions(app_id,placement,priority,starts_at,ends_at,created_by)
+                               VALUES(?,'top',100,'2026-12-10 00:00:00','2026-12-01 00:00:00','reviewer')""", (app_id,))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_paid_app_pricing_purchase_and_price_history_constraints(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('seller','Seller'),('buyer','Buyer')")
+        self.db.execute("""INSERT INTO appnest_apps(title,description,category,apk_key,apk_sha256,status,created_by,distribution_mode,price_stars)
+                           VALUES('Paid app','Description','tools','apk/key','abc','published','seller','paid',75)""")
+        app_id = self.db.execute("SELECT id FROM appnest_apps").fetchone()[0]
+        self.db.execute("""INSERT INTO appnest_app_price_history(app_id,changed_by,old_mode,old_price_stars,new_mode,new_price_stars)
+                           VALUES(?,'seller','free',0,'paid',75)""", (app_id,))
+        self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars)
+                           VALUES(?,'buyer','invoice-1',75)""", (app_id,))
+        self.db.execute("""UPDATE appnest_app_purchases SET status='paid',telegram_charge_id='charge-1',paid_at=datetime('now')
+                           WHERE invoice_payload='invoice-1' AND status='pending'""")
+        purchase = self.db.execute("SELECT status,amount_stars,currency,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone()
+        self.assertEqual(purchase, ('paid',75,'XTR','charge-1'))
+        self.assertEqual(self.db.execute("SELECT payout_status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone()[0], 'pending')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars)
+                               VALUES(?,'buyer-2','invoice-2',75)""", (app_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""INSERT INTO appnest_app_purchases(app_id,user_id,invoice_payload,amount_stars,telegram_charge_id,status)
+                               VALUES(?,'buyer','invoice-3',75,'charge-1','paid')""", (app_id,))
+        self.db.execute("""UPDATE appnest_apps SET distribution_mode='free',price_stars=0 WHERE id=?""", (app_id,))
+        # A later price change does not mutate the immutable receipt amount.
+        self.assertEqual(self.db.execute("SELECT amount_stars,status FROM appnest_app_purchases WHERE invoice_payload='invoice-1'").fetchone(), (75,'paid'))
+        settings = self.db.execute("SELECT app_min_price_stars,app_commission_percent,fixed_fee_enabled,fixed_fee_stars,paid_apps_enabled,free_apps_enabled FROM appnest_monetization_settings WHERE id=1").fetchone()
+        self.assertEqual(settings, (50,15,0,0,1,1))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_worker_compatibility_tables_and_default_categories(self):
         self.apply_all()
@@ -288,6 +412,39 @@ class MigrationSmokeTest(unittest.TestCase):
             self.db.execute("""INSERT INTO appnest_pro_payments(user_id,product_key,invoice_payload,amount_stars,duration_hours,telegram_charge_id)
                                VALUES('123','pro_day','appnest:order-2',15,24,'charge-1')""")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_stage6_course_lessons_progress_creator_ledger_reports_and_consent(self):
+        self.apply_all()
+        self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('creator','Creator'),('learner','Learner')")
+        course = self.db.execute("""
+            INSERT INTO appnest_courses(title,summary,description,language,price_usd,price_stars,content_url,status,created_by,telegram_channel_id,channel_access_enabled)
+            VALUES('Course','Summary','Description','ru',0,25,'https://example.org/course','published','creator','-100123',1)
+        """)
+        course_id = course.lastrowid
+        enrollment = self.db.execute("""
+            INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status)
+            VALUES(?, 'learner', 'active', 'paid')
+        """, (course_id,))
+        enrollment_id = enrollment.lastrowid
+        lesson = self.db.execute("""
+            INSERT INTO appnest_course_lessons(course_id,title,content_url,sort_order,is_preview)
+            VALUES(?, 'Lesson 1', 'https://example.org/lesson-1', 1, 1)
+        """, (course_id,))
+        self.db.execute("INSERT INTO appnest_course_progress(enrollment_id,lesson_id) VALUES(?,?)", (enrollment_id, lesson.lastrowid))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_course_progress WHERE enrollment_id=?", (enrollment_id,)).fetchone()[0], 1)
+        self.db.execute("INSERT INTO appnest_course_payments(enrollment_id,course_id,user_id,invoice_payload,amount_stars,status) VALUES(?,?,?,'stage6-course-invoice',25,'paid')", (enrollment_id,course_id,'learner'))
+        payment_id = self.db.execute("SELECT id FROM appnest_course_payments WHERE invoice_payload='stage6-course-invoice'").fetchone()[0]
+        self.db.execute("INSERT INTO appnest_course_creator_ledger(payment_id,course_id,creator_id,gross_stars,platform_fee_stars,creator_net_stars) VALUES(?,?,?,?,?,?)", (payment_id,course_id,'creator',25,4,21))
+        self.assertEqual(self.db.execute("SELECT creator_net_stars,payout_status FROM appnest_course_creator_ledger WHERE payment_id=?", (payment_id,)).fetchone(), (21,'pending'))
+        self.db.execute("INSERT INTO appnest_content_reports(reporter_id,target_type,target_id,reason,details) VALUES('learner','course',?,'malware','Suspicious download')", (course_id,))
+        self.db.execute("INSERT INTO appnest_user_legal_acceptances(user_id,terms_version) VALUES('learner','2026-12-04')")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM appnest_content_reports WHERE status='open'").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT terms_version FROM appnest_user_legal_acceptances WHERE user_id='learner'").fetchone()[0], '2026-12-04')
+        self.assertEqual(self.db.execute("SELECT commission_percent FROM appnest_course_monetization_settings WHERE id=1").fetchone()[0], 15)
+        self.db.execute("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('creator',10)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars) VALUES('creator',20)")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 if __name__ == "__main__":
     unittest.main()

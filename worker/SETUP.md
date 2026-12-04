@@ -192,3 +192,26 @@ The Mini App API endpoint is configured by the `meta[name="appnest-api-base"]` e
 - [ ] Obtain explicit release authorization before production deployment or merge. This PR must remain Draft/open until that authorization is given.
 
 The real integration script is intentionally destructive only to the extent that it creates test fixtures and R2 objects in its configured target. It does not automatically delete them. Never run it unless the target is positively verified as the isolated `appnest-integration-api`, `appnest-integration-db`, and `appnest-integration-files`.
+
+
+## TON creator payouts (Stage 6 — testnet first)
+
+The TON payout rail is implemented as an opt-in feature. It is disabled by default and does not send real funds until an operator explicitly configures Cloudflare secrets and enables the testnet setting in the admin panel.
+
+Required Worker variables/secrets (never commit them):
+- `TON_PAYOUT_ENABLED` — plain variable, set to `true` only after the treasury has been prepared.
+- `TON_PAYOUT_NETWORK` — `testnet` for initial verification. Mainnet additionally requires `TON_MAINNET_APPROVED=true`.
+- `TON_PAYOUT_MNEMONIC` — Cloudflare secret containing a dedicated 12/15/18/21/24-word treasury wallet mnemonic. Never use a personal wallet and never send the phrase in chat.
+- `TON_PAYOUT_TREASURY_ADDRESS` — the public address derived from that mnemonic using Wallet V4R2.
+- `TONCENTER_API_KEY` — Cloudflare secret for the corresponding TON Center API.
+- `TON_CONNECT_APP_URL` — public HTTPS origin of the deployed Mini App, for example the existing APPNEST Pages origin.
+- `TON_CONNECT_DOMAIN` — exact hostname used in the TON Connect manifest and proof. It must match the Mini App domain.
+- `TON_CONNECT_TWA_RETURN_URL` — canonical Telegram Mini App deep link (`https://t.me/<bot_username>/<app_short_name>`). TON Connect UI uses it to return from a wallet to the Mini App inside Telegram.
+
+The creator links a wallet using TON Connect and a server-issued single-use `ton_proof` challenge. The Worker serves a public manifest and a 180×180 PNG icon with wildcard CORS, as required by TON Connect wallet discovery. The Worker verifies a standard Wallet V1R1–V5R1 StateInit, derived address, extracted public key, domain, timestamp and Ed25519 signature before storing the wallet. Unsupported wallet contracts are rejected rather than trusting a client-supplied public key.
+
+Admin settings store a manual nanoTON-per-Star rate, minimum payout and refund hold period. The rate is locked into each payout; it is not fetched from an exchange and must be chosen deliberately. Platform fees from app and course sales are written to a separate fee ledger and marked reversed when the corresponding Telegram Stars purchase is refunded. Telegram Stars receipts remain the source of the creator's earnings and APPNEST's platform fee. APPNEST cannot split incoming Telegram Stars directly into creator TON wallets.
+
+Approved payouts are claimed once, signed by the dedicated treasury, broadcast to TON, and left in `broadcast` until an inbound recipient transaction with the unique `APPNEST-PAYOUT-<id>` memo is found. Unknown send outcomes move to `manual_review` and are never blindly retried. A transfer is not marked paid just because an RPC request returned successfully.
+
+Initial setup must remain on testnet. Fund and deploy the dedicated testnet wallet, confirm the derived address, configure the secrets above, set the network and rate in the admin panel, and run a real testnet transfer before considering mainnet. Do not enable mainnet until a separate owner approval and testnet acceptance.

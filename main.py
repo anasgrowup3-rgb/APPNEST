@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import json
 import hashlib
@@ -17,6 +18,14 @@ from telebot import types
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
+# The live APPNEST bot is hosted by the Cloudflare Worker webhook.
+# Running this legacy Python entrypoint would start a competing getUpdates poller.
+if __name__ == "__main__":
+    raise SystemExit(
+        "APPNEST Telegram bot runs on the Cloudflare Worker webhook. "
+        "Do not start the legacy Python long-polling process."
+    )
+
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 APPNEST_API_URL = os.getenv("APPNEST_API_URL", "https://appnest-api.anas-grow-up-3.workers.dev/api").rstrip("/")
@@ -25,6 +34,16 @@ if not TOKEN:
     raise ValueError("BOT_TOKEN не найден в .env")
 
 parsed_webapp_url = urlsplit(WEBAPP_URL)
+# Immutable deployment URLs expire from the release flow. Normalize legacy .env
+# values to the stable production Mini App domain.
+if (
+    parsed_webapp_url.scheme == "https"
+    and parsed_webapp_url.hostname
+    and re.fullmatch(r"[a-f0-9]{8}\.appnest-ekd\.pages\.dev", parsed_webapp_url.hostname, re.IGNORECASE)
+):
+    WEBAPP_URL = "https://appnest-ekd.pages.dev"
+    parsed_webapp_url = urlsplit(WEBAPP_URL)
+
 WEBAPP_READY = (
     parsed_webapp_url.scheme == "https"
     and bool(parsed_webapp_url.hostname)
@@ -403,7 +422,3 @@ def register_commands():
         print("Не удалось обновить меню команд Telegram:", type(error).__name__)
 
 
-if __name__ == "__main__":
-    register_commands()
-    print("APPNEST bot started.")
-    bot.infinity_polling(skip_pending=False, timeout=30, long_polling_timeout=30, allowed_updates=telebot.util.update_types)

@@ -106,9 +106,9 @@
         try {
           const challenge = await request("/developer/ton-wallet/challenge", { method: "POST", body: JSON.stringify({}) });
           activeTonChallengeId = challenge.challenge_id;
-          tonConnectUi.setConnectRequestParameters({ state: "ready", value: { tonProof: challenge.payload } });
-          if (typeof tonConnectUi.setConnectionNetwork === "function") tonConnectUi.setConnectionNetwork(challenge.network);
           if (tonConnectUi.connected) await tonConnectUi.disconnect();
+          if (typeof tonConnectUi.setConnectionNetwork === "function") tonConnectUi.setConnectionNetwork(challenge.network);
+          tonConnectUi.setConnectRequestParameters({ state: "ready", value: { tonProof: challenge.payload } });
           await tonConnectUi.openModal();
         } catch (error) {
           activeTonChallengeId = "";

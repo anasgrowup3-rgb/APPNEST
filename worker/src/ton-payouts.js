@@ -51,6 +51,11 @@ function decodeBase64(value, maxBytes = 4096) {
   if (!decoded.length || decoded.length > maxBytes) throw new Error("Invalid base64 data");
   return decoded;
 }
+function decodePublicKey(value) {
+  const text = String(value || "");
+  if (/^[a-f0-9]{64}$/i.test(text)) return Buffer.from(text, "hex");
+  return decodeBase64(text, 64);
+}
 function expectedDomain(env) {
   const configured = String(env.TON_CONNECT_DOMAIN || "").trim();
   if (configured) return configured.toLowerCase();
@@ -95,7 +100,7 @@ export async function verifyTonWalletProof(env, request, challenge) {
     const publicKey = data.loadBuffer(32);
     const derivedAddress = contractAddress(address.workChain, stateInit);
     if (!derivedAddress.equals(address)) return { ok: false, reason: "Wallet address does not match its StateInit" };
-    if (request.public_key && !equalBytes(decodeBase64(String(request.public_key), 64), publicKey)) {
+    if (request.public_key && !equalBytes(decodePublicKey(request.public_key), publicKey)) {
       return { ok: false, reason: "Wallet public key mismatch" };
     }
 

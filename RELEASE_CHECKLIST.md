@@ -105,11 +105,11 @@ Important: the current Stage 5 Worker source has not been deployed to `appnest-i
 - [x] Added APK security review queue records that explicitly report `not_scanned` when no antivirus scanner is configured.
 - [x] Added developer payout requests and admin review states; balances are not represented as automatic Telegram Stars transfers.
 - [x] Added Mini App course search/sort, author workspace, lesson/progress views, course purchase history, report form, admin complaint/payout/security review panels and success animation.
-- [ ] Latest GitHub Actions acceptance and migration smoke test must pass after the final Stage 6 changes.
-- [ ] Apply migration 0017 only to isolated integration D1 and run read-only schema/foreign-key checks.
+- [x] GitHub Actions run #810 passed after Stage 6 source changes: 98 Worker tests, 49 Python tests, Worker/Mini App syntax, isolated integration Worker health, public API smoke and D1 migration smoke.
+- [x] Applied `20261204_stage6_creator_courses_safety.sql` only to `appnest-integration-db`; 8 new tables present, migration ledger updated, `PRAGMA foreign_key_check` returned 0 rows, existing user count stayed at 2 and all new business tables remain empty.
 - [ ] Real Telegram Stars purchase/refund and private invite creation/revocation not yet verified.
 - [ ] Physical Android Telegram WebView/Chrome acceptance not yet verified.
 - [ ] Actual malware scanner integration is not configured; no antivirus guarantee may be made.
 - [ ] Automatic creator Stars transfer is not implemented; current payout flow is manual accounting/review only.
 
-Stage 6 is **implemented in source but not yet accepted**. Production Worker, D1/R2, Pages and `main` were not changed or deployed.
+Stage 6 is **implemented in source and automated checks passed, but not yet fully accepted**. Migration 20261204 is applied only to integration D1. The new Worker source has not been deployed even to the integration Worker. Production Worker, D1/R2, Pages and `main` were not changed or deployed.

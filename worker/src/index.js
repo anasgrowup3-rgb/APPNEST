@@ -910,7 +910,7 @@ async function handle(request, env) {
     if(!ticket) return fail("Ссылка истекла или уже использована",410);
     const consumed=await env.DB.prepare("UPDATE appnest_download_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at IS NULL AND expires_at>?").bind(tokenHash,Math.floor(Date.now()/1000)).run();
     if(!consumed.meta?.changes) return fail("Ссылка уже использована",410);
-    const app=await env.DB.prepare("SELECT id,apk_key,distribution_mode FROM appnest_apps WHERE id=? AND status='published'").bind(ticket.app_id).first();
+    const app=await env.DB.prepare("SELECT a.id,COALESCE(v.apk_key,a.apk_key) apk_key,a.distribution_mode FROM appnest_apps a LEFT JOIN appnest_app_versions v ON v.id=? AND v.app_id=a.id WHERE a.id=? AND a.status='published'").bind(ticket.version_id||null,ticket.app_id).first();
     if(!app) return fail("Приложение не найдено",404);
     if(app.distribution_mode==="paid"){const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(ticket.app_id,ticket.user_id).first();if(!owned)return fail("Покупка не подтверждена или доступ отозван",402);}
     const object=await env.FILES.get(app.apk_key);

@@ -26,6 +26,7 @@
     search: "",
     sort: "popular",
     pageNumber: 1,
+    adminAnalyticsDays: 30,
     loading: false
   };
 
@@ -1217,7 +1218,7 @@
       ["promotionSettings", "/admin/promotion/status"],
       ["promotionQueue", "/admin/promotion/queue"],
       ["growth", "/admin/growth/overview"],
-      ["analytics", "/admin/analytics/overview"],
+      ["analytics", "/admin/analytics/overview?days=" + ([7,30,90,365].includes(Number(state.adminAnalyticsDays)) ? Number(state.adminAnalyticsDays) : 30)],
       ["autopilot", "/admin/autopilot/settings"],
       ["recommendations", "/admin/autopilot/recommendations"],
       ["payments", "/admin/payments/overview"],
@@ -1282,8 +1283,12 @@
     const setText = (selector, value) => { const el = $(selector); if (el) el.textContent = value; };
     setText("#adminAppsCount", result.overview ? (data.apps_count ?? "0") : "—");
     setText("#adminUsersCount", result.overview ? (data.users_count ?? "0") : "—");
+    setText("#adminCoursesCount", result.overview ? (data.courses_count ?? "0") : "—");
+    setText("#adminPurchasesCount", result.overview ? (data.purchases_count ?? "0") : "—");
     setText("#adminDownloadsCount", result.overview ? (data.downloads_count ?? "0") : "—");
-    setText("#adminVisitsCount", analyticsMetric(analyticsData.totals.visits_total));
+    setText("#adminVisitsCount", failures.analytics ? "—" : analyticsMetric(analyticsData.totals.visits_total));
+    setText("#adminActiveUsersCount", result.overview ? (data.active_users_7d ?? "0") : "—");
+    setText("#adminRevenueCount", result.overview ? (data.stars_revenue ?? "0") : "—");
 
     const appsList = $("#adminAppsList");
     if (appsList) appsList.innerHTML = notice("overview") || (data.apps || []).map(app => `
@@ -1323,8 +1328,33 @@
     const planRows=(developerPlans.plans||[]).map(x=>`<article class="admin-data-row"><div><strong>${escapeHTML(x.first_name||x.user_id)} — ${x.plan_key==="pro_year"?"Developer Pro / год":"Developer Pro / месяц"}</strong><small>$${Number(x.price_usd||0).toFixed(2)} · ${escapeHTML(x.status)} · ${escapeHTML(x.payment_status)}</small></div><div class="admin-actions">${x.status==="pending"?`<button data-plan-action="${x.id}" data-status="rejected">Отклонить</button>`:""}${x.payment_status==="unpaid"&&x.status==="pending"?`<button data-plan-payment="${x.id}" data-payment="paid">Подтвердить оплату</button>`:""}</div></article>`).join("") || '<p class="admin-empty">Заявок Developer Pro пока нет.</p>';
     const auditRows = (audit.events || []).map(event => '<article class="admin-audit-row"><strong>' + escapeHTML(event.action) + '</strong><span>' + escapeHTML(event.target||"—") + '</span><small>' + escapeHTML(event.created_at||"") + ' · ID ' + escapeHTML(event.actor_id||"") + '</small></article>').join("") || '<p class="admin-empty">Журнал пока пуст.</p>';
     const analytics = $("#adminAnalytics");
-    if (analytics) analytics.innerHTML = notice("analytics") +
-      '<div class="admin-metric-grid"><p>Посещения: <strong>' + (analyticsMetric(analyticsData.totals.visits_total)) + '</strong></p><p>Уникальные посетители: <strong>' + (analyticsMetric(analyticsData.totals.visitors_total)) + '</strong></p><p>Посещения за 7 дней: <strong>' + (analyticsMetric(analyticsData.totals.visits_7d)) + '</strong></p><p>Посещения за 30 дней: <strong>' + (analyticsMetric(analyticsData.totals.visits_30d)) + '</strong></p><p>Пользователи: <strong>' + (analyticsMetric(analyticsData.totals.users)) + '</strong></p><p>Опубликовано: <strong>' + (analyticsMetric(analyticsData.totals.apps)) + '</strong></p><p>Скачивания: <strong>' + (analyticsMetric(analyticsData.totals.downloads)) + '</strong></p><p>За 7 дней: <strong>' + (analyticsMetric(analyticsData.totals.downloads_7d)) + '</strong></p><p>За 30 дней: <strong>' + (analyticsMetric(analyticsData.totals.downloads_30d)) + '</strong></p><p>Выручка: <strong>' + (analyticsMetric(analyticsData.totals.stars_revenue)) + ' ⭐</strong></p></div><h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_30d||0)+' скачиваний за 30 дней</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') + '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока никто не заходил или история ещё не накопилась. Здесь появятся страницы, посещения и уникальные посетители.</p>') + '<h3>Скачивания по дням</h3>' + ((analyticsData.daily||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.downloads||0)+' скачиваний · '+Number(d.new_users||0)+' новых пользователей</small></article>').join("") || '<p class="admin-empty">Пока нет ежедневных данных о скачиваниях.</p>') + '<h3>Посещения по дням</h3>' + ((analyticsData.visits_by_day||[]).map(d=>'<article class="admin-data-row"><strong>'+escapeHTML(d.day)+'</strong><small>'+Number(d.visits||0)+' посещений · '+Number(d.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">Пока нет истории посещений.</p>') + '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+    if (analytics) {
+      const visitRows = analyticsData.visits_by_day || [];
+      const maxVisits = Math.max(1, ...visitRows.map(row => Number(row.visits) || 0));
+      const visitChart = visitRows.length ? visitRows.map(row => {
+        const value = Math.max(0, Number(row.visits) || 0);
+        const width = Math.max(2, Math.round(value / maxVisits * 100));
+        return '<div class="admin-chart-row"><span>' + escapeHTML(row.day) + '</span><div class="admin-chart-track"><i style="width:' + width + '%"></i></div><strong>' + value + '</strong></div>';
+      }).join("") : '<p class="admin-empty">За выбранный период посещений пока нет.</p>';
+      analytics.innerHTML = notice("analytics") +
+        '<div class="admin-analytics-toolbar"><label for="adminAnalyticsPeriod">Период</label><select id="adminAnalyticsPeriod"><option value="7">7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option><option value="365">12 месяцев</option></select></div>' +
+        '<div class="admin-metric-grid"><p>Посещения: <strong>' + analyticsMetric(analyticsData.totals.visits_total) + '</strong></p><p>Уникальные посетители: <strong>' + analyticsMetric(analyticsData.totals.visitors_total) + '</strong></p><p>Посещения за 7 дней: <strong>' + analyticsMetric(analyticsData.totals.visits_7d) + '</strong></p><p>Посещения за 30 дней: <strong>' + analyticsMetric(analyticsData.totals.visits_30d) + '</strong></p><p>Пользователи: <strong>' + analyticsMetric(analyticsData.totals.users) + '</strong></p><p>Курсы: <strong>' + analyticsMetric(analyticsData.totals.courses) + '</strong></p><p>Покупки: <strong>' + analyticsMetric(analyticsData.totals.purchases) + '</strong></p><p>Скачивания: <strong>' + analyticsMetric(analyticsData.totals.downloads) + '</strong></p><p>Выручка: <strong>' + analyticsMetric(analyticsData.totals.stars_revenue) + ' ⭐</strong></p></div>' +
+        '<h3>Посещения по дням</h3><div class="admin-chart">' + visitChart + '</div>' +
+        '<h3>Популярные приложения</h3>' + ((analyticsData.top_apps||[]).map(a=>'<article class="admin-data-row"><strong>'+escapeHTML(a.title)+'</strong><small>'+Number(a.downloads_period||0)+' скачиваний за выбранный период</small></article>').join("") || '<p class="admin-empty">Пока нет скачиваний приложений.</p>') +
+        '<h3>Посещения по страницам</h3>' + ((analyticsData.top_pages||[]).map(p=>'<article class="admin-data-row"><strong>'+escapeHTML(p.page_key)+'</strong><small>'+Number(p.visits||0)+' посещений · '+Number(p.visitors||0)+' посетителей</small></article>').join("") || '<p class="admin-empty">За выбранный период страниц с посещениями нет.</p>') +
+        '<h3>Последние действия администратора</h3>' + (failures.audit ? notice("audit") : auditRows);
+      const periodSelect = $("#adminAnalyticsPeriod");
+      if (periodSelect) {
+        periodSelect.value = String(state.adminAnalyticsDays || 30);
+        if (!periodSelect.dataset.bound) {
+          periodSelect.dataset.bound = "1";
+          periodSelect.addEventListener("change", () => {
+            state.adminAnalyticsDays = Number(periodSelect.value);
+            loadAdmin().catch(error => toast(error.message || "Не удалось обновить аналитику"));
+          });
+        }
+      }
+    }
 
     let extra = $("#adminExtras");
     if (!extra) {

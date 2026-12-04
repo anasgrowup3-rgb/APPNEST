@@ -1,6 +1,8 @@
 import { verifyTonWalletProof, getTonTreasuryStatus, broadcastTonPayout, findTonPayoutReceipt } from "./ton-payouts.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_JSON = 64 * 1024;
+const TON_CONNECT_ICON_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAAB50lEQVR42u3asQ2AMAxFQS+RJjtkRZZjkWwCXSq6CAnji94C37oy0fqQHgsnEByCQ3AIDsEhOASH4BAcgkOCQ3AIDsEhOASH4BAcgkNwSHAIDlXFcX3+wQEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxw1MHx19On3gWHXXDYBQcccMABBxxwwAEHHHDAAYcjwuGIcDiiXXDYBQcccMABBxxwwAEHHHDAAYcjwuGIcDiiXXDYBYddcMABBxxwwAEHHHDAAQcccDgiHI5oFxx2wWEXHHDAAQccZR8ccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAYdvgr4JwgEHHHDAAQcccMABBxyOCIcjwuGIdsFhFxx2wQEHHHDAAQcccMABBxxwwOGIcDiiXXDYBYddcMABBxxwwAEHHHDAAQcccDgiHI4IhyPaBYddcMABBxxwwAEHHHDAAQcccDgiHI4IhyPaBYddcNgFBxxwwAEHHHDAAQcccGx3zFMrOOCAAw444IADDjjggAMOOOCAAw444IADDjjggAMOpQsOwSE4BIfgEByCQ3AIDsEhOCQ4BIfgEByCQ3AIDsEhOASHBIfgEBx6oxs5HkaXxABlWQAAAABJRU5ErkJggg==";
+
 const LEGAL_TERMS_VERSION = "2026-12-04";
 const encoder = new TextEncoder();
 
@@ -875,11 +877,16 @@ async function handle(request, env) {
     return json({success:true});
   }
 
+  if(path==="/ton-connect-icon.png"&&method==="GET"){
+    const bytes=Uint8Array.from(atob(TON_CONNECT_ICON_PNG_BASE64),character=>character.charCodeAt(0));
+    return new Response(bytes,{headers:{"content-type":"image/png","cache-control":"public,max-age=86400"}});
+  }
   if(path==="/ton-connect-manifest.json"&&method==="GET"){
     const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
     let validUrl="https://appnest-ekd.pages.dev";
     try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
-    return json({url:validUrl,name:"APPNEST",iconUrl:validUrl+"/appnest-icon.svg"});
+    const apiOrigin=new URL(request.url).origin;
+    return json({url:validUrl,name:"APPNEST",iconUrl:apiOrigin+"/api/ton-connect-icon.png"},200,{"cache-control":"public,max-age=3600"});
   }
   const authResponse=await authEndpoint(request,env,path,method);
   if(authResponse)return authResponse;
@@ -2965,7 +2972,13 @@ export default {
       const response = await handle(request,env);
       const headers = new Headers(response.headers);
       headers.delete("access-control-allow-origin");
-      for (const [k,v] of Object.entries(cors)) headers.set(k,v);
+      const isPublicTonAsset=/\/api\/ton-connect-(?:manifest\.json|icon\.png)$/.test(requestPath);
+      if(isPublicTonAsset){
+        headers.set("access-control-allow-origin","*");
+        headers.delete("access-control-allow-credentials");
+      }else{
+        for (const [k,v] of Object.entries(cors)) headers.set(k,v);
+      }
       return new Response(response.body,{status:response.status,headers});
     } catch (error) {
       const status=error?.status===413?413:error?.status===400?400:500;

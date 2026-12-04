@@ -940,7 +940,7 @@
       if(query)courseRows=courseRows.filter(x=>(x.title+" "+x.summary+" "+x.description+" "+x.category).toLocaleLowerCase().includes(query));
       const sort=$("#courseSort")?.value||"new";
       if(sort==="price")courseRows.sort((a,b)=>Number(a.price_stars||0)-Number(b.price_stars||0));
-      if(sort==="popular")courseRows.sort((a,b)=>Number(b.lesson_count||0)-Number(a.lesson_count||0));
+      if(sort==="popular")courseRows.sort((a,b)=>Number(b.enrolled_count||0)-Number(a.enrolled_count||0));
       host.innerHTML=courseRows.map(course=>{
         const paid=Number(course.price_usd)>0, stars=Number(course.price_stars)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending"&&course.payment_status!=="paid"&&!stars;
         const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";

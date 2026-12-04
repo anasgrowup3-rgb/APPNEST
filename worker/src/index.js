@@ -2619,7 +2619,7 @@ async function handle(request, env) {
         safeFirst("SELECT COUNT(*) n FROM users",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM appnest_downloads",{n:0}),
         safeFirst("SELECT COUNT(*) n FROM appnest_courses",{n:0}),
-        safeFirst("SELECT COUNT(*) n,COALESCE(SUM(amount_stars),0) stars FROM (SELECT id,amount_stars FROM appnest_pro_payments UNION ALL SELECT id,amount_stars FROM appnest_promotion_payments UNION ALL SELECT id,amount_stars FROM appnest_app_purchases UNION ALL SELECT id,amount_stars FROM appnest_course_payments)",{n:0,stars:0}),
+        safeFirst("SELECT COUNT(*) n,COALESCE(SUM(amount_stars),0) stars FROM (SELECT id,amount_stars FROM appnest_pro_payments WHERE status='paid' UNION ALL SELECT id,amount_stars FROM appnest_promotion_payments WHERE status='paid' UNION ALL SELECT id,amount_stars FROM appnest_app_purchases WHERE status='paid' UNION ALL SELECT id,amount_stars FROM appnest_course_payments WHERE status='paid')",{n:0,stars:0}),
         safeFirst("SELECT COUNT(*) n FROM users WHERE last_seen_at>=datetime('now','-7 days')",{n:0}),
         safeAll("SELECT id,user_id,message,created_at,status FROM appnest_feedback WHERE status='open' ORDER BY created_at DESC LIMIT 50"),
         safeAll("SELECT id,title,description,developer,category,version,downloads,status,platforms_json,ios_url,ios_version,web_url,web_version,distribution_mode,price_stars,created_by FROM appnest_apps ORDER BY created_at DESC LIMIT 100"),

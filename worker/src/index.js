@@ -2608,8 +2608,27 @@ async function handle(request, env) {
     }
 
     if (path === "/admin/users" && method === "GET") {
-      const {results=[]}=await env.DB.prepare("SELECT telegram_id,username,first_name,is_blocked,created_at,last_seen_at AS last_seen FROM users ORDER BY last_seen_at DESC LIMIT 200").all();
-      return json({success:true,users:results});
+      const {results=[]}=await env.DB.prepare("SELECT u.telegram_id,u.username,u.first_name,u.is_blocked,u.created_at,u.last_seen_at AS last_seen,EXISTS(SELECT 1 FROM appnest_admins a WHERE a.user_id=u.telegram_id) db_admin,EXISTS(SELECT 1 FROM appnest_apps a WHERE a.created_by=u.telegram_id UNION SELECT 1 FROM appnest_courses c WHERE c.created_by=u.telegram_id) is_developer FROM users u ORDER BY u.last_seen_at DESC LIMIT 200").all();
+      const envAdmins=(env.ADMIN_IDS||"").split(",").map(value=>value.trim()).filter(Boolean);
+      return json({success:true,users:results.map(row=>({...row,is_admin:!!row.db_admin||envAdmins.includes(String(row.telegram_id)),is_developer:!!row.is_developer}))});
+    }
+    if(path.startsWith("/admin/users/")&&path.endsWith("/role")&&method==="PATCH"){
+      const id=path.split("/")[3],body=await readJson(request),role=clean(body.role,20);
+      if(!/^(?:\\d{1,20}|(?:guest|web)_[0-9a-f-]{36})$/.test(id)||!["admin","user"].includes(role))return fail("Укажите пользователя и роль admin/user");
+      const target=await env.DB.prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(id).first();
+      if(!target)return fail("Пользователь не найден",404);
+      const envAdmins=(env.ADMIN_IDS||"").split(",").map(value=>value.trim()).filter(Boolean);
+      if(role==="user"){
+        if(id===String(userId))return fail("Нельзя снять собственную роль администратора",403);
+        if(envAdmins.includes(id))return fail("Основного администратора из ADMIN_IDS нельзя снять через панель",403);
+        const current=await env.DB.prepare("SELECT COUNT(*) n FROM appnest_admins").first();
+        if(Number(current?.n||0)<=1&&!envAdmins.length)return fail("Нельзя удалить последнего администратора",409);
+        await env.DB.prepare("DELETE FROM appnest_admins WHERE user_id=?").bind(id).run();
+      }else{
+        await env.DB.prepare("INSERT OR IGNORE INTO appnest_admins(user_id) VALUES(?)").bind(id).run();
+      }
+      await audit(env,userId,role==="admin"?"user.role.admin":"user.role.user",id);
+      return json({success:true,user_id:id,role});
     }
     if (path === "/admin/overview" && method === "GET") {
       const safeFirst=async(sql,fallback={})=>{try{return await env.DB.prepare(sql).first()||fallback;}catch(error){console.error("admin overview query failed",String(error));return fallback;}};

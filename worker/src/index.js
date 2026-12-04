@@ -698,6 +698,17 @@ async function handle(request, env) {
   else if(path.startsWith("/developer/uploads/"))path=path.replace("/developer/uploads/","/admin/uploads/");
   const method = request.method;
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS", "access-control-allow-headers": "Content-Type,X-Telegram-Init-Data,Authorization", "access-control-allow-credentials": "true", "access-control-max-age": "86400" } });
+  if(path==="/ton-connect-icon.png"&&method==="GET"){
+    const bytes=Uint8Array.from(atob(TON_CONNECT_ICON_PNG_BASE64),character=>character.charCodeAt(0));
+    return new Response(bytes,{headers:{"content-type":"image/png","cache-control":"public,max-age=86400"}});
+  }
+  if(path==="/ton-connect-manifest.json"&&method==="GET"){
+    const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
+    let validUrl="https://appnest-ekd.pages.dev";
+    try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
+    const apiOrigin=new URL(request.url).origin;
+    return json({url:validUrl,name:"APPNEST",iconUrl:apiOrigin+"/api/ton-connect-icon.png"},200,{"cache-control":"public,max-age=3600"});
+  }
   if (!env.DB) return fail("D1 binding DB не настроен", 503);
   if (path === "/telegram/webhook" && method === "POST") return handleTelegramUpdate(request, env);
   if (path === "/health" && method === "GET") {
@@ -877,17 +888,6 @@ async function handle(request, env) {
     return json({success:true});
   }
 
-  if(path==="/ton-connect-icon.png"&&method==="GET"){
-    const bytes=Uint8Array.from(atob(TON_CONNECT_ICON_PNG_BASE64),character=>character.charCodeAt(0));
-    return new Response(bytes,{headers:{"content-type":"image/png","cache-control":"public,max-age=86400"}});
-  }
-  if(path==="/ton-connect-manifest.json"&&method==="GET"){
-    const appUrl=clean(env.TON_CONNECT_APP_URL||env.ALLOWED_ORIGIN||"https://appnest-ekd.pages.dev",300).split(",")[0].trim().replace(/\/$/,"");
-    let validUrl="https://appnest-ekd.pages.dev";
-    try{const parsed=new URL(appUrl);if(parsed.protocol==="https:")validUrl=parsed.origin;}catch{}
-    const apiOrigin=new URL(request.url).origin;
-    return json({url:validUrl,name:"APPNEST",iconUrl:apiOrigin+"/api/ton-connect-icon.png"},200,{"cache-control":"public,max-age=3600"});
-  }
   const authResponse=await authEndpoint(request,env,path,method);
   if(authResponse)return authResponse;
   if (path === "/categories" && method === "GET") { const {results=[]}=await env.DB.prepare("SELECT slug,title,icon FROM appnest_categories ORDER BY sort_order,title").all(); return json({success:true,categories:results}); }

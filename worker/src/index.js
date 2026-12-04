@@ -1658,6 +1658,17 @@ async function handle(request, env) {
     for(const ad of safeAds){const cap=await env.DB.prepare("SELECT impressions FROM appnest_ad_frequency WHERE user_id=? AND ad_id=? AND day=?").bind(userId,ad.id,today).first();if((cap?.impressions||0)<3)shown.push(ad);}
     return json({success:true,ads:shown,frequency_cap:{impressions_per_ad_per_day:3}});
   }
+  if(path.startsWith("/ads/")&&path.endsWith("/report")&&method==="POST"){
+    const id=Number(path.split("/")[2]),b=await readJson(request),reason=clean(b.reason,80),details=clean(b.details,2000);
+    if(!Number.isSafeInteger(id)||id<1||reason.length<3)return fail("Укажите причину жалобы");
+    const ad=await env.DB.prepare("SELECT id FROM appnest_ad_campaigns WHERE id=?").bind(id).first();
+    if(!ad)return fail("Рекламная кампания не найдена",404);
+    try{
+      const inserted=await env.DB.prepare("INSERT INTO appnest_ad_reports(ad_id,reporter_id,reason,details) VALUES(?,?,?,?)").bind(id,String(userId),reason,details).run();
+      await audit(env,userId,"ad.report",String(inserted.meta.last_row_id),String(id));
+      return json({success:true,id:inserted.meta.last_row_id,status:"open"},201);
+    }catch(error){if(String(error?.message||"").includes("UNIQUE"))return fail("Вы уже отправляли жалобу на это объявление",409);throw error;}
+  }
   if (path.startsWith("/ads/") && method === "POST" && /\/(impression|click)$/.test(path)) {
     const bits=path.split("/"),id=Number(bits[2]),action=bits[3],today=new Date().toISOString().slice(0,10);
     if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID рекламы");
@@ -2338,6 +2349,18 @@ async function handle(request, env) {
     if(path==="/admin/security-reviews"&&method==="GET"){
       const {results=[]}=await env.DB.prepare("SELECT s.id,s.app_id,a.title app_title,a.created_by,s.apk_sha256,s.status,s.scanner_name,s.scanner_reference,s.findings_json,s.created_at,s.reviewed_at FROM appnest_apk_security_reviews s JOIN appnest_apps a ON a.id=s.app_id ORDER BY CASE s.status WHEN 'malicious' THEN 0 WHEN 'suspicious' THEN 1 WHEN 'not_scanned' THEN 2 ELSE 3 END,s.id DESC LIMIT 200").all();
       return json({success:true,reviews:results,warning:"not_scanned означает, что антивирусная проверка не выполнялась; проверка ZIP/целостности не является malware scan."});
+    }
+    if(path==="/admin/ad-reports"&&method==="GET"){
+      const {results=[]}=await env.DB.prepare("SELECT r.*,a.title ad_title,u.first_name,u.username FROM appnest_ad_reports r JOIN appnest_ad_campaigns a ON a.id=r.ad_id LEFT JOIN users u ON u.telegram_id=r.reporter_id ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'investigating' THEN 1 ELSE 2 END,r.id DESC LIMIT 200").all();
+      return json({success:true,reports:results});
+    }
+    if(path.startsWith("/admin/ad-reports/")&&method==="PATCH"){
+      const id=Number(path.split("/")[3]),b=await readJson(request);
+      if(!Number.isSafeInteger(id)||id<1||!["open","investigating","resolved","rejected"].includes(b.status))return fail("Укажите корректный статус жалобы");
+      const changed=await env.DB.prepare("UPDATE appnest_ad_reports SET status=?,moderator_id=?,moderator_note=?,updated_at=datetime('now') WHERE id=?").bind(b.status,String(userId),clean(b.note,1000),id).run();
+      if(!changed.meta?.changes)return fail("Жалоба не найдена",404);
+      await audit(env,userId,"ad.report.moderate",String(id),b.status);
+      return json({success:true,status:b.status});
     }
     if(path==="/admin/content-reports"&&method==="GET"){
       const {results=[]}=await env.DB.prepare("SELECT r.*,u.first_name,u.username FROM appnest_content_reports r LEFT JOIN users u ON u.telegram_id=r.reporter_id ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'investigating' THEN 1 ELSE 2 END,r.id DESC LIMIT 200").all();

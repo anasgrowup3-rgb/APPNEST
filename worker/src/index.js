@@ -322,8 +322,8 @@ async function subscriptionCheck(env, userId) {
   const allowed = !unavailable && (any ? checks.some(x => x.subscribed) : checks.every(x => x.subscribed));
   return { allowed, unavailable, channels: checks };
 }
-async function logDownload(env, userId, appId) {
-  await env.DB.prepare("INSERT INTO appnest_downloads (user_id, app_id) VALUES (?, ?)").bind(userId, appId).run();
+async function logDownload(env, userId, appId, versionId = null) {
+  await env.DB.prepare("INSERT INTO appnest_downloads (user_id, app_id, version_id) VALUES (?, ?, ?)").bind(userId, appId, versionId || null).run();
   await env.DB.prepare("UPDATE appnest_referral_attributions SET status='activated',activated_at=COALESCE(activated_at,datetime('now')) WHERE referred_user_id=? AND status='registered'").bind(String(userId)).run();
   await env.DB.prepare("UPDATE appnest_apps SET downloads=downloads+1 WHERE id=?").bind(appId).run();
 }
@@ -906,7 +906,7 @@ async function handle(request, env) {
     const token=path.split("/")[2];
     if(!/^[a-f0-9]{64}$/.test(token)||!env.FILES) return fail("Ссылка на скачивание недействительна",404);
     const tokenHash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token)));
-    const ticket=await env.DB.prepare("SELECT user_id,app_id FROM appnest_download_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>?").bind(tokenHash,Math.floor(Date.now()/1000)).first();
+    const ticket=await env.DB.prepare("SELECT user_id,app_id,version_id FROM appnest_download_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>?").bind(tokenHash,Math.floor(Date.now()/1000)).first();
     if(!ticket) return fail("Ссылка истекла или уже использована",410);
     const consumed=await env.DB.prepare("UPDATE appnest_download_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at IS NULL AND expires_at>?").bind(tokenHash,Math.floor(Date.now()/1000)).run();
     if(!consumed.meta?.changes) return fail("Ссылка уже использована",410);
@@ -915,7 +915,7 @@ async function handle(request, env) {
     if(app.distribution_mode==="paid"){const owned=await env.DB.prepare("SELECT id FROM appnest_app_purchases WHERE app_id=? AND user_id=? AND status='paid' LIMIT 1").bind(ticket.app_id,ticket.user_id).first();if(!owned)return fail("Покупка не подтверждена или доступ отозван",402);}
     const object=await env.FILES.get(app.apk_key);
     if(!object) return fail("APK-файл временно недоступен",404);
-    await logDownload(env,ticket.user_id,ticket.app_id);
+    await logDownload(env,ticket.user_id,ticket.app_id,ticket.version_id);
     return new Response(object.body,{headers:{"content-type":"application/vnd.android.package-archive","content-disposition":`attachment; filename="app-${app.id}.apk"`,"content-length":String(object.size),"x-content-type-options":"nosniff","cache-control":"private, no-store","etag":object.httpEtag||""}});
   }
   if (path.startsWith("/media/") && method === "GET") {
@@ -1533,7 +1533,7 @@ async function handle(request, env) {
       env.DB.prepare("SELECT COUNT(DISTINCT d.user_id) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-'||?||' days')").bind(userId,days).first(),
       env.DB.prepare("SELECT date(d.created_at) day,COUNT(*) downloads,COUNT(DISTINCT d.user_id) unique_users FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-'||?||' days') GROUP BY date(d.created_at) ORDER BY day ASC").bind(userId,days).all(),
       env.DB.prepare("SELECT COALESCE(NULLIF(a.category,''),'Без категории') category,COUNT(d.id) downloads,COUNT(DISTINCT d.user_id) unique_users FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-'||?||' days') WHERE a.created_by=? GROUP BY a.category ORDER BY downloads DESC,category ASC").bind(days,userId).all(),
-      env.DB.prepare("SELECT a.id app_id,a.title app_title,v.version,v.version_code,v.status,v.created_at FROM appnest_app_versions v JOIN appnest_apps a ON a.id=v.app_id WHERE a.created_by=? ORDER BY a.id,v.version_code DESC LIMIT 200").bind(userId).all()
+      env.DB.prepare("SELECT a.id app_id,a.title app_title,v.version,v.version_code,v.status,v.created_at,COUNT(d.id) downloads,COUNT(DISTINCT d.user_id) unique_users FROM appnest_app_versions v JOIN appnest_apps a ON a.id=v.app_id LEFT JOIN appnest_downloads d ON d.version_id=v.id AND d.created_at>=datetime('now','-'||?||' days') WHERE a.created_by=? GROUP BY v.id,a.id,a.title,v.version,v.version_code,v.status,v.created_at ORDER BY a.id,v.version_code DESC LIMIT 200").bind(days,userId).all()
     ]);
     const summary={period_days:days,downloads:Number(total?.total||0),unique_users:Number(unique?.total||0),downloads_7d:0,downloads_30d:0};
     const [d7,d30]=await Promise.all([
@@ -1541,7 +1541,7 @@ async function handle(request, env) {
       env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days')").bind(userId).first()
     ]);
     summary.downloads_7d=Number(d7?.total||0);summary.downloads_30d=Number(d30?.total||0);
-    return json({success:true,summary,apps:results,daily:daily.results||[],categories:categories.results||[],versions:versions.results||[],periods:[3,7,14,30,60],metric_source:"appnest_downloads",version_note:"Скачивания не связаны с конкретной версией в журнале событий; здесь показаны только опубликованные версии, без выдуманных счётчиков."});
+    return json({success:true,summary,apps:results,daily:daily.results||[],categories:categories.results||[],versions:versions.results||[],periods:[3,7,14,30,60],metric_source:"appnest_downloads",version_note:"Счётчики версий учитывают только скачивания, записанные после включения version_id. Старые события без версии не распределяются задним числом."});
   }
   if(path==="/sponsors"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT c.id,c.sponsor_name,c.title,c.description,c.channel_title,c.creative_url,c.pricing_model,c.subscriber_goal FROM appnest_sponsor_campaigns c WHERE c.active=1 AND c.starts_at<=datetime('now') AND c.ends_at>=datetime('now') AND (c.subscriber_goal=0 OR (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined')<c.subscriber_goal) ORDER BY c.id DESC LIMIT 20").all();
@@ -1627,7 +1627,8 @@ async function handle(request, env) {
     const subs=await subscriptionCheck(env,userId);
     if(!subs.allowed) return json({success:false,error:subs.telegram_required?"Для проверки подписки войдите в APPNEST через Telegram.":(subs.unavailable?"Не удалось проверить подписки. Повторите попытку позже.":"Для скачивания необходимо подписаться на каналы"),subscription_required:true,telegram_required:subs.telegram_required===true,mode:subs.telegram_required?"telegram_required":(subs.unavailable?"unavailable":"required"),channels:subs.channels.map(c=>({title:c.title,invite_url:c.invite_url,subscribed:c.subscribed}))},403);
     const bytes=crypto.getRandomValues(new Uint8Array(32)),token=hex(bytes),hash=hex(await crypto.subtle.digest("SHA-256",encoder.encode(token))),expiry=Math.floor(Date.now()/1000)+60;
-    await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,expires_at) VALUES(?,?,?,?)").bind(hash,userId,appId,expiry).run();
+    const versionRow=await env.DB.prepare("SELECT id FROM appnest_app_versions WHERE app_id=? AND apk_key=(SELECT apk_key FROM appnest_apps WHERE id=?) AND status IN ('published','archived') ORDER BY version_code DESC LIMIT 1").bind(appId,appId).first();
+    await env.DB.prepare("INSERT INTO appnest_download_tokens(token_hash,user_id,app_id,version_id,expires_at) VALUES(?,?,?,?,?)").bind(hash,userId,appId,versionRow?.id||null,expiry).run();
     return json({success:true,url:"/api/download/"+token,expires_at:expiry});
   }
   if (path.startsWith("/apps/") && path.endsWith("/download") && method === "POST") {

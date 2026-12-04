@@ -936,10 +936,20 @@
         const paid=Number(course.price_usd)>0, stars=Number(course.price_stars)>0, enrolled=course.enrollment_status==="active"&&course.payment_status==="paid", pending=course.enrollment_status==="pending"&&course.payment_status!=="paid"&&!stars;
         const content=course.content_url?'<a class="secondary-button" href="'+escapeHTML(course.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть материалы</a>':"";
         const action=enrolled?content:pending?'<span class="course-status">Ожидает подтверждения оплаты</span>':'<button class="primary-button" data-course-enroll="'+course.id+'">'+(stars?"Купить · "+Number(course.price_stars)+" ⭐":paid?"Подать заявку · $"+Number(course.price_usd).toFixed(2):"Записаться бесплатно")+'</button>';
-        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+' · '+Number(course.lesson_count||0)+' уроков</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'<button type="button" data-course-lessons="'+course.id+'">Уроки и прогресс</button><button type="button" data-report-target="course" data-report-id="'+course.id+'">Пожаловаться</button></div></article>';
+        const inviteButton=enrolled&&Number(course.channel_access_enabled)===1?'<button type="button" data-course-invite="'+course.id+'">Открыть канал</button>':"";
+        return '<article class="admin-data-row course-card"><div><strong>'+escapeHTML(course.title)+'</strong><p>'+escapeHTML(course.summary||"")+'</p><details><summary>Подробнее</summary><p>'+escapeHTML(course.description||"")+'</p></details><small>'+escapeHTML(course.category||"")+' · '+escapeHTML(course.level||"")+' · '+escapeHTML(course.language||"").toUpperCase()+' · '+Number(course.lesson_count||0)+' уроков</small></div><div class="admin-actions"><span class="course-price">'+(stars?Number(course.price_stars)+" ⭐":paid?"$"+Number(course.price_usd).toFixed(2):"Бесплатно")+'</span>'+action+'<button type="button" data-course-lessons="'+course.id+'">Уроки и прогресс</button>'+inviteButton+'<button type="button" data-report-target="course" data-report-id="'+course.id+'">Пожаловаться</button></div></article>';
       }).join("")||'<p class="admin-empty">Курсы пока не опубликованы. Загляни позже.</p>';
       applyTranslations(host);
     }catch(error){host.textContent=error.message||"Не удалось загрузить курсы";}
+  }
+
+  async function openCourseLessons(courseId){
+    try{
+      const data=await request("/courses/"+courseId+"/lessons");
+      const lessons=data.lessons||[];
+      const rows=lessons.map((lesson,index)=>'<article class="admin-data-row"><div><strong>'+Number(index+1)+'. '+escapeHTML(lesson.title)+'</strong><small>'+Number(lesson.duration_minutes||0)+' мин · '+(lesson.completed?"Завершён":"Не завершён")+(Number(lesson.is_preview)===1?" · Предпросмотр":"")+'</small><p>'+escapeHTML(lesson.description||"")+'</p>'+(lesson.content_url?'<a href="'+escapeHTML(lesson.content_url)+'" target="_blank" rel="noopener noreferrer">Открыть урок</a>':(!data.has_access&&Number(lesson.is_preview)!==1?"<small>Доступ откроется после оплаты курса.</small>":"<small>Материал добавит автор курса.</small>"))+'</div><div class="admin-actions">'+(data.has_access&&!lesson.completed?'<button type="button" data-course-lesson-done="'+lesson.id+'" data-course-id="'+courseId+'">Отметить пройденным</button>':"")+'</div></article>').join("");
+      openModal('<h2>Уроки и прогресс</h2><p>'+ (data.has_access?"Доступ открыт.":"Доступны только ознакомительные уроки.")+'</p><div class="course-lesson-list">'+(rows||'<p class="admin-empty">Уроки пока не добавлены.</p>')+'</div><button type="button" class="secondary-button full-button" data-course-invite="'+courseId+'">Получить персональное приглашение в Telegram</button>');
+    }catch(error){toast(error.message||"Не удалось загрузить уроки курса");}
   }
 
   async function loadProOffers(){
@@ -1849,6 +1859,18 @@
       selected.scrollIntoView?.({behavior:"smooth",block:"nearest"});
       return;
     }
+    const courseLessons=event.target.closest("[data-course-lessons]");
+    if(courseLessons){openCourseLessons(Number(courseLessons.dataset.courseLessons));return;}
+    const courseDone=event.target.closest("[data-course-lesson-done]");
+    if(courseDone){courseDone.disabled=true;request("/courses/"+courseDone.dataset.courseId+"/lessons/"+courseDone.dataset.courseLessonDone+"/progress",{method:"POST",body:JSON.stringify({})}).then(result=>{toast("Прогресс сохранён · "+result.percent+"%");openCourseLessons(Number(courseDone.dataset.courseId));}).catch(e=>{toast(e.message);courseDone.disabled=false;});return;}
+    const courseInvite=event.target.closest("[data-course-invite]");
+    if(courseInvite){courseInvite.disabled=true;request("/courses/"+courseInvite.dataset.courseInvite+"/invite",{method:"POST",body:JSON.stringify({})}).then(result=>{if(result.invite_url){if(tg?.openTelegramLink)tg.openTelegramLink(result.invite_url);else window.open(result.invite_url,"_blank","noopener");toast("Персональная ссылка создана и действует ограниченное время.");}else toast("Для этого курса отдельный Telegram-канал не требуется.");}).catch(e=>toast(e.message)).finally(()=>{courseInvite.disabled=false;});return;}
+    const courseAddLesson=event.target.closest("[data-course-add-lesson]");
+    if(courseAddLesson){openModal('<h2>Добавить урок</h2><form id="courseLessonForm" data-course-id="'+Number(courseAddLesson.dataset.courseAddLesson)+'"><label>Название<input name="title" maxlength="140" required></label><label>Описание<textarea name="description" maxlength="2000"></textarea></label><label>Ссылка на материал (HTTPS)<input name="content_url" type="url"></label><label>Порядок<input name="sort_order" type="number" min="0" value="0"></label><label>Длительность (минуты)<input name="duration_minutes" type="number" min="0" value="0"></label><label class="setting-row"><input name="is_preview" type="checkbox"> Доступен без покупки</label><button class="primary-button full-button">Сохранить урок</button></form>');return;}
+    const courseSubmit=event.target.closest("[data-course-submit]");
+    if(courseSubmit){courseSubmit.disabled=true;request("/developer/courses/"+courseSubmit.dataset.courseSubmit+"/submit",{method:"POST",body:JSON.stringify({})}).then(()=>{toast("Курс отправлен на модерацию");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{courseSubmit.disabled=false;});return;}
+    const reportButton=event.target.closest("[data-report-target]");
+    if(reportButton){openModal('<h2>Пожаловаться</h2><p>Жалоба поступит модераторам APPNEST. Не отправляй пароли и личные данные.</p><form id="contentReportForm"><input type="hidden" name="target_type" value="'+escapeHTML(reportButton.dataset.reportTarget)+'"><input type="hidden" name="target_id" value="'+Number(reportButton.dataset.reportId)+'"><label>Причина<select name="reason"><option value="malware">Подозрение на вирус или вредоносный код</option><option value="fraud">Мошенничество</option><option value="copyright">Нарушение авторских прав</option><option value="misleading">Обманчивое описание</option><option value="illegal">Запрещённый контент</option><option value="other">Другое</option></select></label><label>Подробности<textarea name="details" maxlength="2000" required></textarea></label><button class="primary-button full-button">Отправить жалобу</button></form>');return;}
     const courseEnroll=event.target.closest("[data-course-enroll]");
     if(courseEnroll){
       courseEnroll.disabled=true;

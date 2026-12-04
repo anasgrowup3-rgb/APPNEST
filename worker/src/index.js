@@ -769,6 +769,8 @@ async function handle(request, env) {
         if(courseOwner?.created_by){
           await env.DB.prepare("INSERT OR IGNORE INTO appnest_course_creator_ledger(payment_id,course_id,creator_id,gross_stars,platform_fee_stars,creator_net_stars) VALUES(?,?,?,?,?,?)")
             .bind(courseOrder.id,courseOrder.course_id,String(courseOwner.created_by),gross,fee,net).run();
+          await env.DB.prepare("INSERT OR IGNORE INTO appnest_platform_fee_ledger(source_type,source_id,creator_id,gross_stars,platform_fee_stars) VALUES('course',?,?,?,?)")
+            .bind(courseOrder.id,String(courseOwner.created_by),gross,fee).run();
         }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
         await notifyUser(env,tgId,"course","Оплата курса подтверждена","Оплата курса подтверждена. Доступ к материалам открыт.","course",courseOrder.course_id);
@@ -776,7 +778,7 @@ async function handle(request, env) {
         await audit(env,tgId,"course.stars.success",String(courseOrder.course_id),String(payment.total_amount)+" XTR; creator net "+net);
         return json({success:true,activated:true,course:true,invite_url:invite.invite_url||null,invite_required:invite.required===true});
       }
-      const appOrder=await env.DB.prepare("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
+      const appOrder=await env.DB.prepare("SELECT id,app_id,user_id,amount_stars,platform_fee_stars,status,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
       if(appOrder){
         const chargeId=clean(payment.telegram_payment_charge_id,200);
         if(payment.currency!=="XTR"||!chargeId||String(appOrder.user_id)!==tgId||Number(appOrder.amount_stars)!==Number(payment.total_amount))return fail("Paid app receipt does not match the order",409);
@@ -788,7 +790,9 @@ async function handle(request, env) {
           if(!claimed.meta?.changes)return fail("Paid app order was already processed",409);
         }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
-        const purchasedApp=await env.DB.prepare("SELECT title FROM appnest_apps WHERE id=?").bind(appOrder.app_id).first();
+        const purchasedApp=await env.DB.prepare("SELECT title,created_by FROM appnest_apps WHERE id=?").bind(appOrder.app_id).first();
+        await env.DB.prepare("INSERT OR IGNORE INTO appnest_platform_fee_ledger(source_type,source_id,creator_id,gross_stars,platform_fee_stars) VALUES('app',?,?,?,?)")
+          .bind(appOrder.id,String(purchasedApp?.created_by||""),Number(appOrder.amount_stars),Number(appOrder.platform_fee_stars||0)).run();
         await notifyUser(env,tgId,"purchase","Покупка подтверждена","Покупка приложения «"+clean(purchasedApp?.title,100)+"» подтверждена. Теперь оно доступно в разделе покупок.","app",appOrder.app_id);
         await audit(env,tgId,"app.purchase.success",String(appOrder.app_id),String(payment.total_amount)+" XTR");
         return json({success:true,activated:true,app_purchase:true,app_id:appOrder.app_id});
@@ -982,7 +986,9 @@ async function handle(request, env) {
     if(!Number.isSafeInteger(amount)||amount<1)return fail("Пока нет доступного начисленного баланса с учётом защитного срока "+holdDays+" дн.",409);
     const rate=String(settings?.rate_nano_per_star||"0"),network=String(settings?.network||"testnet");
     const runtimeNetwork=String(env.TON_PAYOUT_NETWORK||"testnet");
-    const automatic=!!(wallet&&wallet.network===network&&network===runtimeNetwork&&settings?.enabled===1&&env.TON_PAYOUT_ENABLED==="true"&&/^[1-9][0-9]{0,17}$/.test(rate)&&amount>=Number(settings?.min_payout_stars||100));
+    const automaticCandidate=!!(wallet&&wallet.network===network&&network===runtimeNetwork&&settings?.enabled===1&&env.TON_PAYOUT_ENABLED==="true"&&/^[1-9][0-9]{0,17}$/.test(rate)&&amount>=Number(settings?.min_payout_stars||100));
+    const treasuryStatus=automaticCandidate?await getTonTreasuryStatus(env,network):null;
+    const automatic=automaticCandidate&&treasuryStatus?.configured&&treasuryStatus?.deployed;
     let ins;
     try{
       ins=await env.DB.prepare("INSERT INTO appnest_creator_payout_requests(creator_id,amount_stars,payout_note,status) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM appnest_creator_payout_requests WHERE creator_id=? AND status IN ('pending','approved'))").bind(String(userId),amount,note,automatic?"approved":"pending",String(userId)).run();
@@ -2278,12 +2284,12 @@ async function handle(request, env) {
       if(!Number.isSafeInteger(id)||id<1||!["approved","paid","rejected"].includes(b.status))return fail("Некорректный статус выплаты");
       const paymentReference=clean(b.payment_reference,120);
       if(b.status==="paid"&&!/^[A-Za-z0-9._:/-]{6,120}$/.test(paymentReference))return fail("Нельзя отметить выплату завершённой без внешнего ID/квитанции перевода (минимум 6 символов).",400);
+      const tonPayout=await env.DB.prepare("SELECT status FROM appnest_ton_payouts WHERE payout_request_id=?").bind(id).first();
+      if(b.status==="paid"&&tonPayout&&tonPayout.status!=="confirmed")return fail("TON-перевод ещё не подтверждён в блокчейне. Нельзя закрыть заявку вручную.",409);
       const moderatorNote=clean(b.note,800);
       const storedNote=b.status==="paid"?"Внешняя выплата подтверждена, reference: "+paymentReference+(moderatorNote?" | "+moderatorNote:""):moderatorNote;
       const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),storedNote,b.status,id).run();
       if(!changed.meta?.changes)return fail("Заявка не найдена или уже обработана",404);
-      const tonPayout=await env.DB.prepare("SELECT status FROM appnest_ton_payouts WHERE payout_request_id=?").bind(id).first();
-      if(b.status==="paid"&&tonPayout&&tonPayout.status!=="confirmed")return fail("TON-перевод ещё не подтверждён в блокчейне. Нельзя закрыть заявку вручную.",409);
       if(b.status==="paid"){
         await env.DB.batch([
           env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE id IN (SELECT source_id FROM appnest_creator_payout_items WHERE payout_request_id=? AND source_type='course') AND payout_status='requested'").bind(id),
@@ -2804,6 +2810,8 @@ async function queueTonPayoutForRequest(env,requestId){
   ]);
   const runtimeNetwork=String(env.TON_PAYOUT_NETWORK||"testnet"),rate=String(settings?.rate_nano_per_star||"0");
   if(!request||request.status!=="approved"||!wallet||settings?.enabled!==1||settings.network!==runtimeNetwork||wallet.network!==runtimeNetwork||!/^[1-9][0-9]{0,17}$/.test(rate)||Number(request.amount_stars)<Number(settings.min_payout_stars||100))return {queued:false,reason:"TON payout configuration or verified wallet is incomplete"};
+  const treasury=await getTonTreasuryStatus(env,runtimeNetwork);
+  if(!treasury.configured||!treasury.deployed)return {queued:false,reason:treasury.error||"TON treasury wallet is not deployed"};
   const amountNano=(BigInt(request.amount_stars)*BigInt(rate)).toString();
   await env.DB.prepare("INSERT OR IGNORE INTO appnest_ton_payouts(payout_request_id,creator_id,wallet_address,network,amount_stars,rate_nano_per_star,amount_nano,status,idempotency_key) VALUES(?,?,?,?,?,?,?,'queued',?)")
     .bind(requestId,String(request.creator_id),wallet.wallet_address,runtimeNetwork,Number(request.amount_stars),rate,amountNano,"creator-payout-"+requestId).run();

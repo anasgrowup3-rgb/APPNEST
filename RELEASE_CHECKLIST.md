@@ -91,3 +91,25 @@ A source-level implementation checkbox does not mean the corresponding real Tele
 - [ ] Physical-device Telegram Android WebView and Android Chrome acceptance.
 
 Important: the current Stage 5 Worker source has not been deployed to `appnest-integration-api`. The successful Worker health/API smoke steps test the existing isolated integration Worker and its D1/R2 bindings, while Stage 5 handler behavior is covered by the CI unit/regression suite. Production Worker, production D1/R2, production Pages and `main` remain untouched.
+
+## Stage 6 — Courses, Creator Earnings and Trust (2026-12-04)
+
+- [x] Added migration 0017 for course lessons, per-enrollment progress, creator revenue ledger, course commission settings, payout requests, legal consent, user content reports, APK security review records, private course invite metadata and payout/refund state.
+- [x] Added creator-owned course drafts and author-only course editing, lesson create/edit/delete, and submission to admin moderation.
+- [x] Added public course lesson access checks, preview-only access before purchase, progress tracking and purchase history.
+- [x] Added signed-webhook course Stars creator ledger accounting, creator commission and idempotent payment linkage.
+- [x] Added one-user, expiring Telegram channel invitations after confirmed paid enrollment; bot admin permission is checked during course setup.
+- [x] Added course Stars refund handling, enrollment revocation and personal invite revocation attempt.
+- [x] Added user content reports and admin moderation queue for apps, courses and approved reviews.
+- [x] Added mandatory registration terms checkbox and versioned consent record.
+- [x] Added APK security review queue records that explicitly report `not_scanned` when no antivirus scanner is configured.
+- [x] Added developer payout requests and admin review states; balances are not represented as automatic Telegram Stars transfers.
+- [x] Added Mini App course search/sort, author workspace, lesson/progress views, course purchase history, report form, admin complaint/payout/security review panels and success animation.
+- [ ] Latest GitHub Actions acceptance and migration smoke test must pass after the final Stage 6 changes.
+- [ ] Apply migration 0017 only to isolated integration D1 and run read-only schema/foreign-key checks.
+- [ ] Real Telegram Stars purchase/refund and private invite creation/revocation not yet verified.
+- [ ] Physical Android Telegram WebView/Chrome acceptance not yet verified.
+- [ ] Actual malware scanner integration is not configured; no antivirus guarantee may be made.
+- [ ] Automatic creator Stars transfer is not implemented; current payout flow is manual accounting/review only.
+
+Stage 6 is **implemented in source but not yet accepted**. Production Worker, D1/R2, Pages and `main` were not changed or deployed.

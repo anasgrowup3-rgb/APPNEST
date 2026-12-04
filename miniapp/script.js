@@ -53,6 +53,11 @@
           buttonRootId: null,
           language: "ru"
         });
+        if (earnings.ton_connect_twa_return_url) {
+          tonConnectUi.uiOptions = { actionsConfiguration: { twaReturnUrl: earnings.ton_connect_twa_return_url } };
+        } else if (window.Telegram?.WebApp?.initData) {
+          status.textContent += " · Для возврата из TON Wallet в Telegram настрой TON_CONNECT_TWA_RETURN_URL в Cloudflare.";
+        }
         tonConnectUi.onStatusChange(async wallet => {
           if (!wallet) {
             if (!activeTonChallengeId) status.textContent = savedWallet?.wallet_address ? "Подтверждённый кошелёк сохранён на сервере." : "TON-кошелёк не подключён.";

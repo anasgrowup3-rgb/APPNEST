@@ -123,6 +123,20 @@ class MigrationSmokeTest(unittest.TestCase):
         )
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_platform_fee_ledger_tracks_stars_refunds(self):
+        self.apply_all()
+        self.db.execute("""INSERT INTO appnest_platform_fee_ledger(source_type,source_id,creator_id,gross_stars,platform_fee_stars)
+                           VALUES('app',7,'creator',100,15)""")
+        self.assertEqual(
+            self.db.execute("SELECT status,refunded_at FROM appnest_platform_fee_ledger WHERE source_type='app' AND source_id=7").fetchone(),
+            ("earned", None)
+        )
+        self.db.execute("UPDATE appnest_platform_fee_ledger SET status='refunded',refunded_at=datetime('now') WHERE source_type='app' AND source_id=7")
+        self.assertEqual(
+            self.db.execute("SELECT status,refunded_at IS NOT NULL FROM appnest_platform_fee_ledger WHERE source_type='app' AND source_id=7").fetchone(),
+            ("refunded", 1)
+        )
+
     def test_stage5_user_preferences_notifications_and_foreign_keys(self):
         self.apply_all()
         self.db.execute("INSERT INTO users(telegram_id,first_name) VALUES('stage5-user','Stage 5')")

@@ -14,3 +14,4 @@ INSERT INTO appnest_creator_payout_items(payout_request_id,source_type,source_id
 SELECT payout_request_id,source_type,source_id,amount_stars,created_at FROM appnest_creator_payout_items_legacy;
 DROP TABLE appnest_creator_payout_items_legacy;
 CREATE INDEX idx_creator_payout_items_request ON appnest_creator_payout_items(payout_request_id,source_type);
+CREATE INDEX idx_creator_payout_items_source ON appnest_creator_payout_items(source_type,source_id,payout_request_id);

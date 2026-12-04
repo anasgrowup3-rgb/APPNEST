@@ -114,3 +114,27 @@ Important: the current Stage 5 Worker source has not been deployed to `appnest-i
 - [ ] Automatic creator Stars transfer is not implemented; current payout flow is manual accounting/review only.
 
 Stage 6 is **implemented in source and automated checks passed, but not yet fully accepted**. Migration 20261204 is applied only to integration D1. The new Worker source has not been deployed even to the integration Worker. Production Worker, D1/R2, Pages and `main` were not changed or deployed.
+
+
+## Stage 6 — courses, creator economy and third-party content safety
+
+Implementation is present in the existing Worker and Mini App. Keep implementation, automated acceptance and live-provider acceptance separate.
+
+- [x] Separate course catalog and creator course workspace.
+- [x] Course metadata, lesson management, free/paid pricing, Telegram channel access settings and creator enrollment review.
+- [x] Telegram Stars invoice creation and server-side successful-payment verification before paid enrollment activation.
+- [x] One-user Telegram invite links for paid course channel access; bot must be channel administrator.
+- [x] Course purchase notifications, lesson progress and creator revenue ledger.
+- [x] Creator payout requests and admin review; the system explicitly labels payout as manual and does not claim to transfer Stars to creator accounts.
+- [x] Require an external transaction/reference ID before an admin can mark a creator payout as paid. The reference is retained in the moderator audit note.
+- [x] APK submissions are held for review and marked `not_scanned` when no malware scanner is configured.
+- [ ] Configure and test a real malware scanning provider. ZIP signature, file type and SHA-256 checks are integrity checks only, not malware detection. Until an external scanner has returned a clean verdict, do not describe an APK as virus-free.
+- [ ] Verify creator Stars withdrawal/settlement path against the actual Telegram account and payout provider. APPNEST ledger balances are accounting records, not a Telegram Stars wallet or automatic transfer.
+- [ ] Run real Telegram Stars purchases, duplicate webhook delivery, payment mismatch, failed payment and refund scenarios with disposable test accounts.
+- [ ] Verify personal course invite creation, expiry, one-member limit, retry after Telegram API failure and removal/revocation behavior with a disposable test channel.
+- [ ] Verify paid lesson content is served only to active paid enrollments; public external URLs must not be treated as private course files.
+- [ ] Verify course creator/admin moderation, reports, user consent and all UI controls on Android Telegram WebView and Android Chrome.
+
+### Stage 6 safety rule
+
+A paid entitlement is created only from the server-verified Telegram `successful_payment` event. A failed or mismatched payment must not grant access. A course invite is a convenience for channel access, not proof of payment. APPNEST must never claim that third-party APKs are malware-free solely because their archive, file type or checksum passed validation.

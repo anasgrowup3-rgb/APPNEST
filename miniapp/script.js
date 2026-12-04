@@ -1879,7 +1879,15 @@
           if(d.invoice_url){
             if(!tg||typeof tg.openInvoice!=="function"){toast("Открой APPNEST внутри Telegram, чтобы оплатить курс Stars.");courseEnroll.disabled=false;return;}
             tg.openInvoice(d.invoice_url,async status=>{
-              if(status==="paid"){toast("Оплата подтверждена. Курс открыт!");await loadCourses();}
+              if(status==="paid"){
+                let confirmed=false;
+                for(let attempt=0;attempt<10;attempt++){
+                  try{const refreshed=await request("/courses?language="+encodeURIComponent(state.language));const course=(refreshed.courses||[]).find(x=>String(x.id)===String(courseEnroll.dataset.courseEnroll));if(course?.enrollment_status==="active"&&course?.payment_status==="paid"){confirmed=true;break;}}catch{}
+                  await new Promise(resolve=>setTimeout(resolve,800));
+                }
+                await loadCourses();
+                toast(confirmed?"Оплата подтверждена сервером. Доступ к курсу открыт!":"Платёж принят Telegram. Подтверждение доступа ещё обрабатывается — обнови список через несколько секунд.");
+              }
               else if(status==="cancelled"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Оплата отменена.");await loadCourses();}
               else if(status==="failed"){request("/payments/cancel",{method:"POST",body:JSON.stringify({kind:"course"})}).catch(()=>{});toast("Не удалось завершить оплату.");await loadCourses();}
               courseEnroll.disabled=false;
@@ -2024,6 +2032,8 @@
     state.sort = event.target.value || "popular";
     renderCatalog();
   });
+  $("#courseSearch")?.addEventListener("input",()=>loadCourses());
+  $("#courseSort")?.addEventListener("change",()=>loadCourses());
 
   $("#loadMoreButton")?.addEventListener("click", () => {
     state.pageNumber++;
@@ -2216,6 +2226,24 @@
       event.preventDefault();const d=Object.fromEntries(new FormData(form));d.app_id=Number(d.app_id);d.claimed_views=Number(d.claimed_views);
       const button=form.querySelector("button");button.disabled=true;
       request("/developer/creator-rewards",{method:"POST",body:JSON.stringify(d)}).then(result=>{toast(result.message||"Заявка отправлена");form.reset();loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось отправить видео")).finally(()=>{button.disabled=false;});
+    }
+    if(form.id==="developerCourseForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.price_stars=Number(d.price_stars||0);d.channel_access_enabled=d.channel_access_enabled==="on";d.terms_accepted=d.terms_accepted==="on";
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/courses",{method:"POST",body:JSON.stringify(d)}).then(()=>{form.reset();toast("Черновик курса создан. Добавь уроки и отправь его на модерацию.");loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось создать курс")).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="courseLessonForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.sort_order=Number(d.sort_order||0);d.duration_minutes=Number(d.duration_minutes||0);d.is_preview=d.is_preview==="on";const id=Number(form.dataset.courseId);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/developer/courses/"+id+"/lessons",{method:"POST",body:JSON.stringify(d)}).then(()=>{closeModal();toast("Урок добавлен");loadDeveloperWorkspace();}).catch(e=>toast(e.message||"Не удалось добавить урок")).finally(()=>{button.disabled=false;});
+      return;
+    }
+    if(form.id==="contentReportForm"){
+      event.preventDefault();const d=Object.fromEntries(new FormData(form));d.target_id=Number(d.target_id);
+      const button=form.querySelector("button");button.disabled=true;
+      request("/reports",{method:"POST",body:JSON.stringify(d)}).then(()=>{closeModal();toast("Жалоба отправлена модераторам");}).catch(e=>toast(e.message||"Не удалось отправить жалобу")).finally(()=>{button.disabled=false;});
+      return;
     }
     if(form.id==="courseEditForm"){
       event.preventDefault();const d=Object.fromEntries(new FormData(form));const id=Number(d.id);delete d.id;d.price_stars=Number(d.price_stars);

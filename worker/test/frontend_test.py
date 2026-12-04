@@ -241,5 +241,10 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('/growth/campaigns', WORKER)
         self.assertIn('permission_confirmed', WORKER)
 
+    def test_telegram_bot_menu_and_inline_button_use_stable_pages_domain(self):
+        self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev/" }', WORKER)
+        self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev" }', WORKER)
+        self.assertNotIn("appnest-web.anas-grow-up-3.workers.dev", WORKER)
+
 if __name__ == "__main__":
     unittest.main()

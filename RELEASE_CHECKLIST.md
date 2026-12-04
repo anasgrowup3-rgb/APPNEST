@@ -177,9 +177,19 @@ Implementation checkpoint — source and automated CI only; this is not a live-p
 - [x] A disposable D1 fixture verified that a download ticket and download event can both reference the exact APK version. The fixture was deleted afterwards.
 - [x] PRAGMA foreign_key_check returned zero rows after migration and fixture cleanup.
 - [x] R2 control-plane probe successfully uploaded, read and deleted a disposable object in appnest-integration-files; a subsequent GET returned 404.
-- [x] Existing CI on the Stage 9 commit passed 116 Worker tests and 52 Python tests, including payment idempotency, forged webhook rejection, paid APK entitlement checks, course access checks, ad frequency limits, migration constraints, UI/API route contracts, RU/TJ/EN, mobile CSS and preview API isolation.
+- [x] Latest verified CI passed 116 Worker tests and 54 Python tests; dependency installation and `npm audit --audit-level=high` completed with 0 vulnerabilities.
 - [x] Replaced the legacy appnest-web.anas-grow-up-3.workers.dev Telegram menu-button target in Worker source with the stable Pages URL https://appnest-ekd.pages.dev/; removed the legacy origin from the Worker CORS allowlist and added a regression test.
 - [x] Updated legacy immutable Pages URL normalization in main.py to resolve to the stable production Pages domain. The Python polling entrypoint remains intentionally disabled because the live bot is Worker-webhook based.
+
+### Verified UI and dependency follow-up — 2026-12-04
+
+- [x] Replace the previous green/mixed visual refresh with a single Soft 3D Neumorphism × Claymorphism system using the graphite/lavender palette; remove the user theme switch and obsolete theme controller.
+- [x] Remove obsolete hero-orb, decorative star/symbol artwork and colored category glyphs; use consistent SVG line icons for navigation, categories and empty states.
+- [x] Remove obsolete visual override layers from the base stylesheet; keep reduced-motion support, mobile safe areas, tactile button states and semantic status colors.
+- [x] Static frontend/Worker route comparison found 92 frontend API request paths and no unmatched Worker route patterns.
+- [x] Cloudflare Pages preview deployment for the updated branch succeeded. Preview deployment is not production publication.
+- [x] Replace dependency lockfile with patched versions; 116 Worker tests, 54 Python tests and high-severity npm audit all pass.
+- [ ] Visual acceptance on a physical Android device and inside Telegram WebView remains pending; no screenshot/manual visual sign-off is claimed.
 
 ### Not yet verified — do not mark as release-ready
 
@@ -193,7 +203,7 @@ Implementation checkpoint — source and automated CI only; this is not a live-p
 - [ ] Verify real Android low-memory behavior, reduced-motion behavior, performance and browser console errors.
 - [ ] Replace the deployed integration Worker source before testing Stage 9/paid-app/course flows. Read-only inspection of its deployed script shows it lacks the version_id download write, Stage 9 developer analytics route, paid-app purchase gate and course-lesson route, and still contains the legacy appnest-web menu URL. Its BOT_TOKEN secret identity cannot be verified from Cloudflare metadata, so do not overwrite bindings or call Telegram until a dedicated test-bot identity is confirmed.
 - [ ] Deploy the Worker source update and invoke the authenticated /admin/telegram/menu-button action before claiming the live Telegram menu button has changed. The source fix alone does not update Telegram's already-stored menu button.
-- [ ] Investigate the two high-severity npm dependency audit advisories reported during CI dependency installation.
+- [x] Resolve dependency advisories: Wrangler 4.171.0, Miniflare 5.20261201.0-beta, ws 8.23.1 and Zod 4.6.7 are locked; `npm audit` reports 0 vulnerabilities and TON wallet proof tests pass.
 
 ### Release and production boundary
 

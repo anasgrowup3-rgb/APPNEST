@@ -1658,7 +1658,7 @@ async function handle(request, env) {
     for(const ad of safeAds){const cap=await env.DB.prepare("SELECT impressions FROM appnest_ad_frequency WHERE user_id=? AND ad_id=? AND day=?").bind(userId,ad.id,today).first();if((cap?.impressions||0)<3)shown.push(ad);}
     return json({success:true,ads:shown,frequency_cap:{impressions_per_ad_per_day:3}});
   }
-  if (path.startsWith("/ads/") && method === "POST" && /\\/(impression|click)$/.test(path)) {
+  if (path.startsWith("/ads/") && method === "POST" && /\/(impression|click)$/.test(path)) {
     const bits=path.split("/"),id=Number(bits[2]),action=bits[3],today=new Date().toISOString().slice(0,10);
     if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID рекламы");
     const ad=await env.DB.prepare("SELECT id FROM appnest_ad_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();

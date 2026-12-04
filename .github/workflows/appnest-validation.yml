@@ -21,6 +21,9 @@ jobs:
       - name: Build Worker bundle without deploying
         working-directory: worker
         run: npx wrangler deploy --dry-run --config wrangler.integration.jsonc --outdir ../worker-dist
+      - name: Build production Worker bundle without deploying
+        working-directory: worker
+        run: npx wrangler deploy --dry-run --config wrangler.jsonc --outdir ../worker-dist-production
       - name: Dependency security audit
         working-directory: worker
         run: npm audit --audit-level=high
@@ -110,4 +113,41 @@ jobs:
           assert payload.get("success") is True and payload.get("status") == "online", payload
           assert payload.get("checks") == {"d1": True, "r2": True}, payload
           print("Isolated Worker deployed; D1 and R2 health checks passed.")
+          PY
+      - name: Deploy Worker to production
+        id: deploy_production
+        if: github.ref == 'refs/heads/main'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f40bac20e33648ca225d23a214d7f07a
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN is required; refusing to deploy production without authenticated access."
+            exit 1
+          fi
+          npx wrangler deploy --config wrangler.jsonc
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: Verify production Worker and bindings
+        if: steps.deploy_production.outputs.deployed == 'true'
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          base = "https://appnest-api.anas-grow-up-3.workers.dev/api"
+          origin = "https://appnest-ekd.pages.dev"
+          request = urllib.request.Request(
+              base + "/health",
+              headers={"Origin": origin, "User-Agent": "APPNEST-Production-Release-Smoke/1.0"},
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              payload = json.load(response)
+          assert payload.get("success") is True and payload.get("status") == "online", payload
+          assert payload.get("checks") == {"d1": True, "r2": True}, payload
+          for route, key in (("/categories", "categories"), ("/apps", "apps")):
+              req = urllib.request.Request(base + route, headers={"Origin": origin})
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  data = json.load(response)
+                  assert response.headers.get("Access-Control-Allow-Origin") == origin
+              assert data.get("success") is True and isinstance(data.get(key), list), data
+          print("Production Worker online; D1/R2 and public API smoke checks passed.")
           PY

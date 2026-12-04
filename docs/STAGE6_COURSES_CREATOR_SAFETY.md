@@ -1,7 +1,7 @@
 # APPNEST Stage 6 — Courses, Creator Earnings and Trust
 
 **Branch:** `feat/appnest-stable-api`  
-**Implementation status:** source and automated regression work added; CI and real-service acceptance must pass before this stage can be called accepted.
+**Implementation status:** source and automated regression work added; CI passed and migration 20261204 was applied to the isolated integration D1. Real Telegram/device acceptance remains open.
 
 ## Implemented in source
 
@@ -10,7 +10,7 @@
 - Course authors can add, edit and delete lessons. Each lesson stores title, description, HTTPS material URL, order, duration and preview flag.
 - A creator must confirm rights to the course materials and platform publication rules. New/changed creator courses return to draft and require admin moderation before publication.
 - Paid course access is granted only by the signed Telegram payment webhook after matching invoice payload, buyer, XTR currency, amount and pending order. Client-side invoice status is not the authority.
-- Paid lesson content remains hidden unless the server confirms an active paid enrollment; preview lessons can be exposed before purchase.
+- Paid lesson content URLs are returned only after the server confirms access; preview lessons can be exposed before purchase. Important: when an author supplies an ordinary public HTTPS URL, APPNEST cannot prevent that external host from being accessed or the URL being shared. Private paid materials need a private R2 object and an access-checked Worker delivery route; that upload/delivery flow is not yet implemented.
 - Lesson completion is stored per enrollment and course progress is returned by the API.
 - If a course uses a Telegram channel, creation verifies that the APPNEST bot is a channel administrator. After a verified payment, the server creates a per-user invite link with a one-member limit and a 24-hour expiry. No permanent shared channel link is used.
 - Course payments create an immutable creator earnings ledger with gross Stars, platform commission and creator net Stars.
@@ -27,13 +27,13 @@
 - Stars receipts and course access are server-authoritative. A browser callback alone never activates an enrollment.
 - Creator earnings are an internal accounting ledger. The payout workflow is a manual request/review process; it does **not** automatically transfer Stars from the bot owner to another Telegram user. Do not promise automatic withdrawals until a supported payout rail is implemented and tested.
 - Legal acceptance is a platform record, not a blanket waiver of APPNEST's legal responsibilities. The final terms should receive legal review for the markets in which APPNEST operates.
-- The migration `20261204_stage6_creator_courses_safety.sql` must be applied to the isolated integration D1 before deploying this source there. It has not been applied to production.
+- The migration `20261204_stage6_creator_courses_safety.sql` is applied to the isolated integration D1. The Stage 6 Worker source is not deployed to the integration Worker yet; it is not deployed to production.
 - Live Telegram Stars payment/refund, bot channel-admin permissions, real personal invite creation, real channel membership, Android Telegram WebView and Android Chrome acceptance remain separate external tests.
 
 ## Required acceptance
 
-- [ ] Latest GitHub Actions run succeeds, including Worker tests and the complete D1 migration smoke test.
-- [ ] Verify migration 0017 on an isolated test D1 and confirm zero foreign-key violations.
+- [x] GitHub Actions run #810 succeeded: 98 Worker tests, 49 Python tests, syntax, integration Worker health, public API smoke and D1 migration smoke all passed.
+- [x] Applied 20261204_stage6_creator_courses_safety.sql only to appnest-integration-db; all 8 new tables exist, migration ledger records the file, PRAGMA foreign_key_check returned 0 rows, and the user count stayed at 2.
 - [ ] Create a course as a non-admin creator, add/edit/delete lessons, submit it, approve it as admin and confirm it appears in the public Academy.
 - [ ] Verify free course access and progress.
 - [ ] Run a real Telegram Stars paid-course purchase; verify no access before the signed webhook and access after it.

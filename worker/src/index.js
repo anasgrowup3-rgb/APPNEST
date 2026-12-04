@@ -2223,6 +2223,46 @@ async function handle(request, env) {
       return json({success:true});
     }
 
+    if(/^\/admin\/courses\/\d+\/lessons$/.test(path)&&method==="GET"){
+      const courseId=Number(path.split("/")[3]);
+      const course=await env.DB.prepare("SELECT id,title FROM appnest_courses WHERE id=?").bind(courseId).first();
+      if(!course)return fail("Курс не найден",404);
+      const {results=[]}=await env.DB.prepare("SELECT id,course_id,title,description,content_url,sort_order,duration_minutes,is_preview,created_at,updated_at FROM appnest_course_lessons WHERE course_id=? ORDER BY sort_order,id").bind(courseId).all();
+      return json({success:true,course,lessons:results});
+    }
+    if(/^\/admin\/courses\/\d+\/lessons$/.test(path)&&method==="POST"){
+      const courseId=Number(path.split("/")[3]),body=await readJson(request);
+      const title=clean(body.title,140),description=clean(body.description,2000),content=clean(body.content_url,1000);
+      const duration=Number(body.duration_minutes||0),sort=Number(body.sort_order||0);
+      if(!title||!Number.isSafeInteger(duration)||duration<0||duration>10000||!Number.isSafeInteger(sort)||sort<0||(content&&!validHttpUrl(content)))return fail("Проверьте название, HTTPS-ссылку, длительность и порядок урока");
+      const course=await env.DB.prepare("SELECT id FROM appnest_courses WHERE id=?").bind(courseId).first();
+      if(!course)return fail("Курс не найден",404);
+      const created=await env.DB.prepare("INSERT INTO appnest_course_lessons(course_id,title,description,content_url,sort_order,duration_minutes,is_preview) VALUES(?,?,?,?,?,?,?)").bind(courseId,title,description,content,sort,duration,body.is_preview===true?1:0).run();
+      await env.DB.prepare("UPDATE appnest_courses SET status='draft',review_status='pending',updated_at=datetime('now') WHERE id=?").bind(courseId).run();
+      await audit(env,userId,"course.lesson.create",String(created.meta.last_row_id),"course="+courseId+"; "+title);
+      return json({success:true,id:created.meta.last_row_id},201);
+    }
+    if(/^\/admin\/courses\/\d+\/lessons\/\d+$/.test(path)&&method==="PATCH"){
+      const parts=path.split("/"),courseId=Number(parts[3]),lessonId=Number(parts[5]),body=await readJson(request);
+      const lesson=await env.DB.prepare("SELECT id FROM appnest_course_lessons WHERE id=? AND course_id=?").bind(lessonId,courseId).first();
+      if(!lesson)return fail("Урок не найден",404);
+      const fields={title:140,description:2000,content_url:1000},sets=[],values=[];
+      for(const [key,max] of Object.entries(fields))if(body[key]!==undefined){const value=clean(body[key],max);if(key==="title"&&!value)return fail("Название урока обязательно");if(key==="content_url"&&value&&!validHttpUrl(value))return fail("Ссылка на урок должна использовать HTTPS");sets.push(key+"=?");values.push(value);}
+      for(const key of ["sort_order","duration_minutes"])if(body[key]!==undefined){const value=Number(body[key]),max=key==="duration_minutes"?10000:100000;if(!Number.isSafeInteger(value)||value<0||value>max)return fail("Проверьте порядок и длительность урока");sets.push(key+"=?");values.push(value);}
+      if(body.is_preview!==undefined){if(typeof body.is_preview!=="boolean")return fail("Некорректный режим предпросмотра");sets.push("is_preview=?");values.push(body.is_preview?1:0);}
+      if(!sets.length)return fail("Нет изменений для сохранения");
+      sets.push("updated_at=datetime('now')");values.push(lessonId,courseId);
+      await env.DB.prepare("UPDATE appnest_course_lessons SET "+sets.join(",")+" WHERE id=? AND course_id=?").bind(...values).run();
+      await audit(env,userId,"course.lesson.update",String(lessonId),"course="+courseId);
+      return json({success:true});
+    }
+    if(/^\/admin\/courses\/\d+\/lessons\/\d+$/.test(path)&&method==="DELETE"){
+      const parts=path.split("/"),courseId=Number(parts[3]),lessonId=Number(parts[5]);
+      const changed=await env.DB.prepare("DELETE FROM appnest_course_lessons WHERE id=? AND course_id=?").bind(lessonId,courseId).run();
+      if(!changed.meta?.changes)return fail("Урок не найден",404);
+      await audit(env,userId,"course.lesson.delete",String(lessonId),"course="+courseId);
+      return json({success:true});
+    }
     if(path==="/admin/courses"&&method==="GET"){
       const [courses,enrollments]=await Promise.all([
         env.DB.prepare("SELECT c.*, (SELECT COUNT(*) FROM appnest_course_enrollments e WHERE e.course_id=c.id AND e.status='active' AND e.payment_status='paid') enrolled_count FROM appnest_courses c ORDER BY c.id DESC LIMIT 100").all(),

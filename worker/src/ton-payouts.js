@@ -1,7 +1,14 @@
 import { Buffer } from "buffer";
 import { mnemonicToPrivateKey, signVerify } from "@ton/crypto";
 import { Address, Cell, contractAddress, loadStateInit } from "@ton/core";
-import { TonClient, WalletContractV4, SendMode, internal } from "@ton/ton";
+import {
+  TonClient,
+  WalletContractV1R1, WalletContractV1R2, WalletContractV1R3,
+  WalletContractV2R1, WalletContractV2R2,
+  WalletContractV3R1, WalletContractV3R2,
+  WalletContractV4, WalletContractV5R1,
+  SendMode, internal
+} from "@ton/ton";
 
 const PROOF_PREFIX = Buffer.from("ton-proof-item-v2/", "utf8");
 const CONNECT_PREFIX = Buffer.from([0xff, 0xff, ...Buffer.from("ton-connect", "utf8")]);
@@ -55,6 +62,40 @@ function expectedDomain(env) {
   try { return new URL(origin).hostname.toLowerCase(); } catch { return ""; }
 }
 
+function extractWalletPublicKey(stateInit, address, network) {
+  const simple = slice => { slice.loadUint(32); return slice.loadBuffer(32); };
+  const subwallet = slice => { slice.loadUint(32); slice.loadUint(32); return slice.loadBuffer(32); };
+  const candidates = [
+    { name:"V1R1", make:()=>WalletContractV1R1.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:simple },
+    { name:"V1R2", make:()=>WalletContractV1R2.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:simple },
+    { name:"V1R3", make:()=>WalletContractV1R3.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:simple },
+    { name:"V2R1", make:()=>WalletContractV2R1.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:simple },
+    { name:"V2R2", make:()=>WalletContractV2R2.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:simple },
+    { name:"V3R1", make:()=>WalletContractV3R1.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:subwallet },
+    { name:"V3R2", make:()=>WalletContractV3R2.create({workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:subwallet },
+    { name:"V4R2", make:()=>WalletContractV4.create({workchain:address.workChain,publicKey:Buffer.alloc(32),walletId:V4_WALLET_ID}), read:subwallet },
+    { name:"V5R1", make:()=>WalletContractV5R1.create({walletId:{networkGlobalId:Number(network)},workchain:address.workChain,publicKey:Buffer.alloc(32)}), read:s=>{
+      const signatureAllowed=s.loadBoolean();
+      s.loadUint(32);
+      const walletId=Number(s.loadUint(32));
+      const expected=WalletContractV5R1.create({walletId:{networkGlobalId:Number(network)},workchain:address.workChain,publicKey:Buffer.alloc(32)}).init.data.beginParse();
+      expected.loadBoolean(); expected.loadUint(32);
+      const expectedWalletId=Number(expected.loadUint(32));
+      if(!signatureAllowed||walletId!==expectedWalletId)throw new Error("Wallet V5R1 is not configured for the connected TON network or signature access is disabled");
+      return s.loadBuffer(32);
+    }}
+  ];
+  for(const candidate of candidates){
+    try{
+      const template=candidate.make();
+      if(stateInit.code?.hash().equals(template.init.code.hash())){
+        return {publicKey:candidate.read(stateInit.data.beginParse()),version:candidate.name};
+      }
+    }catch{}
+  }
+  return null;
+}
+
 export async function verifyTonWalletProof(env, request, challenge) {
   try {
     const address = Address.parse(String(request.address || ""));
@@ -64,7 +105,7 @@ export async function verifyTonWalletProof(env, request, challenge) {
     const domain = String(proof.domain?.value || "").toLowerCase();
     const domainBytes = Buffer.from(domain, "utf8");
     const expected = expectedDomain(env);
-    if (!expected || domain !== expected || Number(proof.domain?.lengthBytes) !== domainBytes.length) {
+    if (!expected || !domain.includes(".") || !/^[a-z0-9.-]+$/i.test(domain) || domain !== expected || Number(proof.domain?.lengthBytes) !== domainBytes.length) {
       return { ok: false, reason: "TON proof domain mismatch" };
     }
     const timestamp = Number(proof.timestamp);
@@ -78,20 +119,12 @@ export async function verifyTonWalletProof(env, request, challenge) {
 
     const stateCell = Cell.fromBase64(String(request.wallet_state_init || request.state_init || ""));
     const stateInit = loadStateInit(stateCell.beginParse());
-    const template = WalletContractV4.create({
-      workchain: address.workChain,
-      publicKey: Buffer.alloc(32),
-      walletId: V4_WALLET_ID
-    });
-    if (!stateInit.code || !stateInit.data || !stateInit.code.hash().equals(template.init.code.hash())) {
-      return { ok: false, reason: "Unsupported wallet contract. Connect a TON Wallet V4R2 account." };
-    }
-    const data = stateInit.data.beginParse();
-    data.loadUint(32);
-    data.loadUint(32);
-    const publicKey = data.loadBuffer(32);
+    if (!stateInit.code || !stateInit.data) return { ok: false, reason: "Wallet StateInit is incomplete" };
     const derivedAddress = contractAddress(address.workChain, stateInit);
     if (!derivedAddress.equals(address)) return { ok: false, reason: "Wallet address does not match its StateInit" };
+    const extracted = extractWalletPublicKey(stateInit,address,network);
+    if (!extracted) return { ok: false, reason: "Unsupported TON wallet contract. Use a standard Wallet V1–V5 account." };
+    const publicKey = extracted.publicKey;
     if (request.public_key && !equalBytes(decodePublicKey(request.public_key), publicKey)) {
       return { ok: false, reason: "Wallet public key mismatch" };
     }
@@ -116,6 +149,7 @@ export async function verifyTonWalletProof(env, request, challenge) {
       address_raw: address.toRawString(),
       network,
       public_key: safeHex(publicKey),
+      wallet_version: extracted.version,
       domain
     };
   } catch (error) {

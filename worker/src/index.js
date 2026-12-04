@@ -2706,7 +2706,7 @@ async function handle(request, env) {
         safeAll("SELECT id,title,kind,creative_url,target_url,active,starts_at,ends_at,priority,impressions,clicks FROM appnest_ad_campaigns ORDER BY id DESC LIMIT 50"),
         safeAll("SELECT id,chat_id,title,invite_url,enabled FROM appnest_required_channels ORDER BY id"),
         safeAll("SELECT substr(created_at,1,10) day,COUNT(*) count FROM appnest_downloads GROUP BY substr(created_at,1,10) ORDER BY day DESC LIMIT 14"),
-        safeFirst("SELECT value FROM appnest_settings WHERE key='subscription_mode'",{value:"all"})
+        safeFirst("SELECT value FROM appnest_settings WHERE key='subscription_mode'",{value:"all"}),
          safeFirst("SELECT COUNT(*) campaigns,COALESCE(SUM(impressions),0) impressions,COALESCE(SUM(clicks),0) clicks,SUM(CASE WHEN active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now') THEN 1 ELSE 0 END) active_campaigns,SUM(CASE WHEN ends_at<datetime('now') THEN 1 ELSE 0 END) ended_campaigns FROM appnest_ad_campaigns",{campaigns:0,impressions:0,clicks:0,active_campaigns:0,ended_campaigns:0}),
          safeAll("SELECT day,SUM(impressions) impressions,SUM(clicks) clicks FROM appnest_ad_frequency WHERE day>=date('now','-29 days') GROUP BY day ORDER BY day DESC LIMIT 30"),
          safeFirst("SELECT SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) paid_stars,SUM(CASE WHEN status='refunded' THEN 1 ELSE 0 END) refunded_orders,COALESCE(SUM(CASE WHEN status='refunded' THEN amount_stars ELSE 0 END),0) refunded_stars FROM appnest_promotion_payments",{paid_orders:0,paid_stars:0,refunded_orders:0,refunded_stars:0})

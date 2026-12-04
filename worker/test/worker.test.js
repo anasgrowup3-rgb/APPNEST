@@ -63,6 +63,23 @@ test("anonymous page visit endpoint validates and records a session visit", asyn
   assert.equal(rejected.status, 400);
 });
 
+test("TON Connect manifest and PNG icon are public and CORS-open", async () => {
+  const manifestResponse=await worker.fetch(new Request("https://api.example/api/ton-connect-manifest.json",{headers:{Origin:"https://wallet.example"}}),{ALLOWED_ORIGIN:"https://appnest-ekd.pages.dev"});
+  assert.equal(manifestResponse.status,200);
+  assert.equal(manifestResponse.headers.get("access-control-allow-origin"),"*");
+  assert.equal(manifestResponse.headers.get("access-control-allow-credentials"),null);
+  const manifest=await manifestResponse.json();
+  assert.equal(manifest.name,"APPNEST");
+  assert.equal(manifest.url,"https://appnest-ekd.pages.dev");
+  assert.match(manifest.iconUrl,/\/api\/ton-connect-icon\.png$/);
+  const iconResponse=await worker.fetch(manifest.iconUrl,{});
+  assert.equal(iconResponse.status,200);
+  assert.equal(iconResponse.headers.get("access-control-allow-origin"),"*");
+  assert.match(iconResponse.headers.get("content-type"),/image\/png/);
+  const bytes=new Uint8Array(await iconResponse.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0,8)],[137,80,78,71,13,10,26,10]);
+});
+
 test("health endpoint performs read-only D1 and R2 binding probes without Telegram session", async () => {
   const response = await call("/health");
   assert.equal(response.status, 200);

@@ -281,5 +281,14 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('/admin/payments/products/', JS)
         self.assertIn('name="price_stars"', JS)
 
+
+    def test_developer_promotion_prices_are_loaded_from_admin_managed_products(self):
+        self.assertIn('value="featured" disabled', HTML)
+        self.assertIn('value="category_top" disabled', HTML)
+        self.assertNotIn("$10 / 7 дней", HTML)
+        self.assertNotIn("$5 / 7 дней", HTML)
+        self.assertIn("promotions.prices?.[key]", JS)
+        self.assertIn("option.disabled=!price?.active", JS)
+
 if __name__ == "__main__":
     unittest.main()

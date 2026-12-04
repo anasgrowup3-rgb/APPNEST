@@ -18,6 +18,19 @@ jobs:
       - name: Install Worker runtime dependencies
         working-directory: worker
         run: npm install --no-package-lock --ignore-scripts
+      - name: Dependency security audit details
+        working-directory: worker
+        run: |
+          npm audit --json > /tmp/appnest-npm-audit.json || true
+          node - <<'NODE'
+          const audit = require('/tmp/appnest-npm-audit.json');
+          const entries = Object.entries(audit.vulnerabilities || {});
+          console.log(JSON.stringify(entries.map(([name, item]) => ({
+            name, severity: item.severity, direct: item.isDirect,
+            range: item.range, fixAvailable: item.fixAvailable
+          })), null, 2));
+          console.log('Audit totals:', JSON.stringify(audit.metadata?.vulnerabilities || {}));
+          NODE
       - name: Worker and Mini App syntax
         run: |
           node --check worker/src/index.js

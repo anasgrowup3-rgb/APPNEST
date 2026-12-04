@@ -156,7 +156,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn("TON_CONNECT_UI", JS)
         self.assertIn("/developer/ton-wallet/verify", JS)
         self.assertIn("style.css?v=appnest-soft3d-2", HTML)
-        self.assertIn("design-system.css?v=appnest-soft3d-3", HTML)
+        self.assertIn("design-system.css?v=appnest-soft3d-4", HTML)
         self.assertIn('name="theme-color" content="#171820"', HTML)
         self.assertIn("#page-admin", ADMIN_CSS)
         self.assertIn("@media(max-width:480px)", ADMIN_CSS)

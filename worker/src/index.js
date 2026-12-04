@@ -520,28 +520,56 @@ async function ensureTelegramWebhook(env) {
   const webhookUrl = telegramWebhookUrl(env);
   if (!webhookUrl) return { status: env.APP_ENV === "integration" ? "missing_integration_webhook_url" : "missing_webhook_url" };
   const secret = await telegramWebhookSecret(env);
-  const commands = [
-    { command: "start", description: "Запустить APPNEST" },
-    { command: "apps", description: "Каталог приложений" },
-    { command: "open", description: "Открыть каталог" },
-    { command: "catalog", description: "Открыть каталог" },
-    { command: "about", description: "Что такое APPNEST" },
-    { command: "support", description: "Помощь и поддержка" },
-    { command: "feedback", description: "Отправить отзыв" },
-    { command: "language", description: "Сменить язык" },
-    { command: "terms", description: "Правила и условия" },
-    { command: "help", description: "Список команд" },
-    { command: "paysupport", description: "Поддержка платежей" },
-    { command: "id", description: "Мой Telegram ID" }
-  ];
-  await telegramApi(env, "setWebhook", {
+  const commandSets = {
+    ru: [
+      { command: "start", description: "Запустить APPNEST" },
+      { command: "apps", description: "Каталог приложений" },
+      { command: "open", description: "Открыть каталог" },
+      { command: "about", description: "Что такое APPNEST" },
+      { command: "support", description: "Помощь и поддержка" },
+      { command: "feedback", description: "Отправить отзыв" },
+      { command: "language", description: "Сменить язык" },
+      { command: "terms", description: "Правила и условия" },
+      { command: "help", description: "Список команд" },
+      { command: "paysupport", description: "Поддержка платежей" },
+      { command: "id", description: "Мой Telegram ID" }
+    ],
+    tj: [
+      { command: "start", description: "Оғози APPNEST" },
+      { command: "apps", description: "Каталоги барномаҳо" },
+      { command: "open", description: "Кушодани каталог" },
+      { command: "about", description: "Дар бораи APPNEST" },
+      { command: "support", description: "Ёрӣ ва дастгирӣ" },
+      { command: "feedback", description: "Фиристодани пешниҳод" },
+      { command: "language", description: "Иваз кардани забон" },
+      { command: "terms", description: "Шартҳо ва қоидаҳо" },
+      { command: "help", description: "Рӯйхати фармонҳо" },
+      { command: "paysupport", description: "Дастгирии пардохт" },
+      { command: "id", description: "Telegram ID-и ман" }
+    ],
+    en: [
+      { command: "start", description: "Start APPNEST" },
+      { command: "apps", description: "Browse the app catalog" },
+      { command: "open", description: "Open the catalog" },
+      { command: "about", description: "About APPNEST" },
+      { command: "support", description: "Help and support" },
+      { command: "feedback", description: "Send feedback" },
+      { command: "language", description: "Change language" },
+      { command: "terms", description: "Terms and conditions" },
+      { command: "help", description: "Show available commands" },
+      { command: "paysupport", description: "Payment support" },
+      { command: "id", description: "Show my Telegram ID" }
+    ]
+  };  await telegramApi(env, "setWebhook", {
     url: webhookUrl,
     secret_token: secret,
     allowed_updates: ["message", "callback_query", "pre_checkout_query", "chat_member", "my_chat_member"],
     drop_pending_updates: false,
     max_connections: 40
   });
-  await telegramApi(env, "setMyCommands", { commands });
+  await telegramApi(env, "setMyCommands", { commands: commandSets.ru });
+  await telegramApi(env, "setMyCommands", { commands: commandSets.tj, language_code: "tj" });
+  await telegramApi(env, "setMyCommands", { commands: commandSets.en, language_code: "en" });
   return { status: "configured", url: telegramWebhookUrl(env) };
 }
 async function telegramSend(env, chatId, text, replyMarkup) {

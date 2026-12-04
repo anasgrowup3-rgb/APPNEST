@@ -29,7 +29,7 @@ EXPECTED_TABLES = {
     "appnest_app_price_history", "appnest_app_purchases", "appnest_monetization_settings",
     "appnest_user_preferences", "appnest_user_notifications",
     "appnest_course_lessons", "appnest_course_progress", "appnest_course_creator_ledger",
-    "appnest_content_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
+    "appnest_content_reports", "appnest_ad_reports", "appnest_user_legal_acceptances", "appnest_apk_security_reviews",
     "appnest_creator_payout_requests", "appnest_course_monetization_settings",
     "appnest_ton_payout_settings", "appnest_creator_ton_wallets", "appnest_ton_wallet_challenges",
     "appnest_creator_payout_items", "appnest_ton_payouts", "appnest_platform_fee_ledger",
@@ -90,7 +90,7 @@ class MigrationSmokeTest(unittest.TestCase):
             "idx_appnest_promotion_payments_user_status",
             "idx_course_payments_user_status", "idx_course_payments_enrollment",
             "idx_ton_wallet_challenge_expiry", "idx_creator_payout_items_request", "idx_creator_payout_items_source",
-            "idx_ton_payout_queue", "idx_platform_fee_ledger_created",
+            "idx_ton_payout_queue", "idx_platform_fee_ledger_created", "idx_ad_reports_queue",
             "idx_page_visits_day", "idx_page_visits_page_day", "idx_app_reviews_public", "idx_app_reviews_moderation", "idx_manual_promotions_live", "idx_manual_promotions_app", "idx_app_price_history_app", "idx_app_purchases_user", "idx_app_purchases_app", "idx_app_purchases_pending", "idx_app_versions_status", "idx_user_notifications_inbox"
         } <= indexes)
 

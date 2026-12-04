@@ -1475,3 +1475,27 @@ test("admin developer directory is protected and returns a real empty collection
   assert.equal(response.status,200);
   assert.deepEqual((await response.json()).developers,[]);
 });
+
+
+test("admin lesson management is protected and can create a validated course lesson", async () => {
+  assert.equal((await call("/admin/courses/1/lessons")).status,401);
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let inserted=0,audited=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_courses WHERE id=?"))return{bind:()=>({first:async()=>({id:1})})};
+    if(sql.includes("INSERT INTO appnest_course_lessons"))return{bind:()=>({run:async()=>{inserted++;return{meta:{changes:1,last_row_id:9}};}})};
+    if(sql.includes("INSERT INTO appnest_admin_audit"))return{bind:()=>({run:async()=>{audited++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const response=await call("/admin/courses/1/lessons",{method:"POST",initData:signedInitData(42),environment,body:{
+    title:"Первый урок",description:"Введение",content_url:"https://example.com/lesson",sort_order:1,duration_minutes:12,is_preview:true
+  }});
+  assert.equal(response.status,201);
+  assert.equal((await response.json()).id,9);
+  assert.equal(inserted,1);
+  assert.equal(audited,1);
+  const invalid=await call("/admin/courses/1/lessons",{method:"POST",initData:signedInitData(42),environment,body:{
+    title:"Небезопасный урок",content_url:"javascript:alert(1)",sort_order:1,duration_minutes:12
+  }});
+  assert.equal(invalid.status,400);
+});

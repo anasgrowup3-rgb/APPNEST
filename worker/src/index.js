@@ -1652,21 +1652,23 @@ async function handle(request, env) {
     const safeAds=results.filter(ad=>validHttpUrl(ad.target_url)&&(!ad.creative_url||validHttpUrl(ad.creative_url))).slice(0,5);
     const today=new Date().toISOString().slice(0,10),shown=[];
     for(const ad of safeAds){const cap=await env.DB.prepare("SELECT impressions FROM appnest_ad_frequency WHERE user_id=? AND ad_id=? AND day=?").bind(userId,ad.id,today).first();if((cap?.impressions||0)<3)shown.push(ad);}
-    return json({success:true,ads:shown});
+    return json({success:true,ads:shown,frequency_cap:{impressions_per_ad_per_day:3}});
   }
-  if (path.startsWith("/ads/") && method === "POST" && /\/(impression|click)$/.test(path)) {
+  if (path.startsWith("/ads/") && method === "POST" && /\\/(impression|click)$/.test(path)) {
     const bits=path.split("/"),id=Number(bits[2]),action=bits[3],today=new Date().toISOString().slice(0,10);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID рекламы");
     const ad=await env.DB.prepare("SELECT id FROM appnest_ad_campaigns WHERE id=? AND active=1 AND starts_at<=datetime('now') AND ends_at>=datetime('now')").bind(id).first();
-    if(!ad) return fail("Реклама не найдена",404);
+    if(!ad)return fail("Реклама не найдена или кампания завершена",404);
     if(action==="impression"){
       const changed=await env.DB.prepare("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,impressions) VALUES(?,?,?,1) ON CONFLICT(user_id,ad_id,day) DO UPDATE SET impressions=impressions+1 WHERE impressions<3").bind(userId,id,today).run();
-      if(!changed.meta?.changes) return json({success:true,limited:true});
+      if(!changed.meta?.changes)return json({success:true,recorded:false,limited:true});
       await env.DB.prepare("UPDATE appnest_ad_campaigns SET impressions=impressions+1 WHERE id=?").bind(id).run();
-    }else{
-      await env.DB.prepare("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,clicks) VALUES(?,?,?,1) ON CONFLICT(user_id,ad_id,day) DO UPDATE SET clicks=clicks+1").bind(userId,id,today).run();
-      await env.DB.prepare("UPDATE appnest_ad_campaigns SET clicks=clicks+1 WHERE id=?").bind(id).run();
+      return json({success:true,recorded:true});
     }
-    return json({success:true});
+    const clicked=await env.DB.prepare("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,clicks) SELECT ?,?,?,1 WHERE EXISTS(SELECT 1 FROM appnest_ad_frequency WHERE user_id=? AND ad_id=? AND day=? AND impressions>0) ON CONFLICT(user_id,ad_id,day) DO UPDATE SET clicks=clicks+1 WHERE clicks<1").bind(userId,id,today,userId,id,today).run();
+    if(!clicked.meta?.changes)return json({success:true,recorded:false,limited:true});
+    await env.DB.prepare("UPDATE appnest_ad_campaigns SET clicks=clicks+1 WHERE id=?").bind(id).run();
+    return json({success:true,recorded:true});
   }
   if (path === "/subscription/status" && method === "GET") return json({success:true,...await subscriptionCheck(env,userId)});
   if (path.startsWith("/admin/")) {
@@ -1829,11 +1831,16 @@ async function handle(request, env) {
     if(path.startsWith("/admin/growth/campaigns/")&&method==="PATCH"){
       const id=Number(path.split("/")[4]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный ID кампании");
-      if(!["active","paused","draft","archived"].includes(b.status))return fail("Допустимые статусы: active, paused, draft, archived");
-      const changed=await env.DB.prepare("UPDATE appnest_growth_campaigns SET status=?,updated_at=datetime('now') WHERE id=?").bind(b.status,id).run();
-      if(!changed.meta?.changes)return fail("Кампания не найдена",404);
-      await audit(env,userId,"growth.campaign.status",String(id),b.status);
-      return json({success:true,status:b.status});
+      const current=await env.DB.prepare("SELECT * FROM appnest_growth_campaigns WHERE id=?").bind(id).first();
+      if(!current)return fail("Кампания не найдена",404);
+      const title=b.title===undefined?current.title:clean(b.title,120),message=b.message===undefined?current.message:clean(b.message,1000),cta=b.cta_label===undefined?current.cta_label:clean(b.cta_label,40),target=b.target_url===undefined?current.target_url:clean(b.target_url,500),category=b.target_category===undefined?current.target_category:clean(b.target_category,80),starts=b.starts_at===undefined?current.starts_at:clean(b.starts_at,32),ends=b.ends_at===undefined?current.ends_at:clean(b.ends_at,32),status=b.status===undefined?current.status:b.status;
+      let parsed;try{parsed=new URL(target);}catch{return fail("Укажите корректную HTTPS-ссылку");}
+      if(!title||!message||parsed.protocol!=="https:"||!Number.isFinite(Date.parse(starts))||!Number.isFinite(Date.parse(ends))||Date.parse(ends)<=Date.parse(starts))return fail("Проверьте название, текст, HTTPS-ссылку и период кампании");
+      if(!["active","paused","draft","archived"].includes(status))return fail("Допустимые статусы: active, paused, draft, archived");
+      const changed=await env.DB.prepare("UPDATE appnest_growth_campaigns SET title=?,message=?,cta_label=?,target_url=?,target_category=?,starts_at=?,ends_at=?,status=?,updated_at=datetime('now') WHERE id=?").bind(title,message,cta,target,category,starts,ends,status,id).run();
+      if(!changed.meta?.changes)return fail("Кампания не обновлена",409);
+      await audit(env,userId,b.status!==undefined?"growth.campaign.status":"growth.campaign.update",String(id),status);
+      return json({success:true,status,ctr:Number(current.impressions)>0?Number(current.clicks)/Number(current.impressions):0});
     }
     if(path.startsWith("/admin/growth/campaigns/")&&method==="DELETE"){
       const id=Number(path.split("/")[4]);

@@ -1200,6 +1200,25 @@
     $("#modalContent").innerHTML = "";
   }
 
+  async function openAdminCourseLessons(courseId) {
+    const data=await request("/admin/courses/"+encodeURIComponent(courseId)+"/lessons");
+    const rows=(data.lessons||[]).map(lesson=>'<article class="admin-data-row"><div><strong>'+escapeHTML(lesson.sort_order+'. '+lesson.title)+'</strong><small>'+(Number(lesson.duration_minutes)||0)+' мин · '+(Number(lesson.is_preview)?"Предпросмотр":"Только после доступа")+' · '+escapeHTML(lesson.content_url||"Материал не прикреплён")+'</small></div><div class="admin-actions"><button type="button" data-admin-course-lesson-edit="'+Number(lesson.id)+'" data-course-id="'+Number(courseId)+'" data-title="'+escapeHTML(lesson.title)+'" data-description="'+escapeHTML(lesson.description||"")+'" data-content-url="'+escapeHTML(lesson.content_url||"")+'" data-sort-order="'+Number(lesson.sort_order||0)+'" data-duration="'+Number(lesson.duration_minutes||0)+'" data-preview="'+Number(lesson.is_preview||0)+'">Изменить</button><button type="button" data-admin-course-lesson-delete="'+Number(lesson.id)+'" data-course-id="'+Number(courseId)+'">Удалить</button></div></article>').join("")||'<p class="admin-empty">Уроков пока нет. Добавь первый урок ниже.</p>';
+    openModal('<h2>Уроки курса: '+escapeHTML(data.course?.title||"Курс")+'</h2><div id="adminCourseLessonList">'+rows+'</div><form id="adminCourseLessonForm" data-course-id="'+Number(courseId)+'"><h3>Добавить урок</h3><label>Название<input name="title" maxlength="140" required></label><label>Описание<textarea name="description" maxlength="2000"></textarea></label><label>Ссылка на материал (HTTPS)<input name="content_url" type="url" placeholder="https://..."></label><label>Порядок<input name="sort_order" type="number" min="0" value="'+((data.lessons||[]).length+1)+'" required></label><label>Длительность (минуты)<input name="duration_minutes" type="number" min="0" max="10000" value="0" required></label><label class="setting-row"><input name="is_preview" type="checkbox"> Бесплатный предпросмотр</label><button type="submit" class="primary-button full-button">Добавить урок</button></form>');
+    const form=$("#adminCourseLessonForm");
+    form?.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const button=form.querySelector('button[type="submit"]'),d=new FormData(form),lessonId=form.dataset.lessonId;
+      const payload={title:d.get("title"),description:d.get("description"),content_url:d.get("content_url"),sort_order:Number(d.get("sort_order")),duration_minutes:Number(d.get("duration_minutes")),is_preview:d.get("is_preview")==="on"};
+      button.disabled=true;
+      try{
+        await request("/admin/courses/"+encodeURIComponent(courseId)+"/lessons"+(lessonId?"/"+encodeURIComponent(lessonId):""),{method:lessonId?"PATCH":"POST",body:JSON.stringify(payload)});
+        toast(lessonId?"Урок обновлён":"Урок добавлен");
+        await openAdminCourseLessons(courseId);
+      }catch(error){toast(error.message||"Не удалось сохранить урок");}
+      finally{button.disabled=false;}
+    });
+  }
+
   async function loadAdmin() {
     if (!state.isAdmin) return navigate("home");
     const sectionRequests = [
@@ -1555,6 +1574,7 @@
     if(courseList&&!failures.courses){(coursesData.courses||[]).forEach(x=>addAdminRow(courseList,x.title,(Number(x.price_stars)>0?Number(x.price_stars)+" ⭐":Number(x.price_usd)>0?"$"+Number(x.price_usd).toFixed(2):"Бесплатно")+" · "+x.language+" · "+x.status+" · "+Number(x.enrolled_count||0)+" записей",[
       {label:x.status==="published"?"Снять с публикации":"Опубликовать",data:{courseStatus:String(x.id),status:x.status==="published"?"archived":"published"}},
       {label:"Изменить",data:{courseEdit:String(x.id),title:x.title,summary:x.summary||"",description:x.description||"",category:x.category||"general",level:x.level||"beginner",language:x.language||"ru",priceStars:String(x.price_stars||0),coverUrl:x.cover_url||"",contentUrl:x.content_url||""}},
+      {label:"Уроки",data:{adminCourseLessons:String(x.id)}},
       {label:"Удалить",data:{courseDelete:String(x.id)}}
     ]));if(!courseList.children.length)courseList.textContent="Курсов пока нет.";}
     const enrollments=$("#adminCourseEnrollments");
@@ -2060,6 +2080,31 @@
       root.querySelectorAll("[data-extra-panel]").forEach(panel=>{panel.hidden=panel!==selected;});
       root.querySelectorAll("[data-extra-tab]").forEach(button=>{const active=button===extraTab;button.classList.toggle("active",active);button.setAttribute("aria-selected",active?"true":"false");});
       selected.scrollIntoView?.({behavior:"smooth",block:"nearest"});
+      return;
+    }
+    const adminCourseLessons=event.target.closest("[data-admin-course-lessons]");
+    if(adminCourseLessons){openAdminCourseLessons(Number(adminCourseLessons.dataset.adminCourseLessons)).catch(error=>toast(error.message||"Не удалось загрузить уроки"));return;}
+    const adminLessonEdit=event.target.closest("[data-admin-course-lesson-edit]");
+    if(adminLessonEdit){
+      const form=$("#adminCourseLessonForm");if(!form)return;
+      form.dataset.lessonId=adminLessonEdit.dataset.adminCourseLessonEdit;
+      form.elements.title.value=adminLessonEdit.dataset.title||"";
+      form.elements.description.value=adminLessonEdit.dataset.description||"";
+      form.elements.content_url.value=adminLessonEdit.dataset.contentUrl||"";
+      form.elements.sort_order.value=adminLessonEdit.dataset.sortOrder||0;
+      form.elements.duration_minutes.value=adminLessonEdit.dataset.duration||0;
+      form.elements.is_preview.checked=adminLessonEdit.dataset.preview==="1";
+      form.querySelector('button[type="submit"]').textContent="Сохранить изменения";
+      form.scrollIntoView?.({behavior:"smooth",block:"center"});
+      return;
+    }
+    const adminLessonDelete=event.target.closest("[data-admin-course-lesson-delete]");
+    if(adminLessonDelete){
+      if(!confirm("Удалить этот урок? Его прогресс обучения также будет удалён."))return;
+      const courseId=Number(adminLessonDelete.dataset.courseId),lessonId=Number(adminLessonDelete.dataset.adminCourseLessonDelete);
+      request("/admin/courses/"+courseId+"/lessons/"+lessonId,{method:"DELETE"})
+        .then(()=>{toast("Урок удалён");return openAdminCourseLessons(courseId);})
+        .catch(error=>toast(error.message||"Не удалось удалить урок"));
       return;
     }
     const courseLessons=event.target.closest("[data-course-lessons]");

@@ -93,3 +93,17 @@ CREATE TABLE IF NOT EXISTS appnest_apk_security_reviews (
   UNIQUE(app_id,apk_sha256)
 );
 CREATE INDEX IF NOT EXISTS idx_apk_security_review_status ON appnest_apk_security_reviews(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS appnest_creator_payout_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  creator_id TEXT NOT NULL,
+  amount_stars INTEGER NOT NULL CHECK(amount_stars > 0),
+  payout_note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','paid','rejected')),
+  moderator_id TEXT,
+  moderator_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_payout_queue ON appnest_creator_payout_requests(status,created_at DESC);

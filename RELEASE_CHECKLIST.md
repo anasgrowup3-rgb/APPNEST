@@ -104,9 +104,10 @@ Important: the current Stage 5 Worker source has not been deployed to `appnest-i
 - [x] Added mandatory registration terms checkbox and versioned consent record.
 - [x] Added APK security review queue records that explicitly report `not_scanned` when no antivirus scanner is configured.
 - [x] Added developer payout requests and admin review states; balances are not represented as automatic Telegram Stars transfers.
+- [x] Added a partial unique D1 index and atomic insert guard so a creator cannot open duplicate pending/approved payout requests.
 - [x] Added Mini App course search/sort, author workspace, lesson/progress views, course purchase history, report form, admin complaint/payout/security review panels and success animation.
-- [x] GitHub Actions run #810 passed after Stage 6 source changes: 98 Worker tests, 49 Python tests, Worker/Mini App syntax, isolated integration Worker health, public API smoke and D1 migration smoke.
-- [x] Applied `20261204_stage6_creator_courses_safety.sql` only to `appnest-integration-db`; 8 new tables present, migration ledger updated, `PRAGMA foreign_key_check` returned 0 rows, existing user count stayed at 2 and all new business tables remain empty.
+- [x] GitHub Actions run #816 passed after Stage 6 hardening: 101 Worker tests, 49 Python tests, Worker/Mini App syntax, isolated integration Worker health, public API smoke and D1 migration smoke.
+- [x] Applied `20261204_stage6_creator_courses_safety.sql` and `20261204_stage6_payout_guard.sql` only to `appnest-integration-db`; 8 new tables present, migration ledger updated, payout unique index exists, no duplicate open claims, `PRAGMA foreign_key_check` returned 0 rows and existing user count stayed at 2.
 - [ ] Real Telegram Stars purchase/refund and private invite creation/revocation not yet verified.
 - [ ] Physical Android Telegram WebView/Chrome acceptance not yet verified.
 - [ ] Actual malware scanner integration is not configured; no antivirus guarantee may be made.

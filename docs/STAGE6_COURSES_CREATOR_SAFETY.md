@@ -28,19 +28,20 @@
 - Stars receipts and course access are server-authoritative. A browser callback alone never activates an enrollment.
 - Creator earnings are an internal accounting ledger. The payout workflow is a manual request/review process; it does **not** automatically transfer Stars from the bot owner to another Telegram user. The administrator must only mark a request paid after an actual external settlement. Do not promise automatic withdrawals until a supported payout rail is implemented and tested.
 - Legal acceptance is a platform record, not a blanket waiver of APPNEST's legal responsibilities. The final terms should receive legal review for the markets in which APPNEST operates.
-- The migration `20261204_stage6_creator_courses_safety.sql` is applied to the isolated integration D1. The Stage 6 Worker source is not deployed to the integration Worker yet; it is not deployed to production.
+- The migrations `20261204_stage6_creator_courses_safety.sql` and `20261204_stage6_payout_guard.sql` are applied to the isolated integration D1. The payout guard index exists, there were no duplicate open payout requests before it was added, and the existing user count remained 2. The Stage 6 Worker source is not deployed to the integration Worker yet; it is not deployed to production.
 - Live Telegram Stars payment/refund, bot channel-admin permissions, real personal invite creation, real channel membership, Android Telegram WebView and Android Chrome acceptance remain separate external tests.
 
 ## Required acceptance
 
-- [x] GitHub Actions run #810 succeeded: 98 Worker tests, 49 Python tests, syntax, integration Worker health, public API smoke and D1 migration smoke all passed.
-- [x] Applied 20261204_stage6_creator_courses_safety.sql only to appnest-integration-db; all 8 new tables exist, migration ledger records the file, PRAGMA foreign_key_check returned 0 rows, and the user count stayed at 2.
+- [x] GitHub Actions run #816 succeeded: 101 Worker tests, 49 Python tests, syntax, integration Worker health, public API smoke and D1 migration smoke all passed.
+- [x] Applied `20261204_stage6_creator_courses_safety.sql` and `20261204_stage6_payout_guard.sql` only to `appnest-integration-db`; all 8 new tables exist, both migration files are in `d1_migrations`, the unique payout index exists, `PRAGMA foreign_key_check` returned 0 rows, there were no duplicate open payout claims, and the user count stayed at 2.
 - [ ] Create a course as a non-admin creator, add/edit/delete lessons, submit it, approve it as admin and confirm it appears in the public Academy.
 - [ ] Verify free course access and progress.
 - [ ] Run a real Telegram Stars paid-course purchase; verify no access before the signed webhook and access after it.
 - [ ] Verify one-time invite creation for a test channel, member limit, expiry, retry after failure and revocation on refund.
 - [ ] Verify duplicate webhook delivery cannot create duplicate ledger rows or duplicate payout balances.
-- [ ] Verify concurrent payout requests cannot reserve the same creator earnings twice.
+- [x] Verify the D1 partial unique index rejects a second open payout request for the same creator.
+- [ ] Exercise simultaneous payout API requests end-to-end under load.
 - [ ] Verify real course Stars refund and enrollment revocation.
 - [ ] Verify report submission and admin moderation with separate test accounts.
 - [ ] Verify email, guest and Telegram first-access flows block until consent is checked and record the accepted terms version.

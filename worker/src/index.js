@@ -568,7 +568,7 @@ async function ensureTelegramWebhook(env) {
     max_connections: 40
   });
   await telegramApi(env, "setMyCommands", { commands: commandSets.ru });
-  await telegramApi(env, "setMyCommands", { commands: commandSets.tj, language_code: "tj" });
+  await telegramApi(env, "setMyCommands", { commands: commandSets.tj, language_code: "tg" });
   await telegramApi(env, "setMyCommands", { commands: commandSets.en, language_code: "en" });
   return { status: "configured", url: telegramWebhookUrl(env) };
 }

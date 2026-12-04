@@ -150,7 +150,7 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
 
     def test_admin_styles_are_versioned_and_mobile_responsive(self):
         self.assertIn("./admin.css?v=appnest-admin-v6-empty-states", HTML)
-        self.assertIn("script.js?v=appnest-v30-no-theme-toggle", HTML)
+        self.assertIn("script.js?v=appnest-v31-admin-timeouts", HTML)
         self.assertIn("developerTonConnectButton", HTML)
         self.assertIn("developerTonPayoutHistory", HTML)
         self.assertIn("TON_CONNECT_UI", JS)
@@ -260,6 +260,14 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev/" }', WORKER)
         self.assertIn('web_app: { url: "https://appnest-ekd.pages.dev" }', WORKER)
         self.assertNotIn("appnest-web.anas-grow-up-3.workers.dev", WORKER)
+
+
+    def test_admin_requests_are_bounded_and_statistics_never_start_blank(self):
+        self.assertIn("const timeoutId = setTimeout", JS)
+        self.assertIn("APPNEST_REQUEST_TIMEOUT", JS)
+        self.assertIn("Загружаем реальные показатели из D1", JS)
+        self.assertIn('id="adminAnalytics" aria-live="polite"', HTML)
+        self.assertIn("Все доступные разделы загружены.", JS)
 
 if __name__ == "__main__":
     unittest.main()

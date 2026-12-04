@@ -58,7 +58,7 @@ function decodePublicKey(value) {
 function expectedDomain(env) {
   const configured = String(env.TON_CONNECT_DOMAIN || "").trim();
   if (configured) return configured.toLowerCase();
-  const origin = String(env.ALLOWED_ORIGIN || "https://appnest-ekd.pages.dev").split(",")[0].trim();
+  const origin = String(env.ALLOWED_ORIGIN || env.ALLOWED_ORIGINS || "https://appnest-ekd.pages.dev").split(",")[0].trim();
   try { return new URL(origin).hostname.toLowerCase(); } catch { return ""; }
 }
 

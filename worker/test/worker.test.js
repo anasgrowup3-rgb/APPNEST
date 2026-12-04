@@ -1562,3 +1562,26 @@ test("admin can finish an ad campaign and overview exposes real ad and Stars fin
   assert.equal(typeof data.ad_stats.ctr,"number");
   assert.equal(typeof data.promotion_finance.net_stars,"number");
 });
+
+
+test("ad complaint submission is unique and administrators can moderate reports", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let created=0,updated=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_ad_campaigns WHERE id=?"))return{bind:()=>({first:async()=>({id:4})})};
+    if(sql.includes("INSERT INTO appnest_ad_reports"))return{bind:()=>({run:async()=>{created++;return{meta:{changes:1,last_row_id:12}};}})};
+    if(sql.includes("UPDATE appnest_ad_reports SET status="))return{bind:()=>({run:async()=>{updated++;return{meta:{changes:1}};}})};
+    if(sql.includes("FROM appnest_ad_reports r JOIN"))return{all:async()=>({results:[{id:12,ad_id:4,ad_title:"Test ad",reason:"Misleading",status:"open"}]})};
+    return original(sql);
+  };
+  const report=await call("/ads/4/report",{method:"POST",initData:signedInitData(7),environment,body:{reason:"Misleading",details:"The destination is unrelated"}});
+  assert.equal(report.status,201);
+  assert.equal((await report.json()).status,"open");
+  assert.equal(created,1);
+  const list=await call("/admin/ad-reports",{initData:signedInitData(42),environment});
+  assert.equal(list.status,200);
+  assert.equal((await list.json()).reports[0].id,12);
+  const moderate=await call("/admin/ad-reports/12",{method:"PATCH",initData:signedInitData(42),environment,body:{status:"resolved",note:"Reviewed"}});
+  assert.equal(moderate.status,200);
+  assert.equal(updated,1);
+});

@@ -2317,6 +2317,13 @@ async function handle(request, env) {
       const tonPayout=await env.DB.prepare("SELECT status FROM appnest_ton_payouts WHERE payout_request_id=?").bind(id).first();
       if(b.status==="paid"&&tonPayout&&tonPayout.status!=="confirmed")return fail("TON-перевод ещё не подтверждён в блокчейне. Нельзя закрыть заявку вручную.",409);
       if(b.status==="rejected"&&tonPayout&&["processing","broadcast","confirmed","manual_review"].includes(tonPayout.status))return fail("Перевод уже отправляется или его результат неизвестен. Сначала проверь транзакцию в блокчейне; отклонять такую заявку нельзя.",409);
+      if(b.status==="rejected"&&tonPayout?.status==="queued"){
+        const cancelled=await env.DB.prepare("UPDATE appnest_ton_payouts SET status='failed',last_error='Creator payout request cancelled by admin before broadcast',updated_at=datetime('now') WHERE payout_request_id=? AND status='queued'").bind(id).run();
+        if(!cancelled.meta?.changes){
+          const current=await env.DB.prepare("SELECT status FROM appnest_ton_payouts WHERE payout_request_id=?").bind(id).first();
+          if(current&&current.status!=="failed")return fail("Очередь TON уже начала обработку. Отклонение отменено ради защиты от двойной выплаты.",409);
+        }
+      }
       const moderatorNote=clean(b.note,800);
       const storedNote=b.status==="paid"?"Внешняя выплата подтверждена, reference: "+paymentReference+(moderatorNote?" | "+moderatorNote:""):moderatorNote;
       const changed=await env.DB.prepare("UPDATE appnest_creator_payout_requests SET status=?,moderator_id=?,moderator_note=?,paid_at=CASE WHEN ?='paid' THEN datetime('now') ELSE paid_at END,updated_at=datetime('now') WHERE id=? AND status IN ('pending','approved')").bind(b.status,String(userId),storedNote,b.status,id).run();
@@ -2338,7 +2345,6 @@ async function handle(request, env) {
             ]);
           }
         }
-        if(b.status==="rejected")await env.DB.prepare("UPDATE appnest_ton_payouts SET status='failed',last_error='Creator payout request rejected by admin',updated_at=datetime('now') WHERE payout_request_id=? AND status='queued'").bind(id).run();
       }
       if(b.status==="approved"){
         const queued=await queueTonPayoutForRequest(env,id);
@@ -2875,6 +2881,7 @@ async function processTonPayoutQueue(env){
   const network=String(env.TON_PAYOUT_NETWORK||"testnet");
   if(settings?.enabled!==1||settings.network!==network)return;
   await env.DB.prepare("UPDATE appnest_ton_payouts SET status='manual_review',last_error='Worker stopped while payout was processing; outcome must be checked before any retry',updated_at=datetime('now') WHERE status='processing' AND processing_started_at<datetime('now','-10 minutes')").run();
+  await env.DB.prepare("UPDATE appnest_ton_payouts SET status='manual_review',last_error='No matching recipient transaction found within 24 hours; check the chain before retrying',updated_at=datetime('now') WHERE status='broadcast' AND broadcast_at<datetime('now','-24 hours')").run();
   const {results:broadcasts=[]}=await env.DB.prepare("SELECT * FROM appnest_ton_payouts WHERE status='broadcast' AND network=? ORDER BY id LIMIT 10").bind(network).all();
   for(const payout of broadcasts){
     try{

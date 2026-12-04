@@ -2608,13 +2608,14 @@ async function handle(request, env) {
     }
 
     if(path==="/admin/developers"&&method==="GET"){
-      const {results=[]}=await env.DB.prepare("SELECT u.telegram_id,u.username,u.first_name,u.is_blocked,u.last_seen_at AS last_seen,COUNT(DISTINCT a.id) apps_count,COUNT(DISTINCT CASE WHEN a.status='published' THEN a.id END) published_apps,COUNT(DISTINCT c.id) courses_count,COUNT(DISTINCT CASE WHEN c.status='published' THEN c.id END) published_courses FROM users u LEFT JOIN appnest_apps a ON a.created_by=u.telegram_id LEFT JOIN appnest_courses c ON c.created_by=u.telegram_id WHERE a.id IS NOT NULL OR c.id IS NOT NULL GROUP BY u.telegram_id ORDER BY apps_count DESC,courses_count DESC,u.last_seen_at DESC LIMIT 200").all();
-      return json({success:true,developers:results});
+      const {results=[]}=await env.DB.prepare("SELECT u.telegram_id,u.username,u.first_name,u.is_blocked,u.last_seen_at AS last_seen,EXISTS(SELECT 1 FROM appnest_admins ad WHERE ad.user_id=u.telegram_id) db_admin,COUNT(DISTINCT a.id) apps_count,COUNT(DISTINCT CASE WHEN a.status='published' THEN a.id END) published_apps,COUNT(DISTINCT c.id) courses_count,COUNT(DISTINCT CASE WHEN c.status='published' THEN c.id END) published_courses FROM users u LEFT JOIN appnest_apps a ON a.created_by=u.telegram_id LEFT JOIN appnest_courses c ON c.created_by=u.telegram_id WHERE a.id IS NOT NULL OR c.id IS NOT NULL GROUP BY u.telegram_id ORDER BY apps_count DESC,courses_count DESC,u.last_seen_at DESC LIMIT 200").all();
+      const envAdmins=(env.ADMIN_IDS||"").split(",").map(value=>value.trim()).filter(Boolean);
+      return json({success:true,developers:results.map(row=>({...row,is_admin:!!row.db_admin||envAdmins.includes(String(row.telegram_id)),can_block:!row.db_admin&&!envAdmins.includes(String(row.telegram_id))}))});
     }
     if (path === "/admin/users" && method === "GET") {
       const {results=[]}=await env.DB.prepare("SELECT u.telegram_id,u.username,u.first_name,u.is_blocked,u.created_at,u.last_seen_at AS last_seen,EXISTS(SELECT 1 FROM appnest_admins a WHERE a.user_id=u.telegram_id) db_admin,EXISTS(SELECT 1 FROM appnest_apps a WHERE a.created_by=u.telegram_id UNION SELECT 1 FROM appnest_courses c WHERE c.created_by=u.telegram_id) is_developer FROM users u ORDER BY u.last_seen_at DESC LIMIT 200").all();
       const envAdmins=(env.ADMIN_IDS||"").split(",").map(value=>value.trim()).filter(Boolean);
-      return json({success:true,users:results.map(row=>({...row,is_admin:!!row.db_admin||envAdmins.includes(String(row.telegram_id)),is_developer:!!row.is_developer}))});
+      return json({success:true,users:results.map(row=>({...row,is_admin:!!row.db_admin||envAdmins.includes(String(row.telegram_id)),is_developer:!!row.is_developer,can_manage_role:String(row.telegram_id)!==String(userId)&&!envAdmins.includes(String(row.telegram_id))}))});
     }
     if(path.startsWith("/admin/users/")&&path.endsWith("/role")&&method==="PATCH"){
       const id=path.split("/")[3],body=await readJson(request),role=clean(body.role,20);

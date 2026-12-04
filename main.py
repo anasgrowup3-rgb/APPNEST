@@ -34,14 +34,14 @@ if not TOKEN:
     raise ValueError("BOT_TOKEN не найден в .env")
 
 parsed_webapp_url = urlsplit(WEBAPP_URL)
-# A hash-specific Pages deployment URL is immutable. Keep old Termux .env files
-# working by routing this bot to the moving preview alias for the active branch.
+# Immutable deployment URLs expire from the release flow. Normalize legacy .env
+# values to the stable production Mini App domain.
 if (
     parsed_webapp_url.scheme == "https"
     and parsed_webapp_url.hostname
     and re.fullmatch(r"[a-f0-9]{8}\.appnest-ekd\.pages\.dev", parsed_webapp_url.hostname, re.IGNORECASE)
 ):
-    WEBAPP_URL = "https://feat-appnest-stable-api.appnest-ekd.pages.dev"
+    WEBAPP_URL = "https://appnest-ekd.pages.dev"
     parsed_webapp_url = urlsplit(WEBAPP_URL)
 
 WEBAPP_READY = (

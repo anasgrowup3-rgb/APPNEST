@@ -1553,17 +1553,18 @@ async function handle(request, env) {
     }
     if(path==="/admin/payments/overview"&&method==="GET"){
       await ensurePromotionProducts(env);
-      const [products,promotionProducts,payments,promotionPayments,appPurchases,appTotals,totals]=await Promise.all([
+      const [products,promotionProducts,payments,promotionPayments,appPurchases,coursePurchases,appTotals,totals]=await Promise.all([
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_hours,active FROM appnest_pro_products ORDER BY duration_hours").all(),
         env.DB.prepare("SELECT product_key,title,description,price_stars,duration_days,active FROM appnest_promotion_products ORDER BY duration_days,product_key").all(),
         env.DB.prepare("SELECT p.id,CAST(p.id AS TEXT) payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_pro_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'promo-'||p.id payment_ref,p.user_id,p.product_key,p.amount_stars,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_promotion_payments p LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT p.id,'app-'||p.id payment_ref,p.user_id,p.app_id,a.title app_title,p.amount_stars,p.platform_fee_stars,p.developer_net_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
+        env.DB.prepare("SELECT p.id,'course-'||p.id payment_ref,p.user_id,p.course_id,c.title course_title,p.amount_stars,p.telegram_charge_id,p.provider_charge_id,p.currency,p.status,p.created_at,p.paid_at,p.refunded_at,u.first_name,u.username FROM appnest_course_payments p JOIN appnest_courses c ON c.id=p.course_id LEFT JOIN users u ON u.telegram_id=p.user_id ORDER BY p.id DESC LIMIT 50").all(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COALESCE(SUM(CASE WHEN status='paid' THEN platform_fee_stars ELSE 0 END),0) platform_fee_stars,COALESCE(SUM(CASE WHEN status='paid' THEN developer_net_stars ELSE 0 END),0) developer_net_stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM appnest_app_purchases").first(),
         env.DB.prepare("SELECT COUNT(*) orders,COALESCE(SUM(CASE WHEN status='paid' THEN amount_stars ELSE 0 END),0) stars,COUNT(DISTINCT CASE WHEN status='paid' THEN user_id END) buyers FROM (SELECT user_id,status,amount_stars FROM appnest_pro_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_promotion_payments UNION ALL SELECT user_id,status,amount_stars FROM appnest_app_purchases UNION ALL SELECT user_id,status,amount_stars FROM appnest_course_payments)").first()
       ]);
       const totalOrders=Number(totals?.orders||0),totalStars=Number(totals?.stars||0),buyers=Number(totals?.buyers||0);
-      return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[]),...(appPurchases.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,100),app_totals:appTotals||{orders:0,stars:0,buyers:0},totals:{orders:totalOrders,stars:totalStars,buyers}});
+      return json({success:true,products:[...(products.results||[]),...(promotionProducts.results||[])],payments:[...(payments.results||[]),...(promotionPayments.results||[]),...(appPurchases.results||[]),...(coursePurchases.results||[])].sort((a,b)=>Number(b.id)-Number(a.id)).slice(0,100),app_totals:appTotals||{orders:0,stars:0,buyers:0},totals:{orders:totalOrders,stars:totalStars,buyers}});
     }
     if(path.startsWith("/admin/payments/products/")&&method==="PATCH"){
       const key=clean(path.split("/")[4],24),b=await readJson(request),stars=Number(b.price_stars),active=typeof b.active==="boolean"?b.active:null;
@@ -2102,6 +2103,9 @@ async function handle(request, env) {
       if(b.status==="paid"){
         await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='paid',paid_at=datetime('now') WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();
         await env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='paid' WHERE app_id IN (SELECT a.id FROM appnest_apps a JOIN appnest_creator_payout_requests p ON p.creator_id=a.created_by WHERE p.id=?) AND payout_status='requested'").bind(id).run();
+      }else if(b.status==="rejected"){
+        await env.DB.prepare("UPDATE appnest_course_creator_ledger SET payout_status='pending' WHERE creator_id=(SELECT creator_id FROM appnest_creator_payout_requests WHERE id=?) AND payout_status='requested'").bind(id).run();
+        await env.DB.prepare("UPDATE appnest_app_purchases SET payout_status='pending' WHERE app_id IN (SELECT a.id FROM appnest_apps a JOIN appnest_creator_payout_requests p ON p.creator_id=a.created_by WHERE p.id=?) AND payout_status='requested'").bind(id).run();
       }
       await audit(env,userId,"creator.payout.moderate",String(id),b.status);
       return json({success:true,status:b.status});

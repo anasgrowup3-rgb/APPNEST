@@ -977,17 +977,10 @@
       const data = await request("/me");
       state.language = data.language || state.language || "ru";
       if($("#languageSelect")) $("#languageSelect").value=state.language;
-      const savedTheme = ["system","light","dark"].includes(data.theme) ? data.theme : "system";
-      try {
-        if(savedTheme==="system") localStorage.removeItem("appnest-theme");
-        else localStorage.setItem("appnest-theme",savedTheme);
-      } catch {}
-      const effectiveTheme = savedTheme==="system"
-        ? (tg?.colorScheme==="dark" || (!tg?.colorScheme && window.matchMedia?.("(prefers-color-scheme: dark)").matches) ? "dark" : "light")
-        : savedTheme;
-      document.body.dataset.theme = effectiveTheme;
+      // APPNEST uses one fixed brand appearance; Telegram/system theme is intentionally ignored.
+      document.body.dataset.theme = "dark";
       const themeColor = $('meta[name="theme-color"]');
-      if(themeColor) themeColor.content = effectiveTheme==="dark" ? "#101914" : "#f4f2eb";
+      if(themeColor) themeColor.content = "#171820";
       state.user = data.user || null;
       const pendingReferral=(()=>{try{return localStorage.getItem("appnest-pending-referral")||"";}catch{return "";}})();
       if(pendingReferral){request("/growth/referral/claim",{method:"POST",body:JSON.stringify({code:pendingReferral})}).then(()=>{try{localStorage.removeItem("appnest-pending-referral");}catch{}}).catch(()=>{});}

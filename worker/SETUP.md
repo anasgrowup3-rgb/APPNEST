@@ -207,7 +207,7 @@ Required Worker variables/secrets (never commit them):
 - `TON_CONNECT_APP_URL` — public HTTPS origin of the deployed Mini App, for example the existing APPNEST Pages origin.
 - `TON_CONNECT_DOMAIN` — exact hostname used in the TON Connect manifest and proof. It must match the Mini App domain.
 
-The creator links a wallet using TON Connect and a server-issued single-use `ton_proof` challenge. The Worker verifies the Wallet V4R2 StateInit, derived address, public key, domain, timestamp and Ed25519 signature before storing the wallet. Other wallet contract versions are rejected rather than trusting a client-supplied public key.
+The creator links a wallet using TON Connect and a server-issued single-use `ton_proof` challenge. The Worker verifies a standard Wallet V1R1–V5R1 StateInit, derived address, extracted public key, domain, timestamp and Ed25519 signature before storing the wallet. Unsupported wallet contracts are rejected rather than trusting a client-supplied public key.
 
 Admin settings store a manual nanoTON-per-Star rate, minimum payout and refund hold period. The rate is locked into each payout; it is not fetched from an exchange and must be chosen deliberately. Telegram Stars receipts remain the source of the creator's earnings and APPNEST's platform fee. APPNEST cannot split incoming Telegram Stars directly into creator TON wallets.
 

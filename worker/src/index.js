@@ -1237,7 +1237,7 @@ async function handle(request, env) {
   if(path==="/courses"&&method==="GET"){
     const language=clean(url.searchParams.get("language"),2);
     const category=clean(url.searchParams.get("category"),60);
-    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.review_status,c.created_by,c.channel_access_enabled,c.created_at,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,
+    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.review_status,c.created_by,c.channel_access_enabled,c.created_at,(SELECT COALESCE(NULLIF(u.first_name,''),NULLIF(u.username,''),'Автор') FROM users u WHERE u.telegram_id=c.created_by LIMIT 1) author_name,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,
       e.status enrollment_status,e.payment_status,
       CASE WHEN (c.price_stars=0 AND c.price_usd=0) OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
       FROM appnest_courses c LEFT JOIN appnest_course_enrollments e ON e.course_id=c.id AND e.user_id=?

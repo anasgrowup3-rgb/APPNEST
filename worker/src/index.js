@@ -2038,7 +2038,7 @@ async function handle(request, env) {
       for(const [key,max] of Object.entries(fields))if(b[key]!==undefined){const value=clean(b[key],max);if((key==="content_url"||key==="cover_url")&&value&&!validHttpUrl(value))return fail("Ссылки курса должны использовать HTTPS");sets.push(key+"=?");values.push(value);}
       if(b.level!==undefined){if(!["beginner","intermediate","advanced","all"].includes(b.level))return fail("Некорректный уровень");sets.push("level=?");values.push(b.level);}
       if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
-      if(b.status!==undefined){if(!["draft","published","archived"].includes(b.status))return fail("Некорректный статус");sets.push("status=?");values.push(b.status);}
+      if(b.status!==undefined){if(!["draft","published","archived"].includes(b.status))return fail("Некорректный статус");sets.push("status=?");values.push(b.status);sets.push("review_status=?");values.push(b.status==="published"?"approved":b.status==="archived"?"rejected":"pending");}
       if(b.price_usd!==undefined){const price=Number(b.price_usd);if(!Number.isFinite(price)||price<0||price>10000)return fail("Некорректная цена");sets.push("price_usd=?");values.push(price);}
       if(b.price_stars!==undefined){const stars=Number(b.price_stars);if(!Number.isInteger(stars)||stars<0||stars>10000)return fail("Цена курса должна быть 0–10000 Stars");sets.push("price_stars=?");values.push(stars);}
       if(!sets.length)return fail("Нет изменений");

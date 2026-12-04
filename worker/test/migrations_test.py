@@ -33,6 +33,7 @@ EXPECTED_TABLES = {
     "appnest_creator_payout_requests", "appnest_course_monetization_settings",
     "appnest_ton_payout_settings", "appnest_creator_ton_wallets", "appnest_ton_wallet_challenges",
     "appnest_creator_payout_items", "appnest_ton_payouts", "appnest_platform_fee_ledger",
+    "appnest_creator_reward_reviews",
 }
 
 class MigrationSmokeTest(unittest.TestCase):

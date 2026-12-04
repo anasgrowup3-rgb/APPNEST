@@ -1274,8 +1274,13 @@ async function handle(request, env) {
       (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-30 days')) downloads_30d,
       (SELECT COUNT(DISTINCT d.user_id) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-30 days')) users_30d
       FROM appnest_apps a WHERE a.created_by=? ORDER BY downloads_30d DESC,a.created_at DESC LIMIT 100`).bind(userId).all();
+    const [unique7,unique30]=await Promise.all([
+      env.DB.prepare("SELECT COUNT(DISTINCT d.user_id) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-7 days')").bind(userId).first(),
+      env.DB.prepare("SELECT COUNT(DISTINCT d.user_id) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days')").bind(userId).first()
+    ]);
     const totals=results.reduce((acc,a)=>({all:acc.all+Number(a.downloads||0),week:acc.week+Number(a.downloads_7d||0),month:acc.month+Number(a.downloads_30d||0)}),{all:0,week:0,month:0});
-    return json({success:true,totals,apps:results});
+    totals.unique_users_7d=Number(unique7?.total||0);totals.unique_users_30d=Number(unique30?.total||0);
+    return json({success:true,totals,apps:results,metric_source:"appnest_downloads",periods:[7,30]});
   }
   if(path==="/developer/courses"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_stars,c.cover_url,c.status,c.review_status,c.telegram_channel_id,c.channel_access_enabled,c.created_at,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,(SELECT COALESCE(SUM(creator_net_stars),0) FROM appnest_course_creator_ledger x WHERE x.course_id=c.id) earned_stars FROM appnest_courses c WHERE c.created_by=? ORDER BY c.id DESC LIMIT 100").bind(String(userId)).all();
@@ -1483,34 +1488,60 @@ async function handle(request, env) {
     return json({success:true,enrollment:{status:"active",payment_status:"paid"},message:"Вы записаны на бесплатный курс."});
   }
   if(path==="/developer/creator-rewards"&&method==="GET"){
-    const {results=[]}=await env.DB.prepare("SELECT r.id,r.app_id,a.title,r.platform,r.video_url,r.claimed_views,r.verified_views,r.reward_placement,r.status,r.reward_days,r.starts_at,r.ends_at,r.admin_notes,r.created_at FROM appnest_creator_reward_submissions r JOIN appnest_apps a ON a.id=r.app_id WHERE r.owner_id=? ORDER BY r.id DESC LIMIT 50").bind(userId).all();
-    return json({success:true,submissions:results,tiers:[{views:500,days:3},{views:2000,days:7},{views:5000,days:14},{views:10000,days:30},{views:25000,days:60}]});
+    const {results=[]}=await env.DB.prepare("SELECT r.id,r.app_id,a.title,r.platform,r.video_url,r.claimed_views,r.verified_views,r.reward_placement,r.status,r.reward_days,r.starts_at,r.ends_at,r.admin_notes,r.created_at,r.updated_at FROM appnest_creator_reward_submissions r JOIN appnest_apps a ON a.id=r.app_id WHERE r.owner_id=? ORDER BY r.id DESC LIMIT 50").bind(userId).all();
+    const history=(await env.DB.prepare("SELECT h.submission_id,h.status,h.verified_views,h.reward_days,h.moderator_note,h.created_at FROM appnest_creator_reward_reviews h JOIN appnest_creator_reward_submissions r ON r.id=h.submission_id WHERE r.owner_id=? ORDER BY h.id DESC LIMIT 100").bind(userId).all()).results||[];
+    return json({success:true,submissions:results,history,tiers:[{views:500,days:3},{views:2000,days:7},{views:5000,days:14},{views:10000,days:30},{views:25000,days:60}]});
   }
   if(path==="/developer/creator-rewards"&&method==="POST"){
-    const b=await readJson(request),appId=Number(b.app_id),platform=clean(b.platform,20),videoUrl=clean(b.video_url,500),claimed=Math.max(0,Math.min(100000000,Math.floor(Number(b.claimed_views)||0))),placement=clean(b.reward_placement,20);
+    const b=await readJson(request),appId=Number(b.app_id),platform=clean(b.platform,20),claimed=Math.max(0,Math.min(100000000,Math.floor(Number(b.claimed_views)||0))),placement=clean(b.reward_placement,20);
+    let videoUrl=clean(b.video_url,500);
     if(!Number.isSafeInteger(appId)||appId<1||!["tiktok","youtube","instagram"].includes(platform)||!["featured","category_top"].includes(placement)||claimed<500)return fail("Укажите приложение, платформу, ссылку и не менее 500 заявленных просмотров");
+    if(await rateLimit(env,"creator-reward:"+userId,5,86400))return fail("Лимит заявок достигнут. Попробуйте завтра.",429);
     let parsed;try{parsed=new URL(videoUrl);}catch{return fail("Некорректная ссылка на видео");}
     const host=parsed.hostname.toLowerCase().replace(/^www\./,"");
     const allowed=platform==="tiktok"?["tiktok.com"]:platform==="youtube"?["youtube.com","youtu.be"]:["instagram.com"];
-    if(parsed.protocol!=="https:"||!allowed.some(domain=>host===domain||host.endsWith("."+domain)))return fail("Ссылка не соответствует выбранной платформе");
+    if(parsed.protocol!=="https:"||!allowed.some(domain=>host===domain||host.endsWith("."+domain))||parsed.username||parsed.password)return fail("Ссылка не соответствует выбранной платформе");
+    parsed.hash="";
+    for(const key of [...parsed.searchParams.keys()])if(/^utm_/i.test(key)||["fbclid","igsh","si","feature"].includes(key.toLowerCase()))parsed.searchParams.delete(key);
+    videoUrl=parsed.toString();
     const app=await env.DB.prepare("SELECT id,title,status FROM appnest_apps WHERE id=? AND created_by=?").bind(appId,userId).first();
     if(!app||app.status!=="published")return fail("Выберите своё опубликованное приложение",404);
     const pending=await env.DB.prepare("SELECT id FROM appnest_creator_reward_submissions WHERE owner_id=? AND app_id=? AND status='pending'").bind(userId,appId).first();
     if(pending)return fail("Для этого приложения уже есть заявка на проверке",409);
     try{
       const ins=await env.DB.prepare("INSERT INTO appnest_creator_reward_submissions(app_id,owner_id,platform,video_url,claimed_views,reward_placement) VALUES(?,?,?,?,?,?)").bind(appId,userId,platform,videoUrl,claimed,placement).run();
+      await notifyUser(env,userId,"system","Заявка Creator Rewards получена","Видео принято в очередь ручной проверки. Заявленные просмотры не считаются подтверждёнными до решения модератора.","creator_reward",ins.meta.last_row_id);
       await audit(env,userId,"creator.reward.request",String(ins.meta.last_row_id),app.title);
       return json({success:true,id:ins.meta.last_row_id,status:"pending",message:"Заявка отправлена на ручную проверку. Просмотры и срок продвижения подтвердит модератор."},201);
     }catch(error){if(String(error?.message||"").includes("UNIQUE"))return fail("Это видео уже отправлено на проверку",409);throw error;}
   }
 
   if(path==="/developer/analytics"&&method==="GET"){
-    const active=await env.DB.prepare("SELECT id FROM appnest_developer_plan_requests WHERE user_id=? AND status='active' AND payment_status='paid' AND ends_at>=datetime('now') ORDER BY ends_at DESC LIMIT 1").bind(userId).first();
-    if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный Developer Pro",premium_required:true},403);
-    const {results=[]}=await env.DB.prepare("SELECT a.id,a.title,a.downloads,COUNT(d.id) downloads_30d,COUNT(DISTINCT d.user_id) users_30d,SUM(CASE WHEN d.created_at>=datetime('now','-7 days') THEN 1 ELSE 0 END) downloads_7d,(SELECT COUNT(*) FROM appnest_favorites f WHERE f.app_id=a.id) favorites FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-30 days') WHERE a.created_by=? GROUP BY a.id ORDER BY downloads_30d DESC,a.downloads DESC").bind(userId).all();
-    const daily=(await env.DB.prepare("SELECT d.app_id,date(d.created_at) day,COUNT(*) downloads FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days') GROUP BY d.app_id,date(d.created_at) ORDER BY day ASC").bind(userId).all()).results||[];
-    const summary=results.reduce((acc,a)=>({downloads_30d:acc.downloads_30d+Number(a.downloads_30d||0),downloads_7d:acc.downloads_7d+Number(a.downloads_7d||0),users_30d:acc.users_30d+Number(a.users_30d||0)}),{downloads_30d:0,downloads_7d:0,users_30d:0});
-    return json({success:true,summary,apps:results,daily});
+    const active=await activeProEntitlement(env,userId);
+    if(!active)return json({success:false,error:"Для расширенной аналитики нужен активный APPNEST Pro",premium_required:true},403);
+    const days=Number(url.searchParams.get("days")||30);
+    if(![3,7,14,30,60].includes(days))return fail("Период должен быть 3, 7, 14, 30 или 60 дней");
+    const {results=[]}=await env.DB.prepare(`SELECT a.id,a.title,a.category,a.version,a.version_code,a.downloads,
+      (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-'||?||' days')) downloads_period,
+      (SELECT COUNT(DISTINCT d.user_id) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-'||?||' days')) unique_users_period,
+      (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-7 days')) downloads_7d,
+      (SELECT COUNT(*) FROM appnest_downloads d WHERE d.app_id=a.id AND d.created_at>=datetime('now','-30 days')) downloads_30d,
+      (SELECT COUNT(*) FROM appnest_favorites f WHERE f.app_id=a.id) favorites
+      FROM appnest_apps a WHERE a.created_by=? ORDER BY downloads_period DESC,a.downloads DESC LIMIT 100`).bind(days,days,userId).all();
+    const [total,unique,daily,categories,versions]=await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-'||?||' days')").bind(userId,days).first(),
+      env.DB.prepare("SELECT COUNT(DISTINCT d.user_id) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-'||?||' days')").bind(userId,days).first(),
+      env.DB.prepare("SELECT date(d.created_at) day,COUNT(*) downloads,COUNT(DISTINCT d.user_id) unique_users FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-'||?||' days') GROUP BY date(d.created_at) ORDER BY day ASC").bind(userId,days).all(),
+      env.DB.prepare("SELECT COALESCE(NULLIF(a.category,''),'Без категории') category,COUNT(d.id) downloads,COUNT(DISTINCT d.user_id) unique_users FROM appnest_apps a LEFT JOIN appnest_downloads d ON d.app_id=a.id AND d.created_at>=datetime('now','-'||?||' days') WHERE a.created_by=? GROUP BY a.category ORDER BY downloads DESC,category ASC").bind(days,userId).all(),
+      env.DB.prepare("SELECT a.id app_id,a.title app_title,v.version,v.version_code,v.status,v.created_at FROM appnest_app_versions v JOIN appnest_apps a ON a.id=v.app_id WHERE a.created_by=? ORDER BY a.id,v.version_code DESC LIMIT 200").bind(userId).all()
+    ]);
+    const summary={period_days:days,downloads:Number(total?.total||0),unique_users:Number(unique?.total||0),downloads_7d:0,downloads_30d:0};
+    const [d7,d30]=await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-7 days')").bind(userId).first(),
+      env.DB.prepare("SELECT COUNT(*) total FROM appnest_downloads d JOIN appnest_apps a ON a.id=d.app_id WHERE a.created_by=? AND d.created_at>=datetime('now','-30 days')").bind(userId).first()
+    ]);
+    summary.downloads_7d=Number(d7?.total||0);summary.downloads_30d=Number(d30?.total||0);
+    return json({success:true,summary,apps:results,daily:daily.results||[],categories:categories.results||[],versions:versions.results||[],periods:[3,7,14,30,60],metric_source:"appnest_downloads",version_note:"Скачивания не связаны с конкретной версией в журнале событий; здесь показаны только опубликованные версии, без выдуманных счётчиков."});
   }
   if(path==="/sponsors"&&method==="GET"){
     const {results=[]}=await env.DB.prepare("SELECT c.id,c.sponsor_name,c.title,c.description,c.channel_title,c.creative_url,c.pricing_model,c.subscriber_goal FROM appnest_sponsor_campaigns c WHERE c.active=1 AND c.starts_at<=datetime('now') AND c.ends_at>=datetime('now') AND (c.subscriber_goal=0 OR (SELECT COUNT(*) FROM appnest_sponsor_members m WHERE m.campaign_id=c.id AND m.status='joined')<c.subscriber_goal) ORDER BY c.id DESC LIMIT 20").all();
@@ -2484,21 +2515,27 @@ async function handle(request, env) {
     if(path.startsWith("/admin/creator-rewards/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
-      const row=await env.DB.prepare("SELECT id,status,claimed_views FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
+      const row=await env.DB.prepare("SELECT id,status,claimed_views,owner_id,app_id FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
       if(!row)return fail("Заявка не найдена",404);
       if(row.status!=="pending")return fail("Эта заявка уже обработана",409);
       const notes=clean(b.admin_notes,1000);
+      let views=0,days=0;
       if(b.status==="rejected"){
-        await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='rejected',admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(notes,String(userId),id).run();
+        const changed=await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='rejected',admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(notes,String(userId),id).run();
+        if(!changed.meta?.changes)return fail("Заявка уже обработана",409);
       }else if(b.status==="approved"){
-        const views=Math.max(0,Math.min(100000000,Math.floor(Number(b.verified_views)||0)));
-        const days=views>=25000?60:views>=10000?30:views>=5000?14:views>=2000?7:views>=500?3:0;
+        views=Math.max(0,Math.min(100000000,Math.floor(Number(b.verified_views)||0)));
+        days=views>=25000?60:views>=10000?30:views>=5000?14:views>=2000?7:views>=500?3:0;
         if(!days)return fail("Для награды нужно подтвердить не менее 500 просмотров");
         if(views>Number(row.claimed_views||0))return fail("Подтверждённые просмотры не могут превышать заявленное количество");
-        await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='approved',verified_views=?,reward_days=?,starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' days'),admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(views,days,days,notes,String(userId),id).run();
+        const changed=await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='approved',verified_views=?,reward_days=?,starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' days'),admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(views,days,days,notes,String(userId),id).run();
+        if(!changed.meta?.changes)return fail("Заявка уже обработана",409);
       }else return fail("Неизвестное действие");
-      await audit(env,userId,"creator.reward.review",String(id),JSON.stringify({status:b.status,verified_views:b.verified_views||0}));
-      return json({success:true});
+      await env.DB.prepare("INSERT INTO appnest_creator_reward_reviews(submission_id,moderator_id,status,verified_views,reward_days,moderator_note) VALUES(?,?,?,?,?,?)").bind(id,String(userId),b.status,views,days,notes).run();
+      if(b.status==="approved")await notifyUser(env,row.owner_id,"system","Creator Rewards одобрена","Подтверждено "+views.toLocaleString("en-US")+" просмотров. Выдано бесплатное продвижение на "+days+" дней.","creator_reward",id);
+      else await notifyUser(env,row.owner_id,"system","Заявка Creator Rewards отклонена",notes||"Модератор отклонил заявку. Проверьте ссылку и данные перед новой отправкой.","creator_reward",id);
+      await audit(env,userId,"creator.reward.review",String(id),JSON.stringify({status:b.status,verified_views:views,reward_days:days}));
+      return json({success:true,status:b.status,verified_views:views,reward_days:days});
     }
 
     if(path==="/admin/developer-plans"&&method==="GET"){

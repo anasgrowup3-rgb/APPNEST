@@ -559,7 +559,7 @@ const TELEGRAM_BOT_TEXT = {
     about: "📱 APPNEST — каталог Android-приложений прямо в Telegram. Изучай приложения, смотри версии и обновления, находи полезные инструменты и скачивай APK через защищённую систему. Каталог развивается — новые приложения будут появляться постепенно.",
     support: "🛟 Нужна помощь с APPNEST? Открой мини-приложение → Профиль → Обратная связь. Опиши проблему и укажи, что именно не работает. По вопросам оплаты используй /paysupport. Никогда не отправляй пароли и коды входа.",
     feedback: "💬 Мы хотим сделать APPNEST лучше! Открой мини-приложение → Профиль → Обратная связь и отправь идею, предложение или сообщение об ошибке. Спасибо за помощь проекту!",
-    terms: "📄 Правила и условия APPNEST: используй /terms, чтобы прочитать условия цифровых покупок и использования сервиса."
+    terms: "📄 Правила и условия APPNEST: используй /terms, чтобы прочитать условия цифровых покупок и использования сервиса.",
     paysupport: "Поддержка платежей APPNEST: откройте мини-приложение → Профиль → Обратная связь и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
     document: "Загрузка APK через чат отключена. Добавляй приложения и файлы через панель администратора APPNEST.",
     paid: "Оплата подтверждена. APPNEST Pro активирован. Спасибо за поддержку проекта! ✨",
@@ -574,7 +574,7 @@ const TELEGRAM_BOT_TEXT = {
     about: "📱 APPNEST — каталоги барномаҳои Android дар Telegram. Барномаҳоро омӯз, версияҳо ва навсозиҳоро бин ва APK-ро тавассути низоми муҳофизатшуда зеркашӣ кун. Каталог тадриҷан васеъ мешавад.",
     support: "🛟 Ба ёрӣ ниёз дорӣ? Mini App-ро кушо → Профил → Алоқа. Мушкилро шарҳ деҳ. Барои масъалаҳои пардохт /paysupport-ро истифода бар. Парол ё рамзи воридшавиро нафирист.",
     feedback: "💬 Биё APPNEST-ро беҳтар кунем! Mini App-ро кушо → Профил → Алоқа ва фикр, пешниҳод ё хатогиро фирист. Барои кӯмак ба лоиҳа ташаккур!",
-    terms: "📄 Шартҳо ва қоидаҳои APPNEST: барои хондани шартҳои хариди рақамӣ ва истифодаи хизматрасонӣ фармони /terms-ро истифода бар."
+    terms: "📄 Шартҳо ва қоидаҳои APPNEST: барои хондани шартҳои хариди рақамӣ ва истифодаи хизматрасонӣ фармони /terms-ро истифода бар.",
     paysupport: "Дастгирии пардохтҳои APPNEST: мини-барномаро кушоед → Профил → Алоқа ва сана, маблағи Stars ва мушкилро нависед. Рамз ё парол нафиристед.",
     document: "Боркунии APK тавассути чат хомӯш аст. Барномаҳо ва файлҳоро аз панели администратори APPNEST илова кунед.",
     paid: "Пардохт тасдиқ шуд. APPNEST Pro фаъол гардид. Барои дастгирии лоиҳа ташаккур! ✨",
@@ -589,7 +589,7 @@ const TELEGRAM_BOT_TEXT = {
     about: "📱 APPNEST is an Android app catalog inside Telegram. Explore apps, check versions and updates, discover useful tools, and download APKs through a protected system. The catalog will keep growing.",
     support: "🛟 Need help with APPNEST? Open the Mini App → Profile → Feedback and describe the issue. For payment questions, use /paysupport. Never share passwords or login codes.",
     feedback: "💬 Help us make APPNEST better! Open the Mini App → Profile → Feedback to send an idea, suggestion, or bug report. Thanks for supporting the project!",
-    terms: "📄 APPNEST terms and conditions: use /terms to read the rules for digital purchases and service usage."
+    terms: "📄 APPNEST terms and conditions: use /terms to read the rules for digital purchases and service usage.",
     paysupport: "APPNEST payment support: open the Mini App → Profile → Feedback and include the date, Stars amount and issue. Never share login codes or passwords.",
     document: "APK uploads through chat are disabled. Add apps and files through the APPNEST admin panel.",
     paid: "Payment confirmed. APPNEST Pro is now active. Thank you for supporting the project! ✨",

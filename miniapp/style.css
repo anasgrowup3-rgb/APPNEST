@@ -1778,3 +1778,5 @@ button,input,textarea,select{font-family:inherit}
 .course-cover{display:block;width:100%;max-height:180px;object-fit:cover;border-radius:14px;margin:0 0 12px}
 #courseMonetizationForm{display:grid;gap:10px;padding:14px;margin:14px 0;border:1px solid var(--border,rgba(173,183,255,.14));border-radius:16px}
 #courseMonetizationForm input{width:100%}
+
+.security-warning{padding:12px 14px;border:1px solid rgba(230,173,76,.35);border-radius:12px;background:rgba(230,173,76,.08);color:var(--muted,#929bb2);font-size:12px;line-height:1.55}

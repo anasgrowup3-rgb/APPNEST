@@ -896,6 +896,29 @@ test("developer basic analytics are available without Developer Pro", async () =
   assert.deepEqual(data.apps, []);
 });
 
+test("developer advanced analytics is Pro-gated and accepts only supported periods", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let proEnabled=false;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,product_key,source,starts_at,ends_at FROM appnest_pro_entitlements"))
+      return{bind:()=>({first:async()=>proEnabled?{id:1}:null})};
+    return original(sql);
+  };
+  const denied=await call("/developer/analytics?days=7",{initData:signedInitData(7),environment});
+  assert.equal(denied.status,403);
+  proEnabled=true;
+  const invalid=await call("/developer/analytics?days=9",{initData:signedInitData(7),environment});
+  assert.equal(invalid.status,400);
+  const valid=await call("/developer/analytics?days=14",{initData:signedInitData(7),environment});
+  assert.equal(valid.status,200);
+  const data=await valid.json();
+  assert.equal(data.summary.period_days,14);
+  assert.equal(data.summary.unique_users,0);
+  assert.deepEqual(data.periods,[3,7,14,30,60]);
+  assert.ok(Array.isArray(data.categories));
+  assert.ok(Array.isArray(data.versions));
+});
+
 test("paid Stars course materials stay private until verified enrollment", async () => {
   const environment = env();
   const originalPrepare = environment.DB.prepare.bind(environment.DB);

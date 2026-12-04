@@ -660,6 +660,7 @@
         </div>
         ${(Array.isArray(app.platforms)?app.platforms:["android"]).includes("android") ? (app.distribution_mode==="paid" ? `<button class="primary-button full-button" data-purchase="${escapeHTML(app.id ?? app.code)}">Купить · ⭐ ${Number(app.price_stars||0)}</button>` : `<button class="primary-button full-button" data-download="${escapeHTML(app.id ?? app.code)}">Скачать бесплатно</button>`) : ""}
         <p class="app-price-label">${app.distribution_mode==="paid"?"Цена приложения: ⭐ "+Number(app.price_stars||0):"Бесплатное приложение"}</p>
+        <p class="security-warning">Это приложение может быть опубликовано независимым разработчиком. Проверка целостности APK не является полной антивирусной проверкой. Перед установкой оцени разрешения и источник файла.</p>
         ${app.ios_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.ios_url)}" target="_blank" rel="noopener noreferrer">${/testflight\.apple\.com/i.test(app.ios_url)?"Установить через TestFlight":"Открыть в App Store"} ↗</a>` : ((Array.isArray(app.platforms)?app.platforms:[]).includes("ios") ? `<span class="app-platform-coming-soon">iOS-версия скоро появится</span>` : "")}
         ${app.web_url ? `<a class="secondary-button full-button" href="${escapeHTML(app.web_url)}" target="_blank" rel="noopener noreferrer">Открыть Web-версию ↗</a>` : ""}
         <button class="secondary-button full-button" data-favorite="${escapeHTML(app.id ?? app.code)}">
@@ -1764,7 +1765,7 @@
     if(contentReport){const note=prompt("Комментарий модератора (необязательно)","")||"";request("/admin/content-reports/"+contentReport.dataset.contentReport,{method:"PATCH",body:JSON.stringify({status:contentReport.dataset.status,note})}).then(()=>{toast("Статус жалобы обновлён");loadAdmin();}).catch(e=>toast(e.message));return;}
     if(event.target.closest("#developerPayoutRequestButton")){
       const button=$("#developerPayoutRequestButton");if(button)button.disabled=true;
-      request("/developer/earnings/payout-request",{method:"POST",body:JSON.stringify({note:"Creator requested payout"})}).then(result=>{toast("Заявка #"+result.id+" на "+result.amount_stars+" ⭐ отправлена на ручную проверку");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{if(button)button.disabled=false;});return;
+      request("/developer/earnings/payout-request",{method:"POST",body:JSON.stringify({note:prompt("Как с тобой связаться для ручной обработки выплаты? Не указывай пароли или коды.","")||""})}).then(result=>{toast("Заявка #"+result.id+" на "+result.amount_stars+" ⭐ отправлена на ручную проверку");loadDeveloperWorkspace();}).catch(e=>toast(e.message)).finally(()=>{if(button)button.disabled=false;});return;
     }
     const creatorPayout=event.target.closest("[data-creator-payout]");
     if(creatorPayout){const warning=creatorPayout.dataset.status==="paid"?"Подтверждаешь, что Stars уже выплачены автору вне APPNEST?":"Изменить статус заявки на выплату?";if(confirm(warning)){const note=prompt("Комментарий или реквизиты ручной обработки (необязательно)","")||"";request("/admin/creator-payouts/"+creatorPayout.dataset.creatorPayout,{method:"PATCH",body:JSON.stringify({status:creatorPayout.dataset.status,note})}).then(()=>{toast("Заявка обновлена");loadAdmin();}).catch(e=>toast(e.message));}return;}

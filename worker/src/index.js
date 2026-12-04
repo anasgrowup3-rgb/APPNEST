@@ -522,10 +522,15 @@ async function ensureTelegramWebhook(env) {
   const secret = await telegramWebhookSecret(env);
   const commands = [
     { command: "start", description: "Запустить APPNEST" },
+    { command: "apps", description: "Каталог приложений" },
     { command: "open", description: "Открыть каталог" },
     { command: "catalog", description: "Открыть каталог" },
+    { command: "about", description: "Что такое APPNEST" },
+    { command: "support", description: "Помощь и поддержка" },
+    { command: "feedback", description: "Отправить отзыв" },
     { command: "language", description: "Сменить язык" },
-    { command: "help", description: "Помощь" },
+    { command: "terms", description: "Правила и условия" },
+    { command: "help", description: "Список команд" },
     { command: "paysupport", description: "Поддержка платежей" },
     { command: "id", description: "Мой Telegram ID" }
   ];
@@ -550,7 +555,11 @@ const TELEGRAM_BOT_TEXT = {
     open: "📱 Открыть APPNEST",
     hint: "Нажми кнопку ниже, чтобы открыть каталог APPNEST.",
     language: "Выбери язык:",
-    help: "APPNEST — каталог Android-приложений.\n\n/open или /catalog — открыть каталог\n/language — сменить язык\n/id — узнать свой Telegram ID\n/paysupport — поддержка платежей",
+    help: "APPNEST — каталог Android-приложений.\n\n/apps — каталог приложений\n/about — информация о проекте\n/support — помощь и поддержка\n/feedback — отправить отзыв\n/language — сменить язык\n/terms — правила и условия\n/id — узнать свой Telegram ID\n/paysupport — поддержка платежей",
+    about: "📱 APPNEST — каталог Android-приложений прямо в Telegram. Изучай приложения, смотри версии и обновления, находи полезные инструменты и скачивай APK через защищённую систему. Каталог развивается — новые приложения будут появляться постепенно.",
+    support: "🛟 Нужна помощь с APPNEST? Открой мини-приложение → Профиль → Обратная связь. Опиши проблему и укажи, что именно не работает. По вопросам оплаты используй /paysupport. Никогда не отправляй пароли и коды входа.",
+    feedback: "💬 Мы хотим сделать APPNEST лучше! Открой мини-приложение → Профиль → Обратная связь и отправь идею, предложение или сообщение об ошибке. Спасибо за помощь проекту!",
+    terms: "📄 Правила и условия APPNEST: используй /terms, чтобы прочитать условия цифровых покупок и использования сервиса."
     paysupport: "Поддержка платежей APPNEST: откройте мини-приложение → Профиль → Обратная связь и укажите дату, сумму в Stars и проблему. Не отправляйте коды входа или пароли.",
     document: "Загрузка APK через чат отключена. Добавляй приложения и файлы через панель администратора APPNEST.",
     paid: "Оплата подтверждена. APPNEST Pro активирован. Спасибо за поддержку проекта! ✨",
@@ -561,7 +570,11 @@ const TELEGRAM_BOT_TEXT = {
     open: "📱 Кушодани APPNEST",
     hint: "Барои кушодани каталоги APPNEST тугмаи поёнро пахш кунед.",
     language: "Забонро интихоб кунед:",
-    help: "APPNEST — каталоги барномаҳои Android.\n\n/open ё /catalog — кушодани каталог\n/language — иваз кардани забон\n/id — гирифтани Telegram ID\n/paysupport — дастгирии пардохт",
+    help: "APPNEST — каталоги барномаҳои Android.\n\n/apps — каталоги барномаҳо\n/about — маълумот дар бораи лоиҳа\n/support — ёрӣ ва дастгирӣ\n/feedback — фиристодани пешниҳод\n/language — иваз кардани забон\n/terms — шартҳо\n/id — гирифтани Telegram ID\n/paysupport — дастгирии пардохт",
+    about: "📱 APPNEST — каталоги барномаҳои Android дар Telegram. Барномаҳоро омӯз, версияҳо ва навсозиҳоро бин ва APK-ро тавассути низоми муҳофизатшуда зеркашӣ кун. Каталог тадриҷан васеъ мешавад.",
+    support: "🛟 Ба ёрӣ ниёз дорӣ? Mini App-ро кушо → Профил → Алоқа. Мушкилро шарҳ деҳ. Барои масъалаҳои пардохт /paysupport-ро истифода бар. Парол ё рамзи воридшавиро нафирист.",
+    feedback: "💬 Биё APPNEST-ро беҳтар кунем! Mini App-ро кушо → Профил → Алоқа ва фикр, пешниҳод ё хатогиро фирист. Барои кӯмак ба лоиҳа ташаккур!",
+    terms: "📄 Шартҳо ва қоидаҳои APPNEST: барои хондани шартҳои хариди рақамӣ ва истифодаи хизматрасонӣ фармони /terms-ро истифода бар."
     paysupport: "Дастгирии пардохтҳои APPNEST: мини-барномаро кушоед → Профил → Алоқа ва сана, маблағи Stars ва мушкилро нависед. Рамз ё парол нафиристед.",
     document: "Боркунии APK тавассути чат хомӯш аст. Барномаҳо ва файлҳоро аз панели администратори APPNEST илова кунед.",
     paid: "Пардохт тасдиқ шуд. APPNEST Pro фаъол гардид. Барои дастгирии лоиҳа ташаккур! ✨",
@@ -572,7 +585,11 @@ const TELEGRAM_BOT_TEXT = {
     open: "📱 Open APPNEST",
     hint: "Tap the button below to open the APPNEST catalog.",
     language: "Choose your language:",
-    help: "APPNEST is an Android app catalog.\n\n/open or /catalog — open the catalog\n/language — change language\n/id — show your Telegram ID\n/paysupport — payment support",
+    help: "APPNEST is an Android app catalog.\n\n/apps — browse apps\n/about — about the project\n/support — help and support\n/feedback — send feedback\n/language — change language\n/terms — terms and conditions\n/id — show your Telegram ID\n/paysupport — payment support",
+    about: "📱 APPNEST is an Android app catalog inside Telegram. Explore apps, check versions and updates, discover useful tools, and download APKs through a protected system. The catalog will keep growing.",
+    support: "🛟 Need help with APPNEST? Open the Mini App → Profile → Feedback and describe the issue. For payment questions, use /paysupport. Never share passwords or login codes.",
+    feedback: "💬 Help us make APPNEST better! Open the Mini App → Profile → Feedback to send an idea, suggestion, or bug report. Thanks for supporting the project!",
+    terms: "📄 APPNEST terms and conditions: use /terms to read the rules for digital purchases and service usage."
     paysupport: "APPNEST payment support: open the Mini App → Profile → Feedback and include the date, Stars amount and issue. Never share login codes or passwords.",
     document: "APK uploads through chat are disabled. Add apps and files through the APPNEST admin panel.",
     paid: "Payment confirmed. APPNEST Pro is now active. Thank you for supporting the project! ✨",
@@ -703,8 +720,14 @@ async function handleTelegramUpdate(request, env) {
 
   if (command === "/start") {
     await telegramSend(env, message.chat.id, t.welcome, telegramKeyboard(language, env));
-  } else if (["/open", "/catalog", "/admin", "/addapp", "/editapp", "/deleteapp", "/apps", "/stats"].includes(command)) {
+  } else if (["/open", "/catalog", "/apps", "/admin", "/addapp", "/editapp", "/deleteapp", "/stats"].includes(command)) {
     await telegramSend(env, message.chat.id, t.hint, telegramKeyboard(language, env));
+  } else if (command === "/about") {
+    await telegramSend(env, message.chat.id, t.about, telegramKeyboard(language, env));
+  } else if (command === "/support") {
+    await telegramSend(env, message.chat.id, t.support);
+  } else if (command === "/feedback") {
+    await telegramSend(env, message.chat.id, t.feedback, telegramKeyboard(language, env));
   } else if (command === "/language") {
     await telegramSend(env, message.chat.id, t.language, telegramLanguageKeyboard());
   } else if (command === "/help") {

@@ -1434,3 +1434,36 @@ test("content report endpoint validates target and reason before recording", asy
   assert.equal(accepted.status,201);
   assert.equal(inserted,1);
 });
+
+
+test("admin analytics period is restricted to supported ranges and reports the selected range", async () => {
+  const response=await call("/admin/analytics/overview?days=7",{initData:signedInitData(42)});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.period_days,7);
+  const fallback=await call("/admin/analytics/overview?days=13",{initData:signedInitData(42)});
+  assert.equal(fallback.status,200);
+  assert.equal((await fallback.json()).period_days,30);
+});
+
+test("admin can grant a database-backed administrator role and the action is audited", async () => {
+  const environment=env();
+  const original=environment.DB.prepare.bind(environment.DB);
+  let granted=0,audited=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT telegram_id FROM users WHERE telegram_id=?"))return{bind:()=>({first:async()=>({telegram_id:"7"})})};
+    if(sql.includes("INSERT OR IGNORE INTO appnest_admins(user_id)"))return{bind:()=>({run:async()=>{granted++;return{meta:{changes:1}};}})};
+    if(sql.includes("INSERT INTO appnest_admin_audit"))return{bind:()=>({run:async()=>{audited++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const response=await call("/admin/users/7/role",{method:"PATCH",initData:signedInitData(42),body:{role:"admin"},environment});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).role,"admin");
+  assert.equal(granted,1);
+  assert.equal(audited,1);
+});
+
+test("administrator role management rejects unauthenticated and non-admin callers", async () => {
+  assert.equal((await call("/admin/users/7/role",{method:"PATCH",body:{role:"admin"}})).status,401);
+  assert.equal((await call("/admin/users/7/role",{method:"PATCH",initData:signedInitData(7),body:{role:"admin"}})).status,403);
+});

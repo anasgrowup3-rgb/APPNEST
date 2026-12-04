@@ -2515,7 +2515,7 @@ async function handle(request, env) {
     if(path.startsWith("/admin/creator-rewards/")&&method==="PATCH"){
       const id=Number(path.split("/")[3]),b=await readJson(request);
       if(!Number.isSafeInteger(id)||id<1)return fail("Некорректная заявка");
-      const row=await env.DB.prepare("SELECT id,status,claimed_views,owner_id,app_id FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
+      const row=await env.DB.prepare("SELECT id,status,claimed_views FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
       if(!row)return fail("Заявка не найдена",404);
       if(row.status!=="pending")return fail("Эта заявка уже обработана",409);
       const notes=clean(b.admin_notes,1000);
@@ -2531,9 +2531,10 @@ async function handle(request, env) {
         const changed=await env.DB.prepare("UPDATE appnest_creator_reward_submissions SET status='approved',verified_views=?,reward_days=?,starts_at=datetime('now'),ends_at=datetime('now','+' || ? || ' days'),admin_notes=?,reviewed_by=?,updated_at=datetime('now') WHERE id=? AND status='pending'").bind(views,days,days,notes,String(userId),id).run();
         if(!changed.meta?.changes)return fail("Заявка уже обработана",409);
       }else return fail("Неизвестное действие");
+      const owner=await env.DB.prepare("SELECT owner_id FROM appnest_creator_reward_submissions WHERE id=?").bind(id).first();
       await env.DB.prepare("INSERT INTO appnest_creator_reward_reviews(submission_id,moderator_id,status,verified_views,reward_days,moderator_note) VALUES(?,?,?,?,?,?)").bind(id,String(userId),b.status,views,days,notes).run();
-      if(b.status==="approved")await notifyUser(env,row.owner_id,"system","Creator Rewards одобрена","Подтверждено "+views.toLocaleString("en-US")+" просмотров. Выдано бесплатное продвижение на "+days+" дней.","creator_reward",id);
-      else await notifyUser(env,row.owner_id,"system","Заявка Creator Rewards отклонена",notes||"Модератор отклонил заявку. Проверьте ссылку и данные перед новой отправкой.","creator_reward",id);
+      if(b.status==="approved")await notifyUser(env,owner?.owner_id,"system","Creator Rewards одобрена","Подтверждено "+views.toLocaleString("en-US")+" просмотров. Выдано бесплатное продвижение на "+days+" дней.","creator_reward",id);
+      else await notifyUser(env,owner?.owner_id,"system","Заявка Creator Rewards отклонена",notes||"Модератор отклонил заявку. Проверьте ссылку и данные перед новой отправкой.","creator_reward",id);
       await audit(env,userId,"creator.reward.review",String(id),JSON.stringify({status:b.status,verified_views:views,reward_days:days}));
       return json({success:true,status:b.status,verified_views:views,reward_days:days});
     }

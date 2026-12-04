@@ -741,10 +741,19 @@ async function handle(request, env) {
         }
         await env.DB.prepare("UPDATE appnest_course_enrollments SET status='active',payment_status='paid',reviewed_by=NULL,updated_at=datetime('now') WHERE id=? AND user_id=?")
           .bind(courseOrder.enrollment_id,tgId).run();
+        const courseOwner=await env.DB.prepare("SELECT created_by FROM appnest_courses WHERE id=?").bind(courseOrder.course_id).first();
+        const commission=await env.DB.prepare("SELECT commission_percent FROM appnest_course_monetization_settings WHERE id=1").first();
+        const percent=Math.max(0,Math.min(50,Number(commission?.commission_percent??15)));
+        const gross=Number(payment.total_amount),fee=Math.min(gross,Math.round(gross*percent/100)),net=gross-fee;
+        if(courseOwner?.created_by){
+          await env.DB.prepare("INSERT OR IGNORE INTO appnest_course_creator_ledger(payment_id,course_id,creator_id,gross_stars,platform_fee_stars,creator_net_stars) VALUES(?,?,?,?,?,?)")
+            .bind(courseOrder.id,courseOrder.course_id,String(courseOwner.created_by),gross,fee,net).run();
+        }
         await env.DB.prepare("INSERT OR IGNORE INTO appnest_payment_webhook_updates(update_id) VALUES(?)").bind(event.update_id).run();
         await notifyUser(env,tgId,"course","Оплата курса подтверждена","Оплата курса подтверждена. Доступ к материалам открыт.","course",courseOrder.course_id);
-        await audit(env,tgId,"course.stars.success",String(courseOrder.course_id),String(payment.total_amount)+" XTR");
-        return json({success:true,activated:true,course:true});
+        const invite=await createCourseInvite(env,courseOrder.enrollment_id,tgId);
+        await audit(env,tgId,"course.stars.success",String(courseOrder.course_id),String(payment.total_amount)+" XTR; creator net "+net);
+        return json({success:true,activated:true,course:true,invite_url:invite.invite_url||null,invite_required:invite.required===true});
       }
       const appOrder=await env.DB.prepare("SELECT id,app_id,user_id,amount_stars,status,telegram_charge_id FROM appnest_app_purchases WHERE invoice_payload=?").bind(clean(payment.invoice_payload,128)).first();
       if(appOrder){
@@ -1132,10 +1141,69 @@ async function handle(request, env) {
     const totals=results.reduce((acc,a)=>({all:acc.all+Number(a.downloads||0),week:acc.week+Number(a.downloads_7d||0),month:acc.month+Number(a.downloads_30d||0)}),{all:0,week:0,month:0});
     return json({success:true,totals,apps:results});
   }
+  if(path==="/developer/courses"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_stars,c.cover_url,c.status,c.review_status,c.telegram_channel_id,c.channel_access_enabled,c.created_at,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,(SELECT COALESCE(SUM(creator_net_stars),0) FROM appnest_course_creator_ledger x WHERE x.course_id=c.id) earned_stars FROM appnest_courses c WHERE c.created_by=? ORDER BY c.id DESC LIMIT 100").bind(String(userId)).all();
+    return json({success:true,courses:results});
+  }
+  if(path==="/developer/courses"&&method==="POST"){
+    const b=await readJson(request),title=clean(b.title,140),summary=clean(b.summary,300),description=clean(b.description,5000),category=clean(b.category,60)||"general",level=clean(b.level,20)||"beginner",language=clean(b.language,2)||"ru",priceStars=Number(b.price_stars||0),cover=clean(b.cover_url,500),channel=clean(b.telegram_channel_id,120),channelEnabled=b.channel_access_enabled===true;
+    if(b.terms_accepted!==true)return fail("Подтвердите право публиковать курс и согласие с правилами APPNEST",400);
+    if(!title||!summary||!description||!["beginner","intermediate","advanced","all"].includes(level)||!["ru","tj","en"].includes(language)||!Number.isSafeInteger(priceStars)||priceStars<0||priceStars>100000)return fail("Проверьте название, описание, язык, уровень и цену курса");
+    if(cover&&!validHttpUrl(cover))return fail("Ссылка на обложку должна использовать HTTPS");
+    if(channelEnabled&&!/^(-100\d{5,}|@[A-Za-z0-9_]{5,32})$/.test(channel))return fail("Укажите Telegram-канал как @username или числовой ID");
+    const ins=await env.DB.prepare("INSERT INTO appnest_courses(title,summary,description,category,level,language,price_usd,price_stars,cover_url,content_url,status,created_by,telegram_channel_id,channel_access_enabled,terms_accepted_at,review_status) VALUES(?,?,?,?,?,?,0,?,?,?,'draft',?,?,?,datetime('now'),'pending')")
+      .bind(title,summary,description,category,level,language,priceStars,cover,"",String(userId),channel,channelEnabled?1:0).run();
+    await audit(env,userId,"course.creator.create",String(ins.meta.last_row_id),title);
+    return json({success:true,id:ins.meta.last_row_id,status:"draft",review_status:"pending"},201);
+  }
+  if(path.startsWith("/developer/courses/")&&path.endsWith("/submit")&&method==="POST"){
+    const id=Number(path.split("/")[3]);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
+    const course=await env.DB.prepare("SELECT id,title FROM appnest_courses WHERE id=? AND created_by=?").bind(id,String(userId)).first();
+    if(!course)return fail("Курс не найден среди ваших курсов",404);
+    const lesson=await env.DB.prepare("SELECT id FROM appnest_course_lessons WHERE course_id=? LIMIT 1").bind(id).first();
+    if(!lesson)return fail("Добавьте хотя бы один урок перед отправкой на модерацию",409);
+    await env.DB.prepare("UPDATE appnest_courses SET status='draft',review_status='pending' WHERE id=? AND created_by=?").bind(id,String(userId)).run();
+    await audit(env,userId,"course.creator.submit",String(id),course.title);
+    return json({success:true,status:"draft",review_status:"pending"});
+  }
+  if(path.startsWith("/developer/courses/")&&path.endsWith("/lessons")&&method==="POST"){
+    const id=Number(path.split("/")[3]),b=await readJson(request),title=clean(b.title,140),description=clean(b.description,2000),content=clean(b.content_url,1000),duration=Number(b.duration_minutes||0),sort=Number(b.sort_order||0);
+    if(!Number.isSafeInteger(id)||id<1||!title||!Number.isSafeInteger(duration)||duration<0||duration>10000||!Number.isSafeInteger(sort)||sort<0)return fail("Проверьте название, длительность и порядок урока");
+    if(content&&!validHttpUrl(content))return fail("Ссылка на урок должна использовать HTTPS");
+    const owner=await env.DB.prepare("SELECT id FROM appnest_courses WHERE id=? AND created_by=?").bind(id,String(userId)).first();
+    if(!owner)return fail("Курс не найден среди ваших курсов",404);
+    const ins=await env.DB.prepare("INSERT INTO appnest_course_lessons(course_id,title,description,content_url,sort_order,duration_minutes,is_preview) VALUES(?,?,?,?,?,?,?)").bind(id,title,description,content,sort,duration,b.is_preview===true?1:0).run();
+    await env.DB.prepare("UPDATE appnest_courses SET status='draft',review_status='pending' WHERE id=?").bind(id).run();
+    return json({success:true,id:ins.meta.last_row_id},201);
+  }
+  if(path.startsWith("/developer/courses/")&&method==="PATCH"&&!path.endsWith("/lessons")){
+    const id=Number(path.split("/")[3]),b=await readJson(request);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
+    const owner=await env.DB.prepare("SELECT id FROM appnest_courses WHERE id=? AND created_by=?").bind(id,String(userId)).first();
+    if(!owner)return fail("Курс не найден среди ваших курсов",404);
+    const fields={title:140,summary:300,description:5000,category:60,cover_url:500,telegram_channel_id:120};
+    const sets=[],values=[];
+    for(const [key,max] of Object.entries(fields))if(b[key]!==undefined){const value=clean(b[key],max);if(key==="cover_url"&&value&&!validHttpUrl(value))return fail("Обложка должна использовать HTTPS");sets.push(key+"=?");values.push(value);}
+    if(b.price_stars!==undefined){const price=Number(b.price_stars);if(!Number.isSafeInteger(price)||price<0||price>100000)return fail("Некорректная цена в Stars");sets.push("price_stars=?");values.push(price);}
+    if(b.channel_access_enabled!==undefined){if(typeof b.channel_access_enabled!=="boolean")return fail("Некорректный переключатель канала");sets.push("channel_access_enabled=?");values.push(b.channel_access_enabled?1:0);}
+    if(b.language!==undefined){if(!["ru","tj","en"].includes(b.language))return fail("Некорректный язык");sets.push("language=?");values.push(b.language);}
+    if(b.level!==undefined){if(!["beginner","intermediate","advanced","all"].includes(b.level))return fail("Некорректный уровень");sets.push("level=?");values.push(b.level);}
+    if(!sets.length)return fail("Нет изменений для сохранения");
+    sets.push("status='draft'","review_status='pending'");
+    values.push(id,String(userId));
+    await env.DB.prepare("UPDATE appnest_courses SET "+sets.join(",")+",created_at=created_at WHERE id=? AND created_by=?").bind(...values).run();
+    await audit(env,userId,"course.creator.update",String(id));
+    return json({success:true,status:"draft",review_status:"pending"});
+  }
+  if(path==="/course-purchases"&&method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT p.id,p.course_id,c.title,p.amount_stars,p.status,p.created_at,p.paid_at,p.refunded_at,e.invite_url,e.invite_expires_at FROM appnest_course_payments p JOIN appnest_courses c ON c.id=p.course_id JOIN appnest_course_enrollments e ON e.id=p.enrollment_id WHERE p.user_id=? ORDER BY p.id DESC LIMIT 100").bind(String(userId)).all();
+    return json({success:true,purchases:results});
+  }
   if(path==="/courses"&&method==="GET"){
     const language=clean(url.searchParams.get("language"),2);
     const category=clean(url.searchParams.get("category"),60);
-    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.created_at,
+    let sql=`SELECT c.id,c.title,c.summary,c.description,c.category,c.level,c.language,c.price_usd,c.price_stars,c.cover_url,c.status,c.review_status,c.created_by,c.channel_access_enabled,c.created_at,(SELECT COUNT(*) FROM appnest_course_lessons l WHERE l.course_id=c.id) lesson_count,
       e.status enrollment_status,e.payment_status,
       CASE WHEN (c.price_stars=0 AND c.price_usd=0) OR (e.status='active' AND e.payment_status='paid') THEN c.content_url ELSE '' END content_url
       FROM appnest_courses c LEFT JOIN appnest_course_enrollments e ON e.course_id=c.id AND e.user_id=?
@@ -1146,6 +1214,43 @@ async function handle(request, env) {
     sql+=" ORDER BY c.created_at DESC LIMIT 100";
     const {results=[]}=await env.DB.prepare(sql).bind(...args).all();
     return json({success:true,courses:results});
+  }
+  if(path.startsWith("/courses/")&&path.endsWith("/lessons")&&method==="GET"){
+    const id=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
+    const course=await env.DB.prepare("SELECT id,price_stars,price_usd,status,created_by FROM appnest_courses WHERE id=?").bind(id).first();
+    if(!course||course.status!=="published")return fail("Курс не найден",404);
+    const enrollment=await env.DB.prepare("SELECT id,status,payment_status FROM appnest_course_enrollments WHERE course_id=? AND user_id=?").bind(id,String(userId)).first();
+    const hasAccess=String(course.created_by)===String(userId)||((Number(course.price_stars)===0&&Number(course.price_usd)===0)||(enrollment?.status==="active"&&enrollment?.payment_status==="paid"));
+    const {results=[]}=await env.DB.prepare("SELECT id,title,description,content_url,sort_order,duration_minutes,is_preview FROM appnest_course_lessons WHERE course_id=? ORDER BY sort_order,id").bind(id).all();
+    const progress=hasAccess&&enrollment?.id?await env.DB.prepare("SELECT lesson_id FROM appnest_course_progress WHERE enrollment_id=?").bind(enrollment.id).all():{results:[]};
+    const done=new Set((progress.results||[]).map(x=>Number(x.lesson_id)));
+    return json({success:true,has_access:hasAccess,lessons:results.map(x=>({...x,content_url:hasAccess||Number(x.is_preview)===1?x.content_url:"",completed:done.has(Number(x.id))}))});
+  }
+  if(path.startsWith("/courses/")&&path.includes("/lessons/")&&path.endsWith("/progress")&&method==="POST"){
+    const match=path.match(/^\/courses\/(\d+)\/lessons\/(\d+)\/progress$/),courseId=Number(match?.[1]),lessonId=Number(match?.[2]);
+    if(!match||!Number.isSafeInteger(courseId)||!Number.isSafeInteger(lessonId))return fail("Некорректный урок");
+    const course=await env.DB.prepare("SELECT id,price_stars,price_usd,status FROM appnest_courses WHERE id=?").bind(courseId).first();
+    if(!course||course.status!=="published")return fail("Курс не найден",404);
+    const lesson=await env.DB.prepare("SELECT id FROM appnest_course_lessons WHERE id=? AND course_id=?").bind(lessonId,courseId).first();
+    if(!lesson)return fail("Урок не найден",404);
+    let enrollment=await env.DB.prepare("SELECT id,status,payment_status FROM appnest_course_enrollments WHERE course_id=? AND user_id=?").bind(courseId,String(userId)).first();
+    if(!(Number(course.price_stars)===0&&Number(course.price_usd)===0)&&!(enrollment?.status==="active"&&enrollment?.payment_status==="paid"))return fail("Сначала получи доступ к курсу",403);
+    if(!enrollment){await env.DB.prepare("INSERT INTO appnest_course_enrollments(course_id,user_id,status,payment_status) VALUES(?,?,'active','paid')").bind(courseId,String(userId)).run();enrollment=await env.DB.prepare("SELECT id FROM appnest_course_enrollments WHERE course_id=? AND user_id=?").bind(courseId,String(userId)).first();}
+    await env.DB.prepare("INSERT OR IGNORE INTO appnest_course_progress(enrollment_id,lesson_id) VALUES(?,?)").bind(enrollment.id,lessonId).run();
+    const totals=await env.DB.prepare("SELECT COUNT(*) total FROM appnest_course_lessons WHERE course_id=?").bind(courseId).first();
+    const completed=await env.DB.prepare("SELECT COUNT(*) total FROM appnest_course_progress WHERE enrollment_id=?").bind(enrollment.id).first();
+    return json({success:true,completed:Number(completed?.total||0),total:Number(totals?.total||0),percent:totals?.total?Math.round(Number(completed?.total||0)*100/Number(totals.total)):0});
+  }
+  if(path.startsWith("/courses/")&&path.endsWith("/invite")&&method==="POST"){
+    const id=Number(path.split("/")[2]);
+    if(!Number.isSafeInteger(id)||id<1)return fail("Некорректный курс");
+    const enrollment=await env.DB.prepare("SELECT id,invite_url,invite_expires_at FROM appnest_course_enrollments WHERE course_id=? AND user_id=? AND status='active' AND payment_status='paid'").bind(id,String(userId)).first();
+    if(!enrollment)return fail("Доступ к курсу не подтверждён",403);
+    if(enrollment.invite_url&&enrollment.invite_expires_at&&Date.parse(enrollment.invite_expires_at.replace(" ","T")+"Z")>Date.now())return json({success:true,invite_url:enrollment.invite_url,invite_expires_at:enrollment.invite_expires_at});
+    const invite=await createCourseInvite(env,enrollment.id,userId);
+    if(!invite.success)return fail(invite.error||"Не удалось создать приглашение",502);
+    return json(invite);
   }
   if(path.startsWith("/courses/")&&path.endsWith("/enroll")&&method==="POST"){
     const id=Number(path.split("/")[2]);

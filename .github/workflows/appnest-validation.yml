@@ -104,7 +104,7 @@ jobs:
           python - <<'PY'
           import json, urllib.request
           url = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api/health"
-          request = urllib.request.Request(url, headers={"Origin": "https://feat-appnest-stable-api.appnest-ekd.pages.dev"})
+          request = urllib.request.Request(url, headers={"Origin": "https://feat-appnest-stable-api.appnest-ekd.pages.dev", "User-Agent": "APPNEST-Integration-Smoke/1.0"})
           with urllib.request.urlopen(request, timeout=20) as response:
               payload = json.load(response)
           assert payload.get("success") is True and payload.get("status") == "online", payload

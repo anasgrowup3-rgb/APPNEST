@@ -908,7 +908,7 @@ async function handle(request, env) {
   if(path==="/developer/earnings"&&method==="GET"){
     const [apps,courses,payouts]=await Promise.all([
       env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(amount_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(developer_net_stars),0) developer_net_stars FROM appnest_app_purchases p JOIN appnest_apps a ON a.id=p.app_id WHERE a.created_by=? AND p.status='paid'").bind(userId).first(),
-      env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(gross_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(creator_net_stars),0) developer_net_stars FROM appnest_course_creator_ledger WHERE creator_id=?").bind(String(userId)).first(),
+      env.DB.prepare("SELECT COUNT(*) purchases,COALESCE(SUM(gross_stars),0) gross_stars,COALESCE(SUM(platform_fee_stars),0) platform_fee_stars,COALESCE(SUM(creator_net_stars),0) developer_net_stars FROM appnest_course_creator_ledger WHERE creator_id=? AND payout_status<>'refunded'").bind(String(userId)).first(),
       env.DB.prepare("SELECT id,amount_stars,status,created_at,paid_at FROM appnest_creator_payout_requests WHERE creator_id=? ORDER BY id DESC LIMIT 20").bind(String(userId)).all()
     ]);
     const sum=key=>Number(apps?.[key]||0)+Number(courses?.[key]||0);

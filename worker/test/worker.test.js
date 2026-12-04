@@ -1499,3 +1499,46 @@ test("admin lesson management is protected and can create a validated course les
   }});
   assert.equal(invalid.status,400);
 });
+
+
+test("ad impressions are capped at three daily and click counts are idempotent per user/day", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let impressions=0,clicks=0,campaignImpressions=0,campaignClicks=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id FROM appnest_ad_campaigns WHERE id=? AND active=1"))return{bind:()=>({first:async()=>({id:7})})};
+    if(sql.includes("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,impressions)"))return{bind:()=>({run:async()=>{if(impressions>=3)return{meta:{changes:0}};impressions++;return{meta:{changes:1}};}})};
+    if(sql.includes("INSERT INTO appnest_ad_frequency(user_id,ad_id,day,clicks) SELECT"))return{bind:()=>({run:async()=>{if(clicks>=1||impressions===0)return{meta:{changes:0}};clicks++;return{meta:{changes:1}};}})};
+    if(sql.includes("UPDATE appnest_ad_campaigns SET impressions=impressions+1"))return{bind:()=>({run:async()=>{campaignImpressions++;return{meta:{changes:1}};}})};
+    if(sql.includes("UPDATE appnest_ad_campaigns SET clicks=clicks+1"))return{bind:()=>({run:async()=>{campaignClicks++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  for(let n=0;n<3;n++)assert.equal((await call("/ads/7/impression",{method:"POST",initData:signedInitData(7),environment})).status,200);
+  const limited=await call("/ads/7/impression",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await limited.json()).limited,true);
+  const firstClick=await call("/ads/7/click",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await firstClick.json()).recorded,true);
+  const duplicateClick=await call("/ads/7/click",{method:"POST",initData:signedInitData(7),environment});
+  assert.equal((await duplicateClick.json()).recorded,false);
+  assert.equal(campaignImpressions,3);
+  assert.equal(campaignClicks,1);
+});
+
+test("growth campaign clicks require an impression and campaign editing validates HTTPS and dates", async () => {
+  const environment=env(),original=environment.DB.prepare.bind(environment.DB);
+  let saved=0;
+  environment.DB.prepare=sql=>{
+    if(sql.includes("SELECT id,status,starts_at,ends_at FROM appnest_growth_campaigns"))return{bind:()=>({first:async()=>({id:3,status:"active",starts_at:"2000-01-01 00:00:00",ends_at:"2999-01-01 00:00:00"})})};
+    if(sql.includes("SELECT id FROM appnest_growth_events WHERE campaign_id=?"))return{bind:()=>({first:async()=>null})};
+    if(sql.includes("SELECT * FROM appnest_growth_campaigns WHERE id=?"))return{bind:()=>({first:async()=>({id:3,title:"Old",message:"Old message",cta_label:"Open",target_url:"https://example.com",target_category:"",starts_at:"2026-12-01 00:00:00",ends_at:"2026-12-31 00:00:00",status:"draft",impressions:0,clicks:0})})};
+    if(sql.includes("UPDATE appnest_growth_campaigns SET title="))return{bind:()=>({run:async()=>{saved++;return{meta:{changes:1}};}})};
+    return original(sql);
+  };
+  const noImpression=await call("/growth/events",{method:"POST",initData:signedInitData(7),environment,body:{campaign_id:3,event_type:"click"}});
+  assert.equal(noImpression.status,409);
+  const updated=await call("/admin/growth/campaigns/3",{method:"PATCH",initData:signedInitData(42),environment,body:{title:"Updated campaign",target_url:"https://example.com/new",starts_at:"2026-12-02 00:00:00",ends_at:"2026-12-20 00:00:00",status:"active"}});
+  assert.equal(updated.status,200);
+  assert.equal((await updated.json()).status,"active");
+  assert.equal(saved,1);
+  const invalid=await call("/admin/growth/campaigns/3",{method:"PATCH",initData:signedInitData(42),environment,body:{target_url:"http://unsafe.example"}});
+  assert.equal(invalid.status,400);
+});

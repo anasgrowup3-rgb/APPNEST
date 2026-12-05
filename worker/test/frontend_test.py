@@ -1,3 +1,4 @@
+import os
 import re
 import unittest
 from pathlib import Path
@@ -253,9 +254,17 @@ class MiniAppStaticAcceptanceTest(unittest.TestCase):
         for action in ("data-ad-toggle", "data-ad-edit", "data-ad-delete"):
             self.assertIn(action, JS)
 
-    def test_preview_uses_isolated_integration_worker(self):
-        self.assertIn('name="appnest-api-base" content="https://appnest-integration-api.anas-grow-up-3.workers.dev/api"', HTML)
-        self.assertNotIn("https://appnest-api.anas-grow-up-3.workers.dev/api", HTML + JS)
+    def test_frontend_api_target_matches_deployment_environment(self):
+        ref = os.environ.get("GITHUB_REF", "refs/heads/main")
+        if ref == "refs/heads/main":
+            expected = "https://appnest-api.anas-grow-up-3.workers.dev/api"
+            forbidden = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api"
+        else:
+            expected = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api"
+            forbidden = "https://appnest-api.anas-grow-up-3.workers.dev/api"
+        self.assertIn(f'name="appnest-api-base" content="{expected}"', HTML)
+        self.assertIn(expected, JS)
+        self.assertNotIn(forbidden, HTML + JS)
 
     def test_growth_system_admin_and_user_controls_are_wired(self):
         self.assertIn('data-extra-tab="growth"', JS)

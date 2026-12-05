@@ -34,6 +34,19 @@ jobs:
           node --check miniapp/script.js
           node --check worker/test/real-integration.mjs
           python -m py_compile main.py
+      - name: Ensure production Mini App uses production API
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("miniapp/index.html").read_text()
+          script = Path("miniapp/script.js").read_text()
+          production = "https://appnest-api.anas-grow-up-3.workers.dev/api"
+          integration = "https://appnest-integration-api.anas-grow-up-3.workers.dev/api"
+          assert f'<meta name="appnest-api-base" content="{production}">' in html, "Mini App HTML must target production API"
+          assert production in script, "Mini App fallback must target production API"
+          assert integration not in html and integration not in script, "Production Mini App must not reference integration API"
+          print("Mini App API target is production in both configured and fallback URLs.")
+          PY
       - name: Isolated integration Worker health
         run: |
           python - <<'PY'
